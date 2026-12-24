@@ -11,13 +11,16 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/randomizedcoder/ilnp-go/dnsrr"
 )
 
 // ednsSize is the UDP payload size advertised in EDNS(0): the DNS Flag Day
 // 2020 value, which avoids IP fragmentation on common paths.
 const ednsSize = 1232
 
-// response is the part of a DNS reply the lookup uses.
+// response is the part of a DNS reply the lookup uses: its ILNP and CNAME
+// records (readSection).
 type response struct {
 	rcode   dnsmessage.RCode
 	answers []dnsmessage.Resource
@@ -212,17 +215,58 @@ func parseResponse(msg []byte, id uint16, q dnsmessage.Question) (response, bool
 	if err := p.SkipAllQuestions(); err != nil {
 		return response{}, false, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
-	answers, err := p.AllAnswers()
+	answers, err := readSection(&p, p.AnswerHeader, p.SkipAnswer)
 	if err != nil {
 		return response{}, false, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	resp := response{rcode: h.RCode, answers: answers}
 	if err := p.SkipAllAuthorities(); err == nil {
-		if extra, err := p.AllAdditionals(); err == nil {
+		if extra, err := readSection(&p, p.AdditionalHeader, p.SkipAdditional); err == nil {
 			resp.additionals = extra
 		}
 	}
 	return resp, false, nil
+}
+
+// readSection reads the ILNP and CNAME records of p's current section,
+// using header and skip, p's methods for that section. ILNP records come
+// back as UnknownResource with their raw RDATA for dnsrr to decode: also
+// from an x/net whose dnsmessage parses them into typed bodies, as
+// Parser.UnknownResource reads any type. Other records are skipped
+// unparsed: the lookup never uses them, so a malformed one, of a type
+// this module does not know, cannot fail the reply.
+func readSection(p *dnsmessage.Parser, header func() (dnsmessage.ResourceHeader, error), skip func() error) ([]dnsmessage.Resource, error) {
+	var out []dnsmessage.Resource
+	for {
+		h, err := header()
+		if errors.Is(err, dnsmessage.ErrSectionDone) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var body dnsmessage.ResourceBody
+		switch {
+		case dnsrr.IsILNP(h.Type):
+			u, err := p.UnknownResource()
+			if err != nil {
+				return nil, err
+			}
+			body = &u
+		case h.Type == dnsmessage.TypeCNAME:
+			c, err := p.CNAMEResource()
+			if err != nil {
+				return nil, err
+			}
+			body = &c
+		default:
+			if err := skip(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		out = append(out, dnsmessage.Resource{Header: h, Body: body})
+	}
 }
 
 // sameName compares DNS names with ASCII-only case folding (RFC 4343).

@@ -1,0 +1,25 @@
+; ilnp.test. — fixture zone for the ILNP DNS records (RFC 6742).
+; Documentation addresses only (RFC 3849). RFC 3597 generic syntax, so any
+; authoritative server can load it without native ILNP support.
+;   TYPE104 NID, TYPE105 L32, TYPE106 L64, TYPE107 LP
+$ORIGIN ilnp.test.
+$TTL 60
+@       IN SOA  ns.ilnp.test. hostmaster.ilnp.test. 1 3600 600 86400 60
+@       IN NS   ns.ilnp.test.
+ns      IN AAAA ::1
+
+; A node with one identifier and two locators.
+node    IN TYPE104 \# 10 000a00144fffff20ee64
+node    IN TYPE106 \# 10 000a20010db811401000
+node    IN TYPE106 \# 10 001420010db821402000
+; Ordinary IPv6 fixture: the first I-LV. Not proof of ILNP support.
+node    IN AAAA 2001:db8:1140:1000:14:4fff:ff20:ee64
+
+; A mobile node whose locators come from the network it is attached to.
+mobile  IN TYPE104 \# 10 000a00144fffff20ee64
+mobile  IN TYPE107 \# 18 000a047369746504696c6e70047465737400
+site    IN TYPE106 \# 10 000a20010db881408000
+
+; ILNPv4 locator.
+v4node  IN TYPE104 \# 10 000a00144fffff20ee65
+v4node  IN TYPE105 \# 6 000ac0000201

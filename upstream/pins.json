@@ -1,0 +1,14 @@
+{
+  "go": {
+    "url": "https://go.googlesource.com/go",
+    "ref": "go1.27.4",
+    "rev": "7b2881024c95a11ddb86663a616340aa3a88b67f",
+    "branch": "experiment/ilnp"
+  },
+  "x-net": {
+    "url": "https://go.googlesource.com/net",
+    "ref": "v0.65.0",
+    "rev": "58ee280cb858adbec19a82a7ed60523faa49953b",
+    "branch": "experiment/ilnp-dns"
+  }
+}

@@ -1,0 +1,19 @@
+# knotd config for the ilnp.test. fixture zone. @ZONEFILE@, @RUNDIR@ and
+# @LISTEN@ (ADDR@PORT) are filled in by nix/apps/dns-test-server.nix and
+# nix/tests/dns-zone.nix.
+server:
+    rundir: "@RUNDIR@"
+    listen: @LISTEN@
+
+log:
+  - target: stderr
+    any: info
+
+database:
+    storage: "@RUNDIR@"
+
+zone:
+  - domain: ilnp.test.
+    file: "@ZONEFILE@"
+    zonefile-sync: -1
+    journal-content: none

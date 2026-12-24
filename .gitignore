@@ -32,3 +32,13 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Nix build results
+result
+result-*
+
+# upstream-checkout clones of go and x/net
+/build/
+
+# Vendored tree (Nix vendors in the sandbox; none is committed)
+/vendor/

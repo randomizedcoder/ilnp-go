@@ -61,6 +61,7 @@ in
     dns-test-server = dnsTestServer;
     upstream-checkout = upstreamCheckout;
     x-net-patched = upstream.xnetPatched;
+    go-patched = upstream.goPatched;
   };
 
   devShells.default = import ./devshell.nix {

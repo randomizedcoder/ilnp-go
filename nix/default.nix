@@ -34,6 +34,7 @@ let
   fuzzAll = import ./fuzz-all.nix { inherit pkgs mkGoCheck; };
   dnsTestServer = import ./apps/dns-test-server.nix { inherit pkgs; };
   upstreamCheckout = import ./apps/upstream-checkout.nix { inherit pkgs; };
+  upstream = import ./upstream { inherit pkgs lib; };
 
   checks =
     import ./checks {
@@ -44,7 +45,8 @@ let
       fuzzCheck = fuzzAll.check;
       knotConf = ./scripts/knot.conf.in;
       zoneFile = "${src}/testdata/zones/ilnp.test.zone";
-    };
+    }
+    // upstream.checks;
 
   mkApp = drv: {
     type = "app";
@@ -58,6 +60,7 @@ in
     fuzz-all = fuzzAll.script;
     dns-test-server = dnsTestServer;
     upstream-checkout = upstreamCheckout;
+    x-net-patched = upstream.xnetPatched;
   };
 
   devShells.default = import ./devshell.nix {

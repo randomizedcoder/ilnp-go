@@ -182,6 +182,10 @@ type Resolver struct {
 	// MaxLP bounds the LP records kept and followed, in preference
 	// order; zero means DefaultMaxLP and a negative value keeps none.
 	MaxLP int
+	// IgnoreAdditional makes LookupILNP query the owner's L64, L32 and
+	// LP records even when the server put them in the additional section
+	// of its NID reply (RFC 6742 §3.2).
+	IgnoreAdditional bool
 }
 
 // DefaultResolver is used by the package-level LookupILNP.
@@ -212,6 +216,13 @@ func (r *Resolver) config() (Config, error) {
 // malformed reply always fails the lookup. The L64, L32
 // and LP records of that owner are then fetched, and each LP target's L64
 // and L32 records.
+//
+// A server may put the owner's L64, L32 and LP records in the additional
+// section of its NID reply (RFC 6742 §3.2). Unless IgnoreAdditional is set,
+// a type found there for the owner is not queried again; a type missing
+// from it is queried as usual (§3.1). Additional records for any other
+// name, or of any other type, are ignored, and a type with a malformed
+// additional record is queried instead.
 //
 // Errors are *net.DNSError. When no candidate has NIDs, a candidate that
 // exists gives IsNotFound wrapping ErrNoNodeID; failing that, the first
@@ -335,8 +346,50 @@ func (l *lookup) get(ctx context.Context, name string, typ dnsmessage.Type) *res
 	res.owner, res.rrs, err = extract(name, typ, resp.answers)
 	if err != nil {
 		res.err = l.dnsError(name, err)
+		return res
+	}
+	if typ == dnsrr.TypeNID && len(res.rrs) > 0 && !l.r.IgnoreAdditional {
+		l.seed(res.owner, resp.additionals)
 	}
 	return res
+}
+
+// additionalTypes are the types an NID reply's additional section may
+// hold for its owner (RFC 6742 §2.1.4).
+var additionalTypes = []dnsmessage.Type{dnsrr.TypeL64, dnsrr.TypeL32, dnsrr.TypeLP}
+
+// seed caches, as answered queries, the records of each additionalTypes
+// type owned by owner in extra, an NID reply's additional section. A type
+// with any record that does not decode is left to be queried.
+func (l *lookup) seed(owner string, extra []dnsmessage.Resource) {
+	for _, typ := range additionalTypes {
+		var (
+			recs []record
+			bad  bool
+		)
+		for _, a := range extra {
+			if a.Header.Type != typ || a.Header.Class != dnsmessage.ClassINET || !sameName(a.Header.Name.String(), owner) {
+				continue
+			}
+			rec, err := decode(a, owner)
+			if err != nil {
+				bad = true
+				break
+			}
+			recs = append(recs, rec)
+		}
+		if bad || len(recs) == 0 {
+			continue
+		}
+		done := make(chan struct{})
+		close(done)
+		k := query{strings.ToLower(owner), typ}
+		l.mu.Lock()
+		if _, ok := l.cache[k]; !ok {
+			l.cache[k] = &result{done: done, owner: owner, rcode: dnsmessage.RCodeSuccess, rrs: recs}
+		}
+		l.mu.Unlock()
+	}
 }
 
 // records fills set with the NIDs already found (nid, the reply that chose
@@ -467,18 +520,11 @@ func extract(qname string, typ dnsmessage.Type, answers []dnsmessage.Resource) (
 			}
 			switch a.Header.Type {
 			case typ:
-				u, ok := a.Body.(*dnsmessage.UnknownResource)
-				if !ok {
-					return "", nil, fmt.Errorf("%w: %v record parsed as %T", ErrMalformed, typ, a.Body)
-				}
-				rr, err := dnsrr.Unpack(*u)
+				rec, err := decode(a, owner)
 				if err != nil {
-					return "", nil, fmt.Errorf("%w: %v record at %s: %w", ErrMalformed, typ, owner, err)
+					return "", nil, err
 				}
-				if lp, ok := rr.(dnsrr.LPResource); ok && !isHostname(lp.FQDN.String()) {
-					return "", nil, fmt.Errorf("%w: LP target at %s is not a host name", ErrMalformed, owner)
-				}
-				out = append(out, record{owner: a.Header.Name.String(), ttl: a.Header.TTL, rr: rr})
+				out = append(out, rec)
 			case dnsmessage.TypeCNAME:
 				if c, ok := a.Body.(*dnsmessage.CNAMEResource); ok {
 					if !isHostname(c.CNAME.String()) {
@@ -494,6 +540,24 @@ func extract(qname string, typ dnsmessage.Type, answers []dnsmessage.Resource) (
 		owner = next
 	}
 	return owner, nil, nil
+}
+
+// decode unpacks a, an ILNP record owned by owner. An LP target must be a
+// host name.
+func decode(a dnsmessage.Resource, owner string) (record, error) {
+	typ := a.Header.Type
+	u, ok := a.Body.(*dnsmessage.UnknownResource)
+	if !ok {
+		return record{}, fmt.Errorf("%w: %v record parsed as %T", ErrMalformed, typ, a.Body)
+	}
+	rr, err := dnsrr.Unpack(*u)
+	if err != nil {
+		return record{}, fmt.Errorf("%w: %v record at %s: %w", ErrMalformed, typ, owner, err)
+	}
+	if lp, ok := rr.(dnsrr.LPResource); ok && !isHostname(lp.FQDN.String()) {
+		return record{}, fmt.Errorf("%w: LP target at %s is not a host name", ErrMalformed, owner)
+	}
+	return record{owner: a.Header.Name.String(), ttl: a.Header.TTL, rr: rr}, nil
 }
 
 // dnsError maps an exchange error for name to a *net.DNSError.

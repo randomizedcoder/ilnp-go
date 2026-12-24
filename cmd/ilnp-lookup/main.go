@@ -56,6 +56,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		timeout  = fs.Duration("timeout", resolver.DefaultTimeout, "per-query timeout, used with -server")
 		attempts = fs.Int("attempts", resolver.DefaultAttempts, "rounds over the servers, used with -server")
 		maxLP    = fs.Int("maxlp", resolver.DefaultMaxLP, "LP records to follow; 0 or negative for none")
+		noAddl   = fs.Bool("noadditional", false, "query L64, L32 and LP even when the NID reply's additional section has them")
 		total    = fs.Duration("deadline", 30*time.Second, "overall lookup deadline")
 		asJSON   = fs.Bool("json", false, "print JSON")
 		showVer  = fs.Bool("version", false, "print the version and exit")
@@ -76,7 +77,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	host := fs.Arg(0)
 
-	r := &resolver.Resolver{MaxLP: *maxLP}
+	r := &resolver.Resolver{MaxLP: *maxLP, IgnoreAdditional: *noAddl}
 	if *maxLP == 0 {
 		r.MaxLP = -1
 	}

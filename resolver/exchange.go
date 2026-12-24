@@ -21,6 +21,10 @@ const ednsSize = 1232
 type response struct {
 	rcode   dnsmessage.RCode
 	answers []dnsmessage.Resource
+	// additionals is the additional section, or nil when it (or the
+	// authority section before it) does not parse: it is only a hint
+	// (RFC 6742 §3.1), so a bad one does not fail the reply.
+	additionals []dnsmessage.Resource
 }
 
 // errServer marks a reply that tells the client to try another server:
@@ -212,7 +216,13 @@ func parseResponse(msg []byte, id uint16, q dnsmessage.Question) (response, bool
 	if err != nil {
 		return response{}, false, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
-	return response{rcode: h.RCode, answers: answers}, false, nil
+	resp := response{rcode: h.RCode, answers: answers}
+	if err := p.SkipAllAuthorities(); err == nil {
+		if extra, err := p.AllAdditionals(); err == nil {
+			resp.additionals = extra
+		}
+	}
+	return resp, false, nil
 }
 
 // sameName compares DNS names with ASCII-only case folding (RFC 4343).

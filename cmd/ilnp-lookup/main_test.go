@@ -180,3 +180,49 @@ func TestRunJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestRunAdditional(t *testing.T) {
+	// The server adds an L64 for node.ilnp.test, not in the zone, to its
+	// NID reply's additional section.
+	l, _ := ilnp.ParseLocator64("2001:db8:3140:3000")
+	u, err := dnsrr.L64Resource{Preference: 30, Locator: l}.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := dnstest.RR("node.ilnp.test.", 60, &u)
+	z := dnstest.Zone(zone(t))
+	srv := dnstest.NewServer(t, func(network string, req dnsmessage.Message) dnstest.Reply {
+		reply := z(network, req)
+		if req.Questions[0].Type == dnsrr.TypeNID {
+			reply.Msg.Additionals = append(reply.Msg.Additionals, extra)
+		}
+		return reply
+	})
+	tests := []struct {
+		description string
+		args        []string
+		expected    string
+	}{
+		{
+			description: "additional L64 is used",
+			args:        []string{"-server", srv.Addr, "node.ilnp.test"},
+			expected:    "node.ilnp.test. 60 L64 30 2001:0db8:3140:3000\n",
+		},
+		{
+			description: "-noadditional queries the L64s",
+			args:        []string{"-server", srv.Addr, "-noadditional", "node.ilnp.test"},
+			expected:    "node.ilnp.test. 60 L64 10 2001:0db8:1140:1000\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.description, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if rc := run(context.Background(), tt.args, &stdout, &stderr); rc != 0 {
+				t.Fatalf("exit %d, stderr %q", rc, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), tt.expected) {
+				t.Errorf("stdout %q, expected it to contain %q", stdout.String(), tt.expected)
+			}
+		})
+	}
+}

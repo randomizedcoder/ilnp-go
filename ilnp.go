@@ -32,6 +32,42 @@ func (l Locator64) String() string { return format64(l) }
 // String formats l as a dotted quad, e.g. "192.0.2.1".
 func (l Locator32) String() string { return netip.AddrFrom4(l).String() }
 
+// MarshalText implements encoding.TextMarshaler with the String form.
+func (n NodeID) MarshalText() ([]byte, error) { return []byte(n.String()), nil }
+
+// UnmarshalText implements encoding.TextUnmarshaler with ParseNodeID.
+func (n *NodeID) UnmarshalText(b []byte) error {
+	v, err := ParseNodeID(string(b))
+	if err == nil {
+		*n = v
+	}
+	return err
+}
+
+// MarshalText implements encoding.TextMarshaler with the String form.
+func (l Locator64) MarshalText() ([]byte, error) { return []byte(l.String()), nil }
+
+// UnmarshalText implements encoding.TextUnmarshaler with ParseLocator64.
+func (l *Locator64) UnmarshalText(b []byte) error {
+	v, err := ParseLocator64(string(b))
+	if err == nil {
+		*l = v
+	}
+	return err
+}
+
+// MarshalText implements encoding.TextMarshaler with the String form.
+func (l Locator32) MarshalText() ([]byte, error) { return []byte(l.String()), nil }
+
+// UnmarshalText implements encoding.TextUnmarshaler with ParseLocator32.
+func (l *Locator32) UnmarshalText(b []byte) error {
+	v, err := ParseLocator32(string(b))
+	if err == nil {
+		*l = v
+	}
+	return err
+}
+
 // ParseNodeID parses the RFC 6742 presentation format of a NID.
 func ParseNodeID(s string) (NodeID, error) {
 	v, err := parse64(s)

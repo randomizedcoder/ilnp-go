@@ -28,6 +28,12 @@ pkgs.writeShellApplication {
     sed -e "s|@ZONEFILE@|$zone|" -e "s|@RUNDIR@|$rundir|g" -e "s|@LISTEN@|$listen|" \
       ${../scripts/knot.conf.in} > "$rundir/knot.conf"
     echo "dns-test-server: ilnp.test. on $listen (Ctrl-C to stop)"
-    knotd -c "$rundir/knot.conf"
+    # Background knotd and forward INT/TERM to it, so stopping this wrapper
+    # by PID cannot orphan knotd, and the EXIT trap still removes $rundir.
+    knotd -c "$rundir/knot.conf" &
+    knotd_pid=$!
+    trap 'kill "$knotd_pid" 2>/dev/null || true' INT TERM
+    wait "$knotd_pid" || true
+    wait "$knotd_pid" 2>/dev/null || true
   '';
 }

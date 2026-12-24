@@ -25,6 +25,12 @@ let
     inherit (goModules) vendoredSource;
   };
 
+  binaries = import ./binaries.nix {
+    inherit pkgs lib;
+    src = goSrc;
+    inherit (versions) goVendorHash;
+  };
+
   fuzzAll = import ./fuzz-all.nix { inherit pkgs mkGoCheck; };
   dnsTestServer = import ./apps/dns-test-server.nix { inherit pkgs; };
   upstreamCheckout = import ./apps/upstream-checkout.nix { inherit pkgs; };
@@ -46,7 +52,8 @@ let
   };
 in
 {
-  packages = {
+  packages = binaries // {
+    default = binaries.ilnp-lookup;
     inherit (goModules) vendoredSource;
     fuzz-all = fuzzAll.script;
     dns-test-server = dnsTestServer;
@@ -56,6 +63,7 @@ in
   devShells.default = import ./devshell.nix {
     inherit pkgs;
     extraPackages = [
+      binaries.ilnp-lookup
       fuzzAll.script
       dnsTestServer
       upstreamCheckout
@@ -65,6 +73,8 @@ in
   inherit checks;
 
   apps = {
+    default = mkApp binaries.ilnp-lookup;
+    ilnp-lookup = mkApp binaries.ilnp-lookup;
     fuzz-all = mkApp fuzzAll.script;
     dns-test-server = mkApp dnsTestServer;
     upstream-checkout = mkApp upstreamCheckout;

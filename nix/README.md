@@ -12,6 +12,8 @@ below. Modelled on xtcp2's layout.
 | Command | What |
 |---|---|
 | `nix develop path:.` | Dev shell; `ilnp-help` lists commands |
+| `nix build path:.` | `ilnp-lookup` (default package; `#ilnp-lookup` too) |
+| `nix run path:. -- <args>` | `ilnp-lookup <args>` |
 | `nix flake check path:. -L` | Every check below |
 | `nix build path:.#checks.x86_64-linux.<name> -L` | One check |
 | `nix run path:.#dns-test-server` | knotd serving `ilnp.test.` on 127.0.0.1:5353 (`LISTEN=addr@port`) |
@@ -28,7 +30,7 @@ below. Modelled on xtcp2's layout.
 | `test-go-unit` | `go test ./...` |
 | `test-go-race` | `go test -race ./...` (cgo) |
 | `test-fuzz-smoke` | Every fuzz target for 5s |
-| `test-dns-zone` | `kzonecheck`, then knotd on sandbox loopback and the `integration`-tagged tests against it |
+| `test-dns-zone` | `kzonecheck`, then knotd on sandbox loopback and the `integration`-tagged tests (`dnsrr`, `resolver`) against it |
 
 ## Modules
 
@@ -40,6 +42,7 @@ below. Modelled on xtcp2's layout.
 | `lib/goSource.nix` | Source filter: drops docs/Nix so Go checks stay cached |
 | `lib/goModules.nix` | Vendored module tree (`vendoredSource`) |
 | `lib/mkGoCheck.nix` | Sandboxed Go check builder |
+| `lib/mkGoBinary.nix`, `binaries.nix` | `cmd/<name>` binaries, version from `versions.nix` |
 | `checks/`, `tests/` | Check sets merged into `checks` |
 | `apps/`, `fuzz-all.nix`, `scripts/` | Apps and their scripts |
 

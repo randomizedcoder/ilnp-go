@@ -30,7 +30,8 @@ let
       DNS fixture (testdata/zones/ilnp.test.zone):
         dns-test-server                   knotd on 127.0.0.1:5353 (LISTEN=addr@port)
         dig @127.0.0.1 -p 5353 node.ilnp.test. TYPE104
-        ILNP_DNS_ADDR=127.0.0.1:5353 go test -tags integration ./dnsrr
+        ilnp-lookup -server 127.0.0.1:5353 mobile.ilnp.test
+        ILNP_DNS_ADDR=127.0.0.1:5353 go test -tags integration ./...
 
       Upstream (go + x/net forks, see upstream/README.md):
         upstream-checkout                 Clone at upstream/pins.json into ./build

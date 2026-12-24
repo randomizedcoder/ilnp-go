@@ -6,6 +6,9 @@
 { pkgs }:
 
 {
+  # Version stamped into the binaries (main.version).
+  ilnpVersion = "0.1.0-dev";
+
   # Go toolchain: the latest release nixpkgs packages. Keep go.mod's `go`
   # line on the same minor version.
   go = pkgs.go_1_27;

@@ -29,8 +29,8 @@ The full engineering plan is in
 | Phase | Scope | Status |
 |---|---|---|
 | A | DNS codec: NID (104), L32 (105), L64 (106), LP (107) | done in `dnsrr` (on `UnknownResource`, no x/net fork) |
-| B | Native resolver API: `LookupILNP` | planned |
-| C | Test DNS server and integration tests (no ILNP kernel) | zone, knotd app and integration check done; resolver tests follow B |
+| B | Native resolver API: `LookupILNP` | done in `resolver` (own DNS client; additional-section use not yet) |
+| C | Test DNS server and integration tests (no ILNP kernel) | done: in-process fake server, knotd zone, integration check |
 | D | Connection integration (needs an ILNP-capable kernel) | not started |
 
 ## Layout
@@ -39,6 +39,9 @@ The full engineering plan is in
 |---|---|
 | `ilnp.go` | `NodeID`, `Locator64`, `Locator32`, I-LV assembly |
 | `dnsrr/` | NID/L32/L64/LP RDATA codec |
+| `resolver/` | `LookupILNP`: resolv.conf search, CNAMEs, LP chase, UDP→TCP, owner-scoped results |
+| `cmd/ilnp-lookup/` | dig-like CLI printing the records and ILNPv6 I-LVs |
+| `internal/dnstest/` | In-process fake DNS server for tests |
 | `testdata/zones/` | Test zone (`ilnp.test.`) |
 | `upstream/` | Pinned go + x/net commits and patch workflow |
 | `nix/` | Flake modules: dev shell, checks, tests, apps |
@@ -52,6 +55,30 @@ go test ./...
 nix flake check path:. -L        # fmt, vet, lint, unit, race, fuzz smoke, nix lints
 nix run path:.#dns-test-server   # knotd serving ilnp.test. on 127.0.0.1:5353
 dig @127.0.0.1 -p 5353 node.ilnp.test. TYPE104
+nix run path:. -- -server 127.0.0.1:5353 mobile.ilnp.test
+```
+
+`ilnp-lookup` (the default package) follows the LP and prints:
+
+```text
+mobile.ilnp.test. 60 NID 10 0014:4fff:ff20:ee64
+mobile.ilnp.test. 60 LP  10 site.ilnp.test.
+  site.ilnp.test. 60 L64 10 2001:0db8:8140:8000
+
+;; ILNPv6 candidates for mobile.ilnp.test.
+2001:db8:8140:8000:14:4fff:ff20:ee64	; L64 10, NID 10 via LP 10 site.ilnp.test.
+```
+
+From Go:
+
+```go
+set, err := resolver.LookupILNP(ctx, "mobile.ilnp.test")
+if err != nil {
+	return err // *net.DNSError; errors.Is(err, resolver.ErrNoLocator) etc.
+}
+for _, c := range set.Candidates() {
+	fmt.Println(c.ILV) // 2001:db8:8140:8000:14:4fff:ff20:ee64
+}
 ```
 
 Flake refs use `path:.` because this repo uses SHA-256 git objects, which

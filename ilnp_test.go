@@ -1,6 +1,7 @@
 package ilnp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -186,4 +187,58 @@ func ExampleILV() {
 	n, _ := ParseNodeID("0014:4fff:ff20:ee64")
 	fmt.Println(ILV(l, n))
 	// Output: 2001:db8:1140:1000:14:4fff:ff20:ee64
+}
+
+func TestJSON(t *testing.T) {
+	type doc struct {
+		N   NodeID    `json:"n"`
+		L64 Locator64 `json:"l64"`
+		L32 Locator32 `json:"l32"`
+	}
+	tests := []struct {
+		description string
+		input       string
+		expected    doc
+		expectedErr bool
+	}{
+		{
+			description: "round trip",
+			input:       `{"n":"0014:4fff:ff20:ee64","l64":"2001:0db8:1140:1000","l32":"192.0.2.1"}`,
+			expected: doc{
+				N:   NodeID{0x00, 0x14, 0x4f, 0xff, 0xff, 0x20, 0xee, 0x64},
+				L64: Locator64{0x20, 0x01, 0x0d, 0xb8, 0x11, 0x40, 0x10, 0x00},
+				L32: Locator32{192, 0, 2, 1},
+			},
+		},
+		{
+			description: "zero values",
+			input:       `{"n":"0000:0000:0000:0000","l64":"0000:0000:0000:0000","l32":"0.0.0.0"}`,
+		},
+		{description: "bad NodeID", input: `{"n":"0014:4fff:ff20"}`, expectedErr: true},
+		{description: "bad Locator64", input: `{"l64":"2001:db8::"}`, expectedErr: true},
+		{description: "bad Locator32", input: `{"l32":"192.0.2"}`, expectedErr: true},
+		{description: "number, not string", input: `{"n":5}`, expectedErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.description, func(t *testing.T) {
+			var got doc
+			err := json.Unmarshal([]byte(tt.input), &got)
+			if (err != nil) != tt.expectedErr {
+				t.Fatalf("err = %v, expectedErr %v", err, tt.expectedErr)
+			}
+			if tt.expectedErr {
+				return
+			}
+			if got != tt.expected {
+				t.Fatalf("got %+v, expected %+v", got, tt.expected)
+			}
+			out, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != tt.input {
+				t.Errorf("marshal = %s, expected %s", out, tt.input)
+			}
+		})
+	}
 }

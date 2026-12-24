@@ -9,7 +9,10 @@
 #   nix flake check path:. -L                            # lint, unit, race, fuzz smoke, DNS zone
 #   nix build path:.#checks.x86_64-linux.test-dns-zone -L
 #                                                        # knotd in the sandbox + integration test
+#   nix build path:.                                     # ilnp-lookup (the default package)
 #   nix run path:.#dns-test-server                       # knotd serving ilnp.test. on 127.0.0.1:5353
+#   nix run path:. -- -server 127.0.0.1:5353 mobile.ilnp.test
+#                                                        # ilnp-lookup against it
 #   nix run path:.#fuzz-all                              # every Fuzz* target (FUZZTIME=30s each)
 #   nix run path:.#upstream-checkout                     # go + x/net at upstream/pins.json in ./build
 #

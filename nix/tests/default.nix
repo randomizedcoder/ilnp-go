@@ -47,7 +47,7 @@ in
         sleep 0.1
       done
       grep -q 'server started answering' $rundir/knotd.log || { cat $rundir/knotd.log; exit 1; }
-      ILNP_DNS_ADDR=127.0.0.1:$port go test -tags integration -run Integration -count=1 -v ./dnsrr
+      ILNP_DNS_ADDR=127.0.0.1:$port go test -tags integration -run Integration -count=1 -v ./...
     '';
   };
 }

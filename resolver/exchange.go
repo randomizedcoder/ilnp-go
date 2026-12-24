@@ -1,0 +1,219 @@
+package resolver
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+// ednsSize is the UDP payload size advertised in EDNS(0): the DNS Flag Day
+// 2020 value, which avoids IP fragmentation on common paths.
+const ednsSize = 1232
+
+// response is the part of a DNS reply the lookup uses.
+type response struct {
+	rcode   dnsmessage.RCode
+	answers []dnsmessage.Resource
+}
+
+// errServer marks a reply that tells the client to try another server:
+// SERVFAIL, REFUSED, FORMERR, NOTIMP or an unexpected RCODE.
+var errServer = errors.New("server misbehaving")
+
+// errMismatch marks a reply that does not answer our query.
+var errMismatch = errors.New("response does not match query")
+
+// exchange asks the configured servers for name and typ until one gives a
+// usable answer (NOERROR or NXDOMAIN). Transport errors and server failures
+// move on to the next server; the last error is returned if all fail.
+func (r *Resolver) exchange(ctx context.Context, cfg Config, name string, typ dnsmessage.Type) (response, error) {
+	q := dnsmessage.Question{Name: dnsmessage.MustNewName(name), Type: typ, Class: dnsmessage.ClassINET}
+	var last error
+	for range cfg.Attempts {
+		for _, server := range cfg.Servers {
+			if err := ctx.Err(); err != nil {
+				return response{}, err
+			}
+			resp, err := r.tryServer(ctx, cfg.Timeout, server, q)
+			if err == nil {
+				return resp, nil
+			}
+			if ctx.Err() != nil {
+				return response{}, ctx.Err()
+			}
+			last = err
+		}
+	}
+	return response{}, last
+}
+
+// tryServer runs one query against one server over UDP, retrying over TCP
+// when the UDP reply is truncated.
+func (r *Resolver) tryServer(parent context.Context, timeout time.Duration, server string, q dnsmessage.Question) (response, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	id := newID()
+	msg, err := buildQuery(id, q)
+	if err != nil {
+		return response{}, err
+	}
+	resp, truncated, err := r.roundTrip(ctx, "udp", server, id, q, msg)
+	if err == nil && truncated {
+		resp, _, err = r.roundTrip(ctx, "tcp", server, id, q, msg)
+	}
+	if errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil {
+		// The per-query timeout, not the caller's deadline: retryable.
+		err = timeoutError{}
+	}
+	return resp, err
+}
+
+// timeoutError is a per-query timeout, as a net.Error.
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+func (r *Resolver) dial(ctx context.Context, network, server string) (net.Conn, error) {
+	if r.Dial != nil {
+		return r.Dial(ctx, network, server)
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, network, server)
+}
+
+func (r *Resolver) roundTrip(ctx context.Context, network, server string, id uint16, q dnsmessage.Question, msg []byte) (resp response, truncated bool, err error) {
+	c, err := r.dial(ctx, network, server)
+	if err != nil {
+		return response{}, false, err
+	}
+	defer c.Close()
+	if d, ok := ctx.Deadline(); ok {
+		if err := c.SetDeadline(d); err != nil {
+			return response{}, false, err
+		}
+	}
+	// Unblock reads when ctx is cancelled before the deadline.
+	stop := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+
+	if _, ok := c.(net.PacketConn); ok {
+		if _, err := c.Write(msg); err != nil {
+			return response{}, false, err
+		}
+		// Read up to the largest datagram, not ednsSize: a server that
+		// ignores EDNS must not yield a silently cut reply.
+		buf := make([]byte, 65535)
+		for {
+			n, err := c.Read(buf)
+			if err != nil {
+				return response{}, false, ctxErr(ctx, err)
+			}
+			resp, truncated, err := parseResponse(buf[:n], id, q)
+			if errors.Is(err, errMismatch) {
+				// A stray or spoofed datagram; keep waiting for ours.
+				continue
+			}
+			return resp, truncated, err
+		}
+	}
+
+	out := binary.BigEndian.AppendUint16(make([]byte, 0, 2+len(msg)), uint16(len(msg))) //nolint:gosec // query is far below 64 KiB
+	if _, err := c.Write(append(out, msg...)); err != nil {
+		return response{}, false, ctxErr(ctx, err)
+	}
+	var l [2]byte
+	if _, err := io.ReadFull(c, l[:]); err != nil {
+		return response{}, false, ctxErr(ctx, err)
+	}
+	buf := make([]byte, binary.BigEndian.Uint16(l[:]))
+	if _, err := io.ReadFull(c, buf); err != nil {
+		return response{}, false, ctxErr(ctx, err)
+	}
+	return parseResponse(buf, id, q)
+}
+
+// ctxErr prefers the context's error, so a cancelled lookup reports
+// cancellation rather than the I/O error it caused.
+func ctxErr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+func newID() uint16 {
+	var b [2]byte
+	_, _ = rand.Read(b[:])
+	return binary.BigEndian.Uint16(b[:])
+}
+
+func buildQuery(id uint16, q dnsmessage.Question) ([]byte, error) {
+	b := dnsmessage.NewBuilder(make([]byte, 2, 514), dnsmessage.Header{ID: id, RecursionDesired: true})
+	b.EnableCompression()
+	if err := b.StartQuestions(); err != nil {
+		return nil, err
+	}
+	if err := b.Question(q); err != nil {
+		return nil, err
+	}
+	if err := b.StartAdditionals(); err != nil {
+		return nil, err
+	}
+	var opt dnsmessage.ResourceHeader
+	if err := opt.SetEDNS0(ednsSize, dnsmessage.RCodeSuccess, false); err != nil {
+		return nil, err
+	}
+	if err := b.OPTResource(opt, dnsmessage.OPTResource{}); err != nil {
+		return nil, err
+	}
+	msg, err := b.Finish()
+	if err != nil {
+		return nil, err
+	}
+	return msg[2:], nil
+}
+
+// parseResponse checks that msg answers query id/q and returns its RCODE and
+// answer section. A reply with a failure RCODE returns errServer.
+func parseResponse(msg []byte, id uint16, q dnsmessage.Question) (response, bool, error) {
+	var p dnsmessage.Parser
+	h, err := p.Start(msg)
+	if err != nil {
+		return response{}, false, errMismatch
+	}
+	if h.ID != id || !h.Response {
+		return response{}, false, errMismatch
+	}
+	got, err := p.Question()
+	if err != nil || got.Type != q.Type || got.Class != q.Class || !sameName(got.Name.String(), q.Name.String()) {
+		return response{}, false, errMismatch
+	}
+	if h.Truncated {
+		return response{}, true, nil
+	}
+	switch h.RCode {
+	case dnsmessage.RCodeSuccess, dnsmessage.RCodeNameError:
+	default:
+		return response{}, false, fmt.Errorf("%w: rcode %v", errServer, h.RCode)
+	}
+	if err := p.SkipAllQuestions(); err != nil {
+		return response{}, false, fmt.Errorf("%w: %w", ErrMalformed, err)
+	}
+	answers, err := p.AllAnswers()
+	if err != nil {
+		return response{}, false, fmt.Errorf("%w: %w", ErrMalformed, err)
+	}
+	return response{rcode: h.RCode, answers: answers}, false, nil
+}
+
+func sameName(a, b string) bool { return strings.EqualFold(a, b) }

@@ -2,3 +2,8 @@
 
 - [go-ilnp-development.md](go-ilnp-development.md) — engineering plan: standards,
   phases A–D, build workflow, upstream sequence.
+- [linux-ilnp-port.md](linux-ilnp-port.md) — Linux 4.9.52 prototype review,
+  proposed v7.4 changes and validation plan.
+- [ilnp-handover-test.md](ilnp-handover-test.md) — Phase D test design for
+  one TCP connection across four links, using Nix VMs.
+- [rfc/](rfc/README.md) — all nine ILNP RFCs in searchable plain text.

@@ -44,13 +44,14 @@ in
         # are fetched.
         export GOPROXY=off GOFLAGS=-mod=mod GOTOOLCHAIN=local CGO_ENABLED=0
         pkg=./dns/dnsmessage
+        # Each step ends in `|| exit 1`: errexit is ignored inside `if !`.
         if ! (
-          unformatted=$(gofmt -l dns/dnsmessage)
+          unformatted=$(gofmt -l dns/dnsmessage) || exit 1
           [ -z "$unformatted" ] || { echo "gofmt: $unformatted"; exit 1; }
-          go vet $pkg
-          go test -count=1 -v $pkg
-          go test -count=1 -run '^$' -fuzz '^FuzzILNPUnpackPack$' -fuzztime 5s $pkg
-          go test -count=1 -run '^$' -fuzz '^FuzzUnpackPack$' -fuzztime 5s $pkg
+          go vet $pkg || exit 1
+          go test -count=1 -v $pkg || exit 1
+          go test -count=1 -run '^$' -fuzz '^FuzzILNPUnpackPack$' -fuzztime 5s $pkg || exit 1
+          go test -count=1 -run '^$' -fuzz '^FuzzUnpackPack$' -fuzztime 5s $pkg || exit 1
         ) > $HOME/log 2>&1; then
           cat $HOME/log
           exit 1

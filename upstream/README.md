@@ -35,6 +35,10 @@ The Go series is applied on top of the nixpkgs Go of the same release
 (`nix build path:.#go-patched`), and `checks.test-upstream-go` runs
 `net` tests with it. The pinned go `ref` must match that release.
 
+`checks.test-go-xnet-patched` runs this module's tests with the patched
+`dns/dnsmessage` in place of the vendored release (same pin), so the
+resolver keeps working once the stock codec parses ILNP records itself.
+
 `0001` edits the vendored copy by hand, so the vendor consistency test
 (`cmd/internal/moddeps`, long mode, needs the network) reports it. That
 is expected until x/net carries the change and Go re-vendors.

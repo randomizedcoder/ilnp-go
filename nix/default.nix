@@ -34,7 +34,7 @@ let
   fuzzAll = import ./fuzz-all.nix { inherit pkgs mkGoCheck; };
   dnsTestServer = import ./apps/dns-test-server.nix { inherit pkgs; };
   upstreamCheckout = import ./apps/upstream-checkout.nix { inherit pkgs; };
-  upstream = import ./upstream { inherit pkgs lib; };
+  upstream = import ./upstream { inherit pkgs lib mkGoCheck; };
 
   checks =
     import ./checks {

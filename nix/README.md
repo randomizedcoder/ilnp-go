@@ -1,0 +1,50 @@
+# Nix
+
+`flake.nix` is a thin orchestrator; `nix/default.nix` wires the modules
+below. Modelled on xtcp2's layout.
+
+> This repository uses SHA-256 git objects, which Nix's libgit2 cannot open.
+> Use `path:.` flake refs (`nix build path:.#…`); a bare `.` fails with
+> `unknown object format 'sha256'`. `path:` also includes untracked files.
+
+## Targets
+
+| Command | What |
+|---|---|
+| `nix develop path:.` | Dev shell; `ilnp-help` lists commands |
+| `nix flake check path:. -L` | Every check below |
+| `nix build path:.#checks.x86_64-linux.<name> -L` | One check |
+| `nix run path:.#dns-test-server` | knotd serving `ilnp.test.` on 127.0.0.1:5353 (`LISTEN=addr@port`) |
+| `nix run path:.#fuzz-all` | Every `Fuzz*` target, `FUZZTIME` (30s) each, `FUZZ_FILTER=<regex>` |
+| `nix run path:.#upstream-checkout` | go + x/net at `upstream/pins.json` into `./build/` |
+| `nix fmt path:.` | nixfmt |
+
+### Checks
+
+| Name | What |
+|---|---|
+| `gofmt`, `go-vet`, `golangci-lint` | Go static analysis (`.golangci.yml`) |
+| `nix-fmt`, `deadnix`, `statix` | Nix static analysis |
+| `test-go-unit` | `go test ./...` |
+| `test-go-race` | `go test -race ./...` (cgo) |
+| `test-fuzz-smoke` | Every fuzz target for 5s |
+| `test-dns-zone` | `kzonecheck`, then knotd on sandbox loopback and the `integration`-tagged tests against it |
+
+## Modules
+
+| File | Role |
+|---|---|
+| `versions.nix` | Pinned tools, Go vendor hash — single source of truth |
+| `packages.nix` | Dev shell package lists |
+| `devshell.nix` | `mkShell` + `ilnp-help` |
+| `lib/goSource.nix` | Source filter: drops docs/Nix so Go checks stay cached |
+| `lib/goModules.nix` | Vendored module tree (`vendoredSource`) |
+| `lib/mkGoCheck.nix` | Sandboxed Go check builder |
+| `checks/`, `tests/` | Check sets merged into `checks` |
+| `apps/`, `fuzz-all.nix`, `scripts/` | Apps and their scripts |
+
+## Bumping the vendor hash
+
+After a `go.mod`/`go.sum` change, set `goVendorHash` in `versions.nix` to
+`lib.fakeHash`, run `nix build path:.#vendoredSource`, and paste the `got:`
+hash.

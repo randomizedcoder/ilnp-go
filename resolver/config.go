@@ -182,17 +182,29 @@ func (c Config) nameList(host string) []string {
 	return names
 }
 
-// validName reports whether name is a syntactically usable DNS name: labels
-// of 1 to 63 bytes, at most 253 bytes of presentation text without the
-// final dot, and not the root alone.
-func validName(name string) bool {
+// validName reports whether name is a usable host name: see isHostname.
+// It vets user input; isHostname vets names taken from replies.
+func validName(name string) bool { return isHostname(name) }
+
+// isHostname reports whether name, with or without the final dot, is a
+// host name as the standard library's isDomainName accepts: labels of 1
+// to 63 bytes of letters, digits, '_' and '-', no label starting or ending
+// with '-', at most 253 bytes without the final dot, and not the root.
+func isHostname(name string) bool {
 	name = strings.TrimSuffix(name, ".")
 	if name == "" || len(name) > 253 {
 		return false
 	}
 	for l := range strings.SplitSeq(name, ".") {
-		if l == "" || len(l) > 63 {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
 			return false
+		}
+		for i := range len(l) {
+			c := l[i]
+			ok := 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '-'
+			if !ok {
+				return false
+			}
 		}
 	}
 	return true

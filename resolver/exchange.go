@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"strings"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -216,4 +215,24 @@ func parseResponse(msg []byte, id uint16, q dnsmessage.Question) (response, bool
 	return response{rcode: h.RCode, answers: answers}, false, nil
 }
 
-func sameName(a, b string) bool { return strings.EqualFold(a, b) }
+// sameName compares DNS names with ASCII-only case folding (RFC 4343).
+// strings.EqualFold folds Unicode too, which would match "k" with the
+// Kelvin sign U+212A.
+func sameName(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if lowerASCII(a[i]) != lowerASCII(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func lowerASCII(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
+}

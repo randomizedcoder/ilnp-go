@@ -534,3 +534,173 @@ func TestLookupILNPConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestLookupILNPCNAMEOwnerNotRequeried(t *testing.T) {
+	// The NID query for the CNAME target fails if asked directly. The NIDs
+	// from the alias reply must be used, not a second, unchecked query.
+	zone := dnstest.Zone(testZone)
+	var direct int
+	var mu sync.Mutex
+	h := func(network string, req dnsmessage.Message) dnstest.Reply {
+		q := req.Questions[0]
+		if q.Type == dnsrr.TypeNID && sameName(q.Name.String(), "node.ilnp.test.") {
+			mu.Lock()
+			direct++
+			mu.Unlock()
+			return dnstest.Reply{Msg: dnstest.ReplyTo(req, dnsmessage.RCodeServerFailure)}
+		}
+		return zone(network, req)
+	}
+	r, _ := newResolver(t, h)
+	got, err := r.LookupILNP(context.Background(), "alias.ilnp.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.NIDs) != 1 || got.NIDs[0].Owner != "node.ilnp.test." {
+		t.Errorf("NIDs %+v, expected the one from the alias reply", got.NIDs)
+	}
+	if direct != 0 {
+		t.Errorf("NID re-queried at the CNAME target %d times", direct)
+	}
+}
+
+func TestLookupILNPMaxRecords(t *testing.T) {
+	tests := []struct {
+		description     string
+		n               int
+		expected        int
+		expectedLowPref uint16
+	}{
+		{description: "below the cap", n: MaxRecords - 1, expected: MaxRecords - 1, expectedLowPref: 1},
+		{description: "at the cap", n: MaxRecords, expected: MaxRecords, expectedLowPref: 1},
+		{description: "above the cap keeps the most preferred", n: 200, expected: MaxRecords, expectedLowPref: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.description, func(t *testing.T) {
+			var zone []dnsmessage.Resource
+			// Listed least preferred first, so the cap must sort before cutting.
+			for i := tt.n; i >= 1; i-- {
+				zone = append(zone,
+					rr("big.ilnp.test.", dnsrr.NIDResource{Preference: uint16(i), NodeID: ilnp.NodeID{0, 0, 0, 0, 0, 0, byte(i >> 8), byte(i)}}),
+					rr("big.ilnp.test.", dnsrr.L64Resource{Preference: uint16(i), Locator: ilnp.Locator64{0x20, 0x01, 0x0d, 0xb8, 0, 0, byte(i >> 8), byte(i)}}))
+			}
+			r, _ := newResolver(t, dnstest.Zone(zone))
+			got, err := r.LookupILNP(context.Background(), "big.ilnp.test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.NIDs) != tt.expected || len(got.L64s) != tt.expected {
+				t.Fatalf("kept %d NIDs and %d L64s, expected %d", len(got.NIDs), len(got.L64s), tt.expected)
+			}
+			if got.NIDs[0].Preference != tt.expectedLowPref || got.L64s[0].Preference != tt.expectedLowPref {
+				t.Errorf("first preferences %d/%d, expected %d", got.NIDs[0].Preference, got.L64s[0].Preference, tt.expectedLowPref)
+			}
+			if c := len(got.Candidates()); c != tt.expected*tt.expected {
+				t.Errorf("%d candidates, expected %d", c, tt.expected*tt.expected)
+			}
+		})
+	}
+}
+
+func TestLookupILNPUnsafeNames(t *testing.T) {
+	zone := []dnsmessage.Resource{
+		nidRR("lpesc.ilnp.test.", 10, nid1),
+		lpRR("lpesc.ilnp.test.", 10, "si\x1b[2Jte.ilnp.test."),
+		nidRR("lpspace.ilnp.test.", 10, nid1),
+		lpRR("lpspace.ilnp.test.", 10, "a b.ilnp.test."),
+		cnameRR("cnesc.ilnp.test.", "no\x07de.ilnp.test."),
+		nidRR("ok.ilnp.test.", 10, nid1),
+		l64RR("ok.ilnp.test.", 10, "2001:db8:1140:1000"),
+		lpRR("ok.ilnp.test.", 10, "under_score.ilnp.test."),
+	}
+	tests := []struct {
+		description string
+		host        string
+		expectedErr error
+	}{
+		{description: "LP target with an escape sequence", host: "lpesc.ilnp.test", expectedErr: ErrMalformed},
+		{description: "LP target with a space", host: "lpspace.ilnp.test", expectedErr: ErrMalformed},
+		{description: "CNAME target with a control byte", host: "cnesc.ilnp.test", expectedErr: ErrMalformed},
+		{description: "underscore in LP target allowed", host: "ok.ilnp.test"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.description, func(t *testing.T) {
+			r, _ := newResolver(t, dnstest.Zone(zone))
+			_, err := r.LookupILNP(context.Background(), tt.host)
+			checkErr(t, err, tt.expectedErr, false)
+		})
+	}
+}
+
+func TestLookupILNPKelvinOwnerIgnored(t *testing.T) {
+	// "K" (KELVIN SIGN) Unicode-folds to "k". A record owned by
+	// "Kode.ilnp.test." must not be taken for node.ilnp.test.
+	zone := dnstest.Zone(testZone)
+	evil := nidRR("Kode.ilnp.test.", 1, "0000:0000:0000:0bad")
+	r, _ := newResolver(t, func(network string, req dnsmessage.Message) dnstest.Reply {
+		rep := zone(network, req)
+		rep.Msg.Answers = append([]dnsmessage.Resource{evil}, rep.Msg.Answers...)
+		return rep
+	})
+	got, err := r.LookupILNP(context.Background(), "node.ilnp.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.NIDs) != 1 || got.NIDs[0].NodeID.String() != nid1 {
+		t.Errorf("NIDs %+v", got.NIDs)
+	}
+}
+
+func TestIsHostname(t *testing.T) {
+	tests := []struct {
+		description string
+		name        string
+		expected    bool
+	}{
+		{description: "simple", name: "node.ilnp.test.", expected: true},
+		{description: "no final dot", name: "node.ilnp.test", expected: true},
+		{description: "digits, hyphen inside, underscore", name: "a-1._srv.test", expected: true},
+		{description: "upper case", name: "NODE.Test", expected: true},
+		{description: "leading hyphen", name: "-a.test", expected: false},
+		{description: "trailing hyphen", name: "a-.test", expected: false},
+		{description: "space", name: "a b.test", expected: false},
+		{description: "escape byte", name: "a\x1b.test", expected: false},
+		{description: "NUL", name: "a\x00.test", expected: false},
+		{description: "non-ASCII", name: "café.test", expected: false},
+		{description: "backslash", name: `a\.test`, expected: false},
+		{description: "empty label", name: "a..test", expected: false},
+		{description: "root", name: ".", expected: false},
+		{description: "empty", name: "", expected: false},
+		{description: "63-byte label", name: strings.Repeat("a", 63) + ".test", expected: true},
+		{description: "64-byte label", name: strings.Repeat("a", 64) + ".test", expected: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.description, func(t *testing.T) {
+			if got := isHostname(tt.name); got != tt.expected {
+				t.Errorf("isHostname(%q) = %v, expected %v", tt.name, got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestSameName(t *testing.T) {
+	tests := []struct {
+		description string
+		a, b        string
+		expected    bool
+	}{
+		{description: "equal", a: "node.test.", b: "node.test.", expected: true},
+		{description: "ASCII case folded", a: "NoDe.TEST.", b: "node.test.", expected: true},
+		{description: "different", a: "node.test.", b: "nodf.test.", expected: false},
+		{description: "different length", a: "node.test.", b: "node.test", expected: false},
+		{description: "Kelvin sign is not k", a: "Kode.test.", b: "kode.test.", expected: false},
+		{description: "non-letters not folded", a: "[.test.", b: "{.test.", expected: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.description, func(t *testing.T) {
+			if got := sameName(tt.a, tt.b); got != tt.expected {
+				t.Errorf("sameName(%q, %q) = %v, expected %v", tt.a, tt.b, got, tt.expected)
+			}
+		})
+	}
+}

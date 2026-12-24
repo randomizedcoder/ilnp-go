@@ -37,6 +37,9 @@ const (
 	// DefaultMaxLP is how many LP records a lookup follows when
 	// Resolver.MaxLP is zero.
 	DefaultMaxLP = 8
+	// MaxRecords bounds the records kept per RRset, most preferred first,
+	// so a hostile reply cannot make Candidates (NIDs × L64s) explode.
+	MaxRecords = 32
 	// parallelQueries bounds the queries one lookup has in flight.
 	parallelQueries = 4
 )
@@ -90,7 +93,8 @@ type LP struct {
 }
 
 // RecordSet is the ILNP data for one owner name. Each slice is sorted by
-// preference, smallest first, keeping the server's order among equals.
+// preference, smallest first, keeping the server's order among equals, and
+// holds at most MaxRecords entries.
 type RecordSet struct {
 	// Name is the absolute owner name the records belong to: the first
 	// search-list candidate with NID records, after following CNAMEs.
@@ -229,6 +233,7 @@ func (r *Resolver) LookupILNP(ctx context.Context, host string) (RecordSet, erro
 
 	var (
 		set        RecordSet
+		nids       *result
 		nameExists bool
 		skipped    error
 	)
@@ -244,7 +249,7 @@ func (r *Resolver) LookupILNP(ctx context.Context, host string) (RecordSet, erro
 			continue
 		}
 		if len(res.rrs) > 0 {
-			set.Name = res.owner
+			set.Name, nids = res.owner, res
 			break
 		}
 		nameExists = nameExists || res.rcode == dnsmessage.RCodeSuccess
@@ -262,7 +267,7 @@ func (r *Resolver) LookupILNP(ctx context.Context, host string) (RecordSet, erro
 		return RecordSet{}, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
 
-	if err := l.records(ctx, &set); err != nil {
+	if err := l.records(ctx, &set, nids); err != nil {
 		return RecordSet{}, err
 	}
 	if !set.hasLocator() {
@@ -334,15 +339,15 @@ func (l *lookup) get(ctx context.Context, name string, typ dnsmessage.Type) *res
 	return res
 }
 
-// records fills set with the L64, L32 and LP records of set.Name and the
-// locators of each LP target, running up to parallelQueries queries at
-// once. The first failure cancels the rest.
-func (l *lookup) records(ctx context.Context, set *RecordSet) error {
+// records fills set with the NIDs already found (nid, the reply that chose
+// set.Name, so they are never re-queried), the L64, L32 and LP records of
+// set.Name, and the locators of each LP target, running up to
+// parallelQueries queries at once. The first failure cancels the rest.
+func (l *lookup) records(ctx context.Context, set *RecordSet, nid *result) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	var nid, l64, l32, lp *result
-	nid = l.get(ctx, set.Name, dnsrr.TypeNID)
+	var l64, l32, lp *result
 	if err := l.parallel(ctx, cancel,
 		func() error { l64 = l.get(ctx, set.Name, dnsrr.TypeL64); return l64.err },
 		func() error { l32 = l.get(ctx, set.Name, dnsrr.TypeL32); return l32.err },
@@ -424,7 +429,7 @@ func toL32(rec record, r dnsrr.L32Resource) L32 {
 }
 
 // collect converts res's records of type R with conv, sorted by
-// preference.
+// preference and cut to MaxRecords.
 func collect[R dnsrr.Resource, T any](res *result, conv func(record, R) T) []T {
 	if res == nil || res.err != nil {
 		return nil
@@ -436,6 +441,7 @@ func collect[R dnsrr.Resource, T any](res *result, conv func(record, R) T) []T {
 		}
 	}
 	slices.SortStableFunc(recs, func(a, b record) int { return cmp.Compare(a.rr.Pref(), b.rr.Pref()) })
+	recs = recs[:min(len(recs), MaxRecords)]
 	out := make([]T, 0, len(recs))
 	for _, rec := range recs {
 		out = append(out, conv(rec, rec.rr.(R)))
@@ -445,7 +451,9 @@ func collect[R dnsrr.Resource, T any](res *result, conv func(record, R) T) []T {
 
 // extract follows the CNAME chain from qname through answers and returns
 // the final owner and its records of type typ, decoded. Records for any
-// other owner are ignored, so unrelated answer data cannot leak in.
+// other owner are ignored, so unrelated answer data cannot leak in. CNAME
+// and LP targets must be host names (isHostname): names from the wire are
+// later printed and queried, so control bytes and the like are refused.
 func extract(qname string, typ dnsmessage.Type, answers []dnsmessage.Resource) (string, []record, error) {
 	owner := qname
 	for range MaxCNAME + 1 {
@@ -467,9 +475,15 @@ func extract(qname string, typ dnsmessage.Type, answers []dnsmessage.Resource) (
 				if err != nil {
 					return "", nil, fmt.Errorf("%w: %v record at %s: %w", ErrMalformed, typ, owner, err)
 				}
+				if lp, ok := rr.(dnsrr.LPResource); ok && !isHostname(lp.FQDN.String()) {
+					return "", nil, fmt.Errorf("%w: LP target at %s is not a host name", ErrMalformed, owner)
+				}
 				out = append(out, record{owner: a.Header.Name.String(), ttl: a.Header.TTL, rr: rr})
 			case dnsmessage.TypeCNAME:
 				if c, ok := a.Body.(*dnsmessage.CNAMEResource); ok {
+					if !isHostname(c.CNAME.String()) {
+						return "", nil, fmt.Errorf("%w: CNAME target at %s is not a host name", ErrMalformed, owner)
+					}
 					next = c.CNAME.String()
 				}
 			}

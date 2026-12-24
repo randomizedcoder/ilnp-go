@@ -6,13 +6,14 @@ Experimental engineering plan — 23 December 2026
 
 Start with ILNPv6 on Linux. Keep DNS support independent of kernel support. ILNP separates a 64-bit node identifier from a 64-bit routing locator; an identifier-locator vector (I-LV) has the same width as an IPv6 address, but ordinary IPv6 communication is not thereby ILNP communication.
 
-Read these first:
+The [offline RFC collection](rfc/README.md) includes all nine ILNP RFCs.
+Start with the following documents.
 
-- [RFC 6740 — architecture](https://www.rfc-editor.org/rfc/rfc6740)
-- [RFC 6741 — engineering considerations](https://www.rfc-editor.org/rfc/rfc6741)
-- [RFC 6742 — DNS records](https://www.rfc-editor.org/rfc/rfc6742)
-- [RFC 6743 — ICMPv6 locator update](https://www.rfc-editor.org/rfc/rfc6743)
-- [RFC 6744 — IPv6 nonce option](https://www.rfc-editor.org/rfc/rfc6744)
+- [RFC 6740 — architecture](rfc/rfc6740.txt)
+- [RFC 6741 — engineering considerations](rfc/rfc6741.txt)
+- [RFC 6742 — DNS records](rfc/rfc6742.txt)
+- [RFC 6743 — ICMPv6 locator update](rfc/rfc6743.txt)
+- [RFC 6744 — IPv6 nonce option](rfc/rfc6744.txt)
 - [Draft: ILNP usage by IPv6 applications](https://datatracker.ietf.org/doc/draft-bhatti-ilnp-ip6-apps/) — particularly relevant to this project; review its current revision before selecting a socket API.
 - [ILNP project](https://ilnp.cs.st-andrews.ac.uk/)
 
@@ -150,6 +151,10 @@ dig @127.0.0.1 -p 5353 mobile.ilnp.test. TYPE107
 Configure your test DNS server on port 5353 first. Unit tests should use the standard library's fake DNS server pattern, not public DNS. Cover explicit queries, additional data, missing records, CNAMEs, LP, preferences, truncation/TCP retry, timeout, cancellation, NXDOMAIN vs NODATA, unrelated owners and concurrent lookups. Verify ordinary A/AAAA results remain unchanged.
 
 ## 7. Phase D — connection integration (kernel dependent)
+
+See the [four-link handover test design](ilnp-handover-test.md) and the
+[Linux port design](linux-ilnp-port.md) for the reference implementation,
+proposed socket interface and Nix VM tests.
 
 Before editing socket code, demonstrate a working ILNP connection with the reference implementation's C application. Establish whether it uses ordinary AF_INET6 sockets, a socket option, special address semantics, or another API. Determine whether libc already performs ILNP selection. If ordinary sockets suffice with kernel support, Go may need only resolver and selection changes; otherwise add Linux-specific socket setup based on the documented ABI. Never invent constants or assume a concatenated address activates ILNP.
 

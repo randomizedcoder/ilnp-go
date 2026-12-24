@@ -23,6 +23,8 @@ multihome — without breaking connections. DNS publishes the parts as the
 
 The full engineering plan is in
 [docs/go-ilnp-development.md](docs/go-ilnp-development.md).
+Phase D has separate designs for the [Linux kernel port](docs/linux-ilnp-port.md)
+and the [four-link handover test](docs/ilnp-handover-test.md).
 
 ## Roadmap
 
@@ -86,11 +88,13 @@ Nix cannot read. See [nix/README.md](nix/README.md) for every target.
 
 ## References
 
-- [RFC 6740](https://www.rfc-editor.org/rfc/rfc6740) — architecture
-- [RFC 6741](https://www.rfc-editor.org/rfc/rfc6741) — engineering considerations
-- [RFC 6742](https://www.rfc-editor.org/rfc/rfc6742) — DNS records
-- [RFC 6743](https://www.rfc-editor.org/rfc/rfc6743) — ICMPv6 locator update
-- [RFC 6744](https://www.rfc-editor.org/rfc/rfc6744) — IPv6 nonce option
+The [offline RFC collection](docs/rfc/README.md) covers RFCs 6740–6748.
+
+- [RFC 6740](docs/rfc/rfc6740.txt) — architecture
+- [RFC 6741](docs/rfc/rfc6741.txt) — engineering considerations
+- [RFC 6742](docs/rfc/rfc6742.txt) — DNS records
+- [RFC 6743](docs/rfc/rfc6743.txt) — ICMPv6 locator update
+- [RFC 6744](docs/rfc/rfc6744.txt) — IPv6 nonce option
 - [draft-bhatti-ilnp-ip6-apps](https://datatracker.ietf.org/doc/draft-bhatti-ilnp-ip6-apps/)
 
 ## Licence

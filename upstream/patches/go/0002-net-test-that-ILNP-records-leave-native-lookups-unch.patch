@@ -1,0 +1,290 @@
+From e3fb45cbce0897bfc13bf0b6fbcb07b7391ab9c6 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <64496590+randomizedcoder@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:42:11 -0800
+Subject: [PATCH 2/2] net: test that ILNP records leave native lookups
+ unchanged
+
+With ILNP records (RFC 6742) in the vendored dnsmessage, the codec now
+parses NID, L32, L64 and LP into typed bodies and rejects malformed
+ones; before, they were UnknownResource and never failed. The native
+resolver must not depend on those bodies: it reads the headers of
+records it did not ask for and skips them.
+
+TestILNPVendoredCodec checks the vendored codec from net: typed bodies
+for each type, and Unpack errors for bad lengths, a compressed LP name
+and trailing bytes.
+
+TestILNPRecordsLeaveLookupsUnchanged puts well-formed and malformed
+ILNP records before the answers (passed over by skipToAnswer), between
+two answers (met by the per-lookup loops), and in the authority and
+additional sections, and checks that LookupIPAddr, LookupNetIP,
+LookupTXT and LookupMX return exactly what they return without them.
+Changing any of the four SkipAnswer calls involved into Answer fails
+exactly the malformed-record cases for that path.
+
+Not covered: the cgo resolver's cgoResSearch uses Parser.AllAnswers,
+which now rejects a malformed ILNP record in the answer section where
+it used to return it as UnknownResource. As with SVCB and HTTPS, this
+affects only replies carrying a malformed record of these types.
+---
+ src/net/dnsclient_ilnp_test.go | 248 +++++++++++++++++++++++++++++++++
+ 1 file changed, 248 insertions(+)
+ create mode 100644 src/net/dnsclient_ilnp_test.go
+
+diff --git a/src/net/dnsclient_ilnp_test.go b/src/net/dnsclient_ilnp_test.go
+new file mode 100644
+index 0000000000..60d6a628ab
+--- /dev/null
++++ b/src/net/dnsclient_ilnp_test.go
+@@ -0,0 +1,248 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build unix
++
++package net
++
++import (
++	"context"
++	"reflect"
++	"slices"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++
++	"golang.org/x/net/dns/dnsmessage"
++)
++
++// ILNP resource records (RFC 6742): NID, L32, L64 and LP. The vendored
++// dnsmessage parses them into typed bodies and rejects malformed ones, so
++// these tests check that the native resolver never depends on their
++// bodies: it reads the headers of records it did not ask for and skips
++// them.
++
++var (
++	ilnpNID = &dnsmessage.NIDResource{Preference: 10, NodeID: [8]byte{0x00, 0x14, 0x4f, 0xff, 0xff, 0x20, 0xee, 0x64}}
++	ilnpL64 = &dnsmessage.L64Resource{Preference: 10, Locator: [8]byte{0x20, 0x01, 0x0d, 0xb8, 0x11, 0x40, 0x10, 0x00}}
++	ilnpL32 = &dnsmessage.L32Resource{Preference: 10, Locator: [4]byte{192, 0, 2, 1}}
++	ilnpLP  = &dnsmessage.LPResource{Preference: 10, FQDN: mustNewName("net.ilnp.test.")}
++)
++
++// ilnpMessage returns a reply carrying body as its only answer.
++func ilnpMessage(body dnsmessage.ResourceBody) dnsmessage.Message {
++	name := mustNewName("node.ilnp.test.")
++	return dnsmessage.Message{
++		Header:    dnsmessage.Header{Response: true, Authoritative: true},
++		Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeALL, Class: dnsmessage.ClassINET}},
++		Answers: []dnsmessage.Resource{{
++			Header: dnsmessage.ResourceHeader{Name: name, Class: dnsmessage.ClassINET, TTL: 300},
++			Body:   body,
++		}},
++	}
++}
++
++func TestILNPVendoredCodec(t *testing.T) {
++	tests := []struct {
++		description string
++		body        dnsmessage.ResourceBody
++		expected    dnsmessage.ResourceBody // nil: Unpack must fail
++		wantErr     string
++	}{
++		{description: "NID unpacks typed", body: ilnpNID, expected: ilnpNID},
++		{description: "L64 unpacks typed", body: ilnpL64, expected: ilnpL64},
++		{description: "L32 unpacks typed", body: ilnpL32, expected: ilnpL32},
++		{description: "LP unpacks typed", body: ilnpLP, expected: ilnpLP},
++		{
++			description: "LP preference boundary 0xffff",
++			body:        &dnsmessage.LPResource{Preference: 0xffff, FQDN: mustNewName(".")},
++			expected:    &dnsmessage.LPResource{Preference: 0xffff, FQDN: mustNewName(".")},
++		},
++		{
++			description: "neighbouring type 108 stays unknown",
++			body:        &dnsmessage.UnknownResource{Type: 108, Data: []byte{1, 2, 3}},
++			expected:    &dnsmessage.UnknownResource{Type: 108, Data: []byte{1, 2, 3}},
++		},
++		{
++			description: "NID one byte long",
++			body:        &dnsmessage.UnknownResource{Type: dnsmessage.TypeNID, Data: make([]byte, 11)},
++			wantErr:     "resource length does not match record type",
++		},
++		{
++			description: "L32 one byte short",
++			body:        &dnsmessage.UnknownResource{Type: dnsmessage.TypeL32, Data: make([]byte, 5)},
++			wantErr:     "resource length does not match record type",
++		},
++		{
++			description: "L64 empty",
++			body:        &dnsmessage.UnknownResource{Type: dnsmessage.TypeL64},
++			wantErr:     "resource length does not match record type",
++		},
++		{
++			description: "LP compressed name",
++			body:        &dnsmessage.UnknownResource{Type: dnsmessage.TypeLP, Data: []byte{0, 10, 0xc0, 0x0c}},
++			wantErr:     "compressed name in record type that forbids compression",
++		},
++		{
++			description: "LP trailing byte",
++			body:        &dnsmessage.UnknownResource{Type: dnsmessage.TypeLP, Data: []byte{0, 10, 0, 0xff}},
++			wantErr:     "resource length does not match record type",
++		},
++	}
++	for _, tt := range tests {
++		t.Run(tt.description, func(t *testing.T) {
++			m := ilnpMessage(tt.body)
++			b, err := m.Pack()
++			if err != nil {
++				t.Fatalf("Pack: %v", err)
++			}
++			var got dnsmessage.Message
++			err = got.Unpack(b)
++			if tt.expected == nil {
++				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
++					t.Fatalf("Unpack error = %v, want %q", err, tt.wantErr)
++				}
++				return
++			}
++			if err != nil {
++				t.Fatalf("Unpack: %v", err)
++			}
++			if len(got.Answers) != 1 || !reflect.DeepEqual(got.Answers[0].Body, tt.expected) {
++				t.Fatalf("Unpack answers = %#v, want body %#v", got.Answers, tt.expected)
++			}
++		})
++	}
++}
++
++// ilnpLookupServer answers A, AAAA, TXT and MX queries with two records
++// each and puts extra, if any, into the named section of every reply.
++// "answer-first" puts it ahead of both, where skipToAnswer passes over
++// it; "answer-between" puts it between them, where the per-lookup answer
++// loops meet it before the second record.
++func ilnpLookupServer(extra dnsmessage.ResourceBody, section string) *fakeDNSServer {
++	return &fakeDNSServer{rh: func(_, _ string, q dnsmessage.Message, _ time.Time) (dnsmessage.Message, error) {
++		qq := q.Questions[0]
++		r := dnsmessage.Message{
++			Header:    dnsmessage.Header{ID: q.ID, Response: true, Authoritative: true},
++			Questions: q.Questions,
++		}
++		hdr := dnsmessage.ResourceHeader{Name: qq.Name, Class: dnsmessage.ClassINET, TTL: 300}
++		var bodies []dnsmessage.ResourceBody
++		switch qq.Type {
++		case dnsmessage.TypeA:
++			bodies = []dnsmessage.ResourceBody{&dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}, &dnsmessage.AResource{A: [4]byte{192, 0, 2, 2}}}
++		case dnsmessage.TypeAAAA:
++			a1, a2 := TestAddr6, TestAddr6
++			a2[15] = 2
++			bodies = []dnsmessage.ResourceBody{&dnsmessage.AAAAResource{AAAA: a1}, &dnsmessage.AAAAResource{AAAA: a2}}
++		case dnsmessage.TypeTXT:
++			bodies = []dnsmessage.ResourceBody{&dnsmessage.TXTResource{TXT: []string{"v=ilnp1"}}, &dnsmessage.TXTResource{TXT: []string{"v=ilnp2"}}}
++		case dnsmessage.TypeMX:
++			bodies = []dnsmessage.ResourceBody{&dnsmessage.MXResource{Pref: 10, MX: mustNewName("mx1.ilnp.test.")}, &dnsmessage.MXResource{Pref: 20, MX: mustNewName("mx2.ilnp.test.")}}
++		}
++		first := dnsmessage.Resource{Header: hdr, Body: bodies[0]}
++		second := dnsmessage.Resource{Header: hdr, Body: bodies[1]}
++		rr := dnsmessage.Resource{Header: hdr, Body: extra}
++		switch {
++		case extra == nil:
++			r.Answers = []dnsmessage.Resource{first, second}
++		case section == "answer-first":
++			r.Answers = []dnsmessage.Resource{rr, first, second}
++		case section == "answer-between":
++			r.Answers = []dnsmessage.Resource{first, rr, second}
++		case section == "authority":
++			r.Answers = []dnsmessage.Resource{first, second}
++			r.Authorities = []dnsmessage.Resource{rr}
++		case section == "additional":
++			r.Answers = []dnsmessage.Resource{first, second}
++			r.Additionals = []dnsmessage.Resource{rr}
++		}
++		return r, nil
++	}}
++}
++
++// ilnpLookup runs one lookup and renders its result as a string.
++func ilnpLookup(r *Resolver, kind string) (string, error) {
++	ctx := context.Background()
++	const host = "node.ilnp.test."
++	switch kind {
++	case "ip":
++		addrs, err := r.LookupIPAddr(ctx, host)
++		var s []string
++		for _, a := range addrs {
++			s = append(s, a.String())
++		}
++		slices.Sort(s)
++		return strings.Join(s, " "), err
++	case "ip6":
++		addrs, err := r.LookupNetIP(ctx, "ip6", host)
++		var s []string
++		for _, a := range addrs {
++			s = append(s, a.String())
++		}
++		slices.Sort(s)
++		return strings.Join(s, " "), err
++	case "txt":
++		txt, err := r.LookupTXT(ctx, host)
++		return strings.Join(txt, " "), err
++	case "mx":
++		mx, err := r.LookupMX(ctx, host)
++		var s []string
++		for _, m := range mx {
++			s = append(s, m.Host+" "+strconv.Itoa(int(m.Pref)))
++		}
++		return strings.Join(s, " "), err
++	}
++	panic("unknown lookup " + kind)
++}
++
++func TestILNPRecordsLeaveLookupsUnchanged(t *testing.T) {
++	lookups := []struct {
++		description string
++		kind        string
++		expected    string
++	}{
++		{description: "LookupIPAddr", kind: "ip", expected: "192.0.2.1 192.0.2.2 2001:db8::1 2001:db8::2"},
++		{description: "LookupNetIP ip6", kind: "ip6", expected: "2001:db8::1 2001:db8::2"},
++		{description: "LookupTXT", kind: "txt", expected: "v=ilnp1 v=ilnp2"},
++		{description: "LookupMX", kind: "mx", expected: "mx1.ilnp.test. 10 mx2.ilnp.test. 20"},
++	}
++	records := []struct {
++		description string
++		body        dnsmessage.ResourceBody
++	}{
++		{description: "none"},
++		{description: "NID", body: ilnpNID},
++		{description: "L64", body: ilnpL64},
++		{description: "L32", body: ilnpL32},
++		{description: "LP", body: ilnpLP},
++		{description: "NID bad length", body: &dnsmessage.UnknownResource{Type: dnsmessage.TypeNID, Data: make([]byte, 9)}},
++		{description: "L64 empty", body: &dnsmessage.UnknownResource{Type: dnsmessage.TypeL64}},
++		{description: "L32 too long", body: &dnsmessage.UnknownResource{Type: dnsmessage.TypeL32, Data: make([]byte, 7)}},
++		{description: "LP compressed", body: &dnsmessage.UnknownResource{Type: dnsmessage.TypeLP, Data: []byte{0, 10, 0xc0, 0x0c}}},
++		{description: "LP trailing byte", body: &dnsmessage.UnknownResource{Type: dnsmessage.TypeLP, Data: []byte{0, 10, 0, 0xff}}},
++	}
++	sections := []string{"answer-first", "answer-between", "authority", "additional"}
++
++	for _, rec := range records {
++		for _, section := range sections {
++			if rec.body == nil && section != "answer-first" {
++				continue
++			}
++			for _, lk := range lookups {
++				t.Run(rec.description+"/"+section+"/"+lk.description, func(t *testing.T) {
++					r := &Resolver{PreferGo: true, Dial: ilnpLookupServer(rec.body, section).DialContext}
++					got, err := ilnpLookup(r, lk.kind)
++					if err != nil {
++						t.Fatalf("lookup: %v", err)
++					}
++					if got != lk.expected {
++						t.Fatalf("lookup = %q, want %q", got, lk.expected)
++					}
++				})
++			}
++		}
++	}
++}
+-- 
+2.56.1
+

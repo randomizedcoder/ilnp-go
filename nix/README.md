@@ -20,6 +20,7 @@ below. Modelled on xtcp2's layout.
 | `nix run path:.#fuzz-all` | Every `Fuzz*` target, `FUZZTIME` (30s) each, `FUZZ_FILTER=<regex>` |
 | `nix run path:.#upstream-checkout` | go + x/net at `upstream/pins.json` into `./build/` |
 | `nix build path:.#x-net-patched` | x/net source with the patch series applied |
+| `nix build path:.#go-patched` | Go toolchain with `upstream/patches/go` applied (`./result/bin/go`) |
 | `nix fmt path:.` | nixfmt |
 
 ### Checks
@@ -33,6 +34,7 @@ below. Modelled on xtcp2's layout.
 | `test-fuzz-smoke` | Every fuzz target for 5s |
 | `test-dns-zone` | `kzonecheck`, then knotd on sandbox loopback and the `integration`-tagged tests (`dnsrr`, `resolver`) against it |
 | `test-upstream-x-net` | x/net at its pin with `upstream/patches/x-net` applied: gofmt, vet, `dns/dnsmessage` tests, 5s of each fuzz target |
+| `test-upstream-go` | Patched Go toolchain: gofmt and vet of the changes, the ILNP `net` tests, `go test -short net go/build`, `-race` on the DNS tests |
 
 ## Modules
 
@@ -47,7 +49,7 @@ below. Modelled on xtcp2's layout.
 | `lib/mkGoBinary.nix`, `binaries.nix` | `cmd/<name>` binaries, version from `versions.nix` |
 | `checks/`, `tests/` | Check sets merged into `checks` |
 | `apps/`, `fuzz-all.nix`, `scripts/` | Apps and their scripts |
-| `upstream/` | Patched x/net source and its check, from `upstream/pins.json` |
+| `upstream/` | Patched x/net source, patched Go toolchain and their checks, from `upstream/pins.json` |
 
 ## Bumping the vendor hash
 
@@ -58,4 +60,6 @@ hash.
 ## Bumping an upstream pin
 
 Edit `ref` and `rev` in `upstream/pins.json`, set `hash` to `""`, run
-`nix build path:.#x-net-patched`, and paste the `got:` hash.
+`nix build path:.#x-net-patched`, and paste the `got:` hash. The go pin
+has no hash: the toolchain is the nixpkgs Go with the series appended,
+and evaluation fails unless the go `ref` is that Go's release tag.

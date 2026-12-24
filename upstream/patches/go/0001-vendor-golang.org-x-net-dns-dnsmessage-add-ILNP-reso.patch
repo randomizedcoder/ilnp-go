@@ -1,0 +1,376 @@
+From 49ebda736146a4422feb76869336c96b62b676d1 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <64496590+randomizedcoder@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:34:17 -0800
+Subject: [PATCH 1/2] vendor/golang.org/x/net/dns/dnsmessage: add ILNP resource
+ records
+
+Temporary local vendor patch, not for submission: it applies the x/net
+change "dns/dnsmessage: add ILNP resource records (RFC 6742)" to the
+vendored copy, without its tests, so the standard library can be built
+and tested against it. Upstream, the x/net change lands first and
+reaches Go through the normal vendor update (go get, go mod vendor).
+
+The vendored x/net predates the version the x/net change was written
+against; it applies unchanged, offset only.
+---
+ .../golang.org/x/net/dns/dnsmessage/ilnp.go   | 285 ++++++++++++++++++
+ .../x/net/dns/dnsmessage/message.go           |  30 ++
+ 2 files changed, 315 insertions(+)
+ create mode 100644 src/vendor/golang.org/x/net/dns/dnsmessage/ilnp.go
+
+diff --git a/src/vendor/golang.org/x/net/dns/dnsmessage/ilnp.go b/src/vendor/golang.org/x/net/dns/dnsmessage/ilnp.go
+new file mode 100644
+index 0000000000..531959ca84
+--- /dev/null
++++ b/src/vendor/golang.org/x/net/dns/dnsmessage/ilnp.go
+@@ -0,0 +1,285 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package dnsmessage
++
++// Resource records of the Identifier-Locator Network Protocol (ILNP),
++// RFC 6742. Each has a 16-bit preference, smaller preferred, followed by
++// a fixed-size value or, for LP, a domain name.
++
++// An NIDResource is an NID Resource record: a 64-bit ILNP node identifier.
++type NIDResource struct {
++	Preference uint16
++	NodeID     [8]byte
++}
++
++func (r *NIDResource) realType() Type {
++	return TypeNID
++}
++
++// pack appends the wire format of the NIDResource to msg.
++func (r *NIDResource) pack(msg []byte, compression map[string]uint16, compressionOff int) ([]byte, error) {
++	return packBytes(packUint16(msg, r.Preference), r.NodeID[:]), nil
++}
++
++// GoString implements fmt.GoStringer.GoString.
++func (r *NIDResource) GoString() string {
++	return "dnsmessage.NIDResource{" +
++		"Preference: " + printUint16(r.Preference) + ", " +
++		"NodeID: [8]byte{" + printByteSlice(r.NodeID[:]) + "}}"
++}
++
++func unpackNIDResource(msg []byte, off int, length uint16) (NIDResource, error) {
++	var r NIDResource
++	var err error
++	r.Preference, err = unpackPreferenceAndValue(msg, off, length, r.NodeID[:])
++	return r, err
++}
++
++// An L32Resource is an L32 Resource record: a 32-bit ILNPv4 locator.
++type L32Resource struct {
++	Preference uint16
++	Locator    [4]byte
++}
++
++func (r *L32Resource) realType() Type {
++	return TypeL32
++}
++
++// pack appends the wire format of the L32Resource to msg.
++func (r *L32Resource) pack(msg []byte, compression map[string]uint16, compressionOff int) ([]byte, error) {
++	return packBytes(packUint16(msg, r.Preference), r.Locator[:]), nil
++}
++
++// GoString implements fmt.GoStringer.GoString.
++func (r *L32Resource) GoString() string {
++	return "dnsmessage.L32Resource{" +
++		"Preference: " + printUint16(r.Preference) + ", " +
++		"Locator: [4]byte{" + printByteSlice(r.Locator[:]) + "}}"
++}
++
++func unpackL32Resource(msg []byte, off int, length uint16) (L32Resource, error) {
++	var r L32Resource
++	var err error
++	r.Preference, err = unpackPreferenceAndValue(msg, off, length, r.Locator[:])
++	return r, err
++}
++
++// An L64Resource is an L64 Resource record: a 64-bit ILNPv6 locator.
++type L64Resource struct {
++	Preference uint16
++	Locator    [8]byte
++}
++
++func (r *L64Resource) realType() Type {
++	return TypeL64
++}
++
++// pack appends the wire format of the L64Resource to msg.
++func (r *L64Resource) pack(msg []byte, compression map[string]uint16, compressionOff int) ([]byte, error) {
++	return packBytes(packUint16(msg, r.Preference), r.Locator[:]), nil
++}
++
++// GoString implements fmt.GoStringer.GoString.
++func (r *L64Resource) GoString() string {
++	return "dnsmessage.L64Resource{" +
++		"Preference: " + printUint16(r.Preference) + ", " +
++		"Locator: [8]byte{" + printByteSlice(r.Locator[:]) + "}}"
++}
++
++func unpackL64Resource(msg []byte, off int, length uint16) (L64Resource, error) {
++	var r L64Resource
++	var err error
++	r.Preference, err = unpackPreferenceAndValue(msg, off, length, r.Locator[:])
++	return r, err
++}
++
++// An LPResource is an LP Resource record: the name of a subnetwork
++// whose L32 and L64 records hold the node's locators.
++type LPResource struct {
++	Preference uint16
++	FQDN       Name
++}
++
++func (r *LPResource) realType() Type {
++	return TypeLP
++}
++
++// pack appends the wire format of the LPResource to msg.
++func (r *LPResource) pack(msg []byte, compression map[string]uint16, compressionOff int) ([]byte, error) {
++	oldMsg := msg
++	msg = packUint16(msg, r.Preference)
++	// https://www.rfc-editor.org/rfc/rfc6742#section-2.4.1.2 prohibits
++	// compression of the FQDN, as does RFC 3597 for types that are not
++	// well-known.
++	msg, err := r.FQDN.pack(msg, nil, 0)
++	if err != nil {
++		return oldMsg, &nestedError{"LPResource.FQDN", err}
++	}
++	return msg, nil
++}
++
++// GoString implements fmt.GoStringer.GoString.
++func (r *LPResource) GoString() string {
++	return "dnsmessage.LPResource{" +
++		"Preference: " + printUint16(r.Preference) + ", " +
++		"FQDN: " + r.FQDN.GoString() + "}"
++}
++
++func unpackLPResource(msg []byte, off int, length uint16) (LPResource, error) {
++	end := off + int(length)
++	if end > len(msg) {
++		return LPResource{}, errResourceLen
++	}
++	// Bound the RDATA so that nothing is read past it.
++	rdata := msg[:end]
++	pref, off, err := unpackUint16(rdata, off)
++	if err != nil {
++		return LPResource{}, &nestedError{"Preference", err}
++	}
++	// The FQDN must not be compressed (RFC 6742, section 2.4.1.2): reject
++	// pointers before Name.unpack would follow them.
++	if err := checkUncompressedName(rdata, off); err != nil {
++		return LPResource{}, &nestedError{"FQDN", err}
++	}
++	var fqdn Name
++	if off, err = fqdn.unpack(rdata, off); err != nil {
++		return LPResource{}, &nestedError{"FQDN", err}
++	}
++	if off != end {
++		return LPResource{}, &nestedError{"FQDN", errInvalidResourceLen}
++	}
++	return LPResource{pref, fqdn}, nil
++}
++
++// checkUncompressedName returns errCompressedName if the name at off in
++// msg contains a compression pointer.
++func checkUncompressedName(msg []byte, off int) error {
++	for off < len(msg) {
++		c := int(msg[off])
++		switch c & 0xC0 {
++		case 0x00:
++			if c == 0 {
++				return nil
++			}
++			off += 1 + c
++		case 0xC0:
++			return errCompressedName
++		default:
++			return errReserved
++		}
++	}
++	// Truncated: left for Name.unpack to report.
++	return nil
++}
++
++// unpackPreferenceAndValue unpacks the RDATA of a record holding a
++// preference and a value of len(value) bytes, which must be its whole
++// length.
++func unpackPreferenceAndValue(msg []byte, off int, length uint16, value []byte) (uint16, error) {
++	if int(length) != uint16Len+len(value) {
++		return 0, errInvalidResourceLen
++	}
++	pref, off, err := unpackUint16(msg, off)
++	if err != nil {
++		return 0, &nestedError{"Preference", err}
++	}
++	if _, err := unpackBytes(msg, off, value); err != nil {
++		return 0, err
++	}
++	return pref, nil
++}
++
++// parseILNPResource parses the body of the current resource, of type t, with
++// unpack.
++func parseILNPResource[R any](p *Parser, t Type, unpack func([]byte, int, uint16) (R, error)) (R, error) {
++	var zero R
++	if !p.resHeaderValid || p.resHeaderType != t {
++		return zero, ErrNotStarted
++	}
++	r, err := unpack(p.msg, p.off, p.resHeaderLength)
++	if err != nil {
++		return zero, err
++	}
++	p.off += int(p.resHeaderLength)
++	p.resHeaderValid = false
++	p.index++
++	return r, nil
++}
++
++// NIDResource parses a single NIDResource.
++//
++// One of the XXXHeader methods must have been called before calling this
++// method.
++func (p *Parser) NIDResource() (NIDResource, error) {
++	return parseILNPResource(p, TypeNID, unpackNIDResource)
++}
++
++// L32Resource parses a single L32Resource.
++//
++// One of the XXXHeader methods must have been called before calling this
++// method.
++func (p *Parser) L32Resource() (L32Resource, error) {
++	return parseILNPResource(p, TypeL32, unpackL32Resource)
++}
++
++// L64Resource parses a single L64Resource.
++//
++// One of the XXXHeader methods must have been called before calling this
++// method.
++func (p *Parser) L64Resource() (L64Resource, error) {
++	return parseILNPResource(p, TypeL64, unpackL64Resource)
++}
++
++// LPResource parses a single LPResource.
++//
++// One of the XXXHeader methods must have been called before calling this
++// method.
++func (p *Parser) LPResource() (LPResource, error) {
++	return parseILNPResource(p, TypeLP, unpackLPResource)
++}
++
++// ilnpResource adds a single ILNP resource; name labels errors.
++func (b *Builder) ilnpResource(h ResourceHeader, r ResourceBody, name string) error {
++	if err := b.checkResourceSection(); err != nil {
++		return err
++	}
++	h.Type = r.realType()
++	msg, lenOff, err := h.pack(b.msg, b.compression, b.start)
++	if err != nil {
++		return &nestedError{"ResourceHeader", err}
++	}
++	preLen := len(msg)
++	if msg, err = r.pack(msg, b.compression, b.start); err != nil {
++		return &nestedError{name + " body", err}
++	}
++	if err := h.fixLen(msg, lenOff, preLen); err != nil {
++		return err
++	}
++	if err := b.incrementSectionCount(); err != nil {
++		return err
++	}
++	b.msg = msg
++	return nil
++}
++
++// NIDResource adds a single NIDResource.
++func (b *Builder) NIDResource(h ResourceHeader, r NIDResource) error {
++	return b.ilnpResource(h, &r, "NIDResource")
++}
++
++// L32Resource adds a single L32Resource.
++func (b *Builder) L32Resource(h ResourceHeader, r L32Resource) error {
++	return b.ilnpResource(h, &r, "L32Resource")
++}
++
++// L64Resource adds a single L64Resource.
++func (b *Builder) L64Resource(h ResourceHeader, r L64Resource) error {
++	return b.ilnpResource(h, &r, "L64Resource")
++}
++
++// LPResource adds a single LPResource.
++func (b *Builder) LPResource(h ResourceHeader, r LPResource) error {
++	return b.ilnpResource(h, &r, "LPResource")
++}
+diff --git a/src/vendor/golang.org/x/net/dns/dnsmessage/message.go b/src/vendor/golang.org/x/net/dns/dnsmessage/message.go
+index cbe94a38f5..c86f04a734 100644
+--- a/src/vendor/golang.org/x/net/dns/dnsmessage/message.go
++++ b/src/vendor/golang.org/x/net/dns/dnsmessage/message.go
+@@ -48,6 +48,10 @@ const (
+ 	TypeOPT   Type = 41
+ 	TypeSVCB  Type = 64
+ 	TypeHTTPS Type = 65
++	TypeNID   Type = 104
++	TypeL32   Type = 105
++	TypeL64   Type = 106
++	TypeLP    Type = 107
+ 
+ 	// Question.Type
+ 	TypeWKS   Type = 11
+@@ -70,6 +74,10 @@ var typeNames = map[Type]string{
+ 	TypeOPT:   "TypeOPT",
+ 	TypeSVCB:  "TypeSVCB",
+ 	TypeHTTPS: "TypeHTTPS",
++	TypeNID:   "TypeNID",
++	TypeL32:   "TypeL32",
++	TypeL64:   "TypeL64",
++	TypeLP:    "TypeLP",
+ 	TypeWKS:   "TypeWKS",
+ 	TypeHINFO: "TypeHINFO",
+ 	TypeMINFO: "TypeMINFO",
+@@ -292,6 +300,8 @@ var (
+ 	errStringTooLong      = errors.New("character string exceeds maximum length (255)")
+ 	errParamOutOfOrder    = errors.New("parameter out of order")
+ 	errTooLongSVCBValue   = errors.New("value too long (>65535 bytes)")
++	errInvalidResourceLen = errors.New("resource length does not match record type")
++	errCompressedName     = errors.New("compressed name in record type that forbids compression")
+ )
+ 
+ // Internal constants.
+@@ -2255,6 +2265,26 @@ func unpackResourceBody(msg []byte, off int, hdr ResourceHeader) (ResourceBody,
+ 		rb, err = unpackOPTResource(msg, off, hdr.Length)
+ 		r = &rb
+ 		name = "OPT"
++	case TypeNID:
++		var rb NIDResource
++		rb, err = unpackNIDResource(msg, off, hdr.Length)
++		r = &rb
++		name = "NID"
++	case TypeL32:
++		var rb L32Resource
++		rb, err = unpackL32Resource(msg, off, hdr.Length)
++		r = &rb
++		name = "L32"
++	case TypeL64:
++		var rb L64Resource
++		rb, err = unpackL64Resource(msg, off, hdr.Length)
++		r = &rb
++		name = "L64"
++	case TypeLP:
++		var rb LPResource
++		rb, err = unpackLPResource(msg, off, hdr.Length)
++		r = &rb
++		name = "LP"
+ 	default:
+ 		var rb UnknownResource
+ 		rb, err = unpackUnknownResource(hdr.Type, msg, off, hdr.Length)
+-- 
+2.56.1
+

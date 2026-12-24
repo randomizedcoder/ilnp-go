@@ -19,6 +19,7 @@ below. Modelled on xtcp2's layout.
 | `nix run path:.#dns-test-server` | knotd serving `ilnp.test.` on 127.0.0.1:5353 (`LISTEN=addr@port`) |
 | `nix run path:.#fuzz-all` | Every `Fuzz*` target, `FUZZTIME` (30s) each, `FUZZ_FILTER=<regex>` |
 | `nix run path:.#upstream-checkout` | go + x/net at `upstream/pins.json` into `./build/` |
+| `nix build path:.#x-net-patched` | x/net source with the patch series applied |
 | `nix fmt path:.` | nixfmt |
 
 ### Checks
@@ -31,6 +32,7 @@ below. Modelled on xtcp2's layout.
 | `test-go-race` | `go test -race ./...` (cgo) |
 | `test-fuzz-smoke` | Every fuzz target for 5s |
 | `test-dns-zone` | `kzonecheck`, then knotd on sandbox loopback and the `integration`-tagged tests (`dnsrr`, `resolver`) against it |
+| `test-upstream-x-net` | x/net at its pin with `upstream/patches/x-net` applied: gofmt, vet, `dns/dnsmessage` tests, 5s of each fuzz target |
 
 ## Modules
 
@@ -45,9 +47,15 @@ below. Modelled on xtcp2's layout.
 | `lib/mkGoBinary.nix`, `binaries.nix` | `cmd/<name>` binaries, version from `versions.nix` |
 | `checks/`, `tests/` | Check sets merged into `checks` |
 | `apps/`, `fuzz-all.nix`, `scripts/` | Apps and their scripts |
+| `upstream/` | Patched x/net source and its check, from `upstream/pins.json` |
 
 ## Bumping the vendor hash
 
 After a `go.mod`/`go.sum` change, set `goVendorHash` in `versions.nix` to
 `lib.fakeHash`, run `nix build path:.#vendoredSource`, and paste the `got:`
 hash.
+
+## Bumping an upstream pin
+
+Edit `ref` and `rev` in `upstream/pins.json`, set `hash` to `""`, run
+`nix build path:.#x-net-patched`, and paste the `got:` hash.

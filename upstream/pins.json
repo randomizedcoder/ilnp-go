@@ -9,6 +9,7 @@
     "url": "https://go.googlesource.com/net",
     "ref": "v0.65.0",
     "rev": "58ee280cb858adbec19a82a7ed60523faa49953b",
-    "branch": "experiment/ilnp-dns"
+    "branch": "experiment/ilnp-dns",
+    "hash": "sha256-4ExAxFF8Q/kKUc05FPRBy9I6O1SgojSi5qfrXAs+aSM="
   }
 }

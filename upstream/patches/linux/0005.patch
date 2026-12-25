@@ -1,0 +1,434 @@
+From 45585cadd2c8734a39951a8c327c27bc94ef5ac5 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Thu, 24 Dec 2026 18:16:58 -0800
+Subject: [PATCH 5/6] ipv6: map ILNP TCP flows to original tuples and refresh
+ routes on generation change (L06)
+
+
+diff --git a/include/linux/ipv6.h b/include/linux/ipv6.h
+index 87f9911113d1b92c4ab6652a21b879d085d99052..cf41f1685e40544c837a33b0c7e1a82217175a3f 100644
+--- a/include/linux/ipv6.h
++++ b/include/linux/ipv6.h
+@@ -305,6 +305,8 @@ struct ipv6_pinfo {
+ #ifdef CONFIG_IPV6_ILNP
+ 	struct ilnp_handshake ilnp;
+ 	struct ilnp_session *ilnp_session;
++	struct ilnp_flow *ilnp_flow;
++	u64 ilnp_generation;
+ #endif
+ };
+ 
+diff --git a/include/net/ilnp.h b/include/net/ilnp.h
+index 68f2bb30e45feac461474d91a3d2a3a76ca0eb37..240b9590e7426d9812dc308f62dc54e9f95c89c9 100644
+--- a/include/net/ilnp.h
++++ b/include/net/ilnp.h
+@@ -58,6 +58,12 @@ struct sock;
+ struct sk_buff;
+ struct flowi6;
+ 
++void ilnp_reuse_nonce(struct net *net, const struct in6_addr *local,
++		      const struct in6_addr *peer, struct ilnp_nonce *tx);
++bool ilnp_match_tx(struct ilnp_session *s, const struct ilnp_nonce *tx);
++int ilnp_attach(struct sock *sk, struct ilnp_session *s);
++void ilnp_detach(struct sock *sk);
++struct sock *ilnp_flow_lookup(struct net *net, struct sk_buff *skb, int dif, int sdif);
+ int ilnp_tcp_establish(struct sock *sk, const struct sk_buff *skb);
+ int ilnp_tcp_xmit(const struct sock *sk, struct sk_buff *skb,
+ 		  struct flowi6 *fl6, u32 mark, int tclass, u32 priority,
+diff --git a/net/ipv6/af_inet6.c b/net/ipv6/af_inet6.c
+index b85125c3f14bdfe9f7e7b91565479b9e6cc6a72a..d6d550acf2a71437be48deaf9356c60f4b059220 100644
+--- a/net/ipv6/af_inet6.c
++++ b/net/ipv6/af_inet6.c
+@@ -46,6 +46,7 @@
+ #include <net/ping.h>
+ #include <net/protocol.h>
+ #include <net/inet_common.h>
++#include <net/inet6_connection_sock.h>
+ #include <net/route.h>
+ #include <net/transp_v6.h>
+ #include <net/ip6_route.h>
+@@ -801,6 +802,15 @@ int inet6_sk_rebuild_header(struct sock *sk)
+ 	struct dst_entry *dst;
+ 	struct flowi6 *fl6;
+ 
++#ifdef CONFIG_IPV6_ILNP
++	if (np->ilnp_session) {
++		dst = inet6_csk_route_socket(sk, &inet->cork.fl.u.ip6);
++		if (IS_ERR(dst))
++			return PTR_ERR(dst);
++		tcp_sync_mss(sk, dst6_mtu(dst));
++		return 0;
++	}
++#endif
+ 	dst = __sk_dst_check(sk, np->dst_cookie);
+ 	if (dst)
+ 		return 0;
+diff --git a/net/ipv6/ilnp.c b/net/ipv6/ilnp.c
+index ea56c6182519654ccee830143742eca5323a733e..09ab48733fc8ef4c08be5a09b259706d48dbd5f5 100644
+--- a/net/ipv6/ilnp.c
++++ b/net/ipv6/ilnp.c
+@@ -7,6 +7,8 @@
+ #include <net/ilnp.h>
+ #include <net/ipv6.h>
+ #include <net/netns/generic.h>
++#include <net/inet6_hashtables.h>
++#include <net/tcp.h>
+ 
+ #define ILNP_MAX_SESSIONS 256
+ #define ILNP_MAX_PENDING 32
+@@ -32,6 +34,7 @@ struct ilnp_snapshot {
+ struct ilnp_session {
+ 	struct list_head node;
+ 	struct ilnp_net *owner;
++	struct list_head flows;
+ 	refcount_t refs; /* cache plus one per caller */
+ 	unsigned long expires;
+ 	struct ilnp_nonce tx;
+@@ -121,6 +124,7 @@ struct ilnp_session *ilnp_begin(struct net *net, const struct ilnp_path *path,
+ 	RCU_INIT_POINTER(s->snapshot, initial);
+ 	spin_lock_init(&s->lock);
+ 	s->owner = in;
++	INIT_LIST_HEAD(&s->flows);
+ 	s->tx = *tx;
+ 	refcount_set(&s->refs, 2);
+ 
+@@ -207,6 +211,121 @@ struct ilnp_session *ilnp_lookup(struct net *net, const struct in6_addr *local,
+ 	return found;
+ }
+ 
++/* A flow holds a session reference. The index stores tuples, not socket
++ * pointers. Lookup still passes through TCP's namespace and device checks.
++ */
++struct ilnp_flow {
++	struct list_head node;
++	struct in6_addr local, peer;
++	__be16 sport, dport;
++};
++
++int ilnp_attach(struct sock *sk, struct ilnp_session *s)
++{
++	struct ipv6_pinfo *np = inet6_sk(sk);
++	struct ilnp_flow *flow, *other;
++
++	flow = kmalloc_obj(*flow, GFP_ATOMIC);
++	if (!flow)
++		return -ENOMEM;
++	flow->local = sk->sk_v6_rcv_saddr;
++	flow->peer = sk->sk_v6_daddr;
++	flow->sport = inet_sk(sk)->inet_sport;
++	flow->dport = inet_sk(sk)->inet_dport;
++	spin_lock_bh(&s->lock);
++	list_for_each_entry(other, &s->flows, node) {
++		if (other->sport == flow->sport && other->dport == flow->dport) {
++			spin_unlock_bh(&s->lock);
++			kfree(flow);
++			return -EEXIST;
++		}
++	}
++	list_add(&flow->node, &s->flows);
++	np->ilnp_flow = flow;
++	WRITE_ONCE(np->ilnp_session, s);
++	spin_unlock_bh(&s->lock);
++	return 0;
++}
++
++void ilnp_detach(struct sock *sk)
++{
++	struct ipv6_pinfo *np = inet6_sk(sk);
++	struct ilnp_session *s = np->ilnp_session;
++
++	if (s) {
++		spin_lock_bh(&s->lock);
++		list_del(&np->ilnp_flow->node);
++		WRITE_ONCE(np->ilnp_session, NULL);
++		spin_unlock_bh(&s->lock);
++		kfree(np->ilnp_flow);
++		np->ilnp_flow = NULL;
++		ilnp_put(s);
++	}
++}
++
++void ilnp_reuse_nonce(struct net *net, const struct in6_addr *local,
++		      const struct in6_addr *peer, struct ilnp_nonce *tx)
++{
++	struct ilnp_session *s = ilnp_lookup(net, local, peer, NULL);
++
++	if (s) {
++		if (tx->len == s->tx.len)
++			*tx = s->tx;
++		ilnp_put(s);
++	}
++}
++
++bool ilnp_match_tx(struct ilnp_session *s, const struct ilnp_nonce *tx)
++{
++	return tx->len == s->tx.len && !memcmp(tx->value, s->tx.value, tx->len);
++}
++
++struct sock *ilnp_flow_lookup(struct net *net, struct sk_buff *skb, int dif, int sdif)
++{
++	const struct ipv6hdr *hdr = ipv6_hdr(skb);
++	const struct tcphdr *th = tcp_hdr(skb);
++	struct ilnp_nonce nonce, *rx = NULL;
++	u16 off = IP6CB(skb)->ilnp_nonce;
++	struct ilnp_session *s;
++	struct ilnp_path path;
++	struct ilnp_flow *f;
++	struct sock *sk = NULL;
++
++	if (th->syn)
++		return NULL;
++	if (off) {
++		const u8 *tlv = skb_network_header(skb) + off;
++
++		if (ilnp_parse_nonce(tlv, tlv[1] + 2, &nonce))
++			return NULL;
++		rx = &nonce;
++	}
++	s = ilnp_lookup(net, &hdr->daddr, &hdr->saddr, rx);
++	if (!s)
++		return NULL;
++	spin_lock_bh(&s->lock);
++	ilnp_read_path(s, &path);
++	if (!ipv6_addr_equal(&path.peer, &hdr->saddr) ||
++	    !ipv6_addr_equal(&path.local, &hdr->daddr) ||
++	    (path.ifindex && path.ifindex != dif))
++		goto out;
++	list_for_each_entry(f, &s->flows, node) {
++		if (f->sport != th->dest || f->dport != th->source)
++			continue;
++		sk = __inet6_lookup_established(net, &f->peer, th->source,
++						&f->local, ntohs(th->dest), dif, sdif);
++		if (sk && (!sk_fullsock(sk) || READ_ONCE(inet6_sk(sk)->ilnp_session) != s)) {
++			sock_gen_put(sk);
++			sk = NULL;
++		}
++		break;
++	}
++out:
++	spin_unlock_bh(&s->lock);
++	ilnp_put(s);
++	return sk;
++}
++
+ static void ilnp_reap(struct ilnp_net *in)
+ {
+ 	struct ilnp_session *s, *next;
+diff --git a/net/ipv6/ilnp_wire.c b/net/ipv6/ilnp_wire.c
+index 36fc6ae142a837a0687fad055f7919d00958cad5..4aa72f53e5749c4fbfe7abbff7fee41c16913896 100644
+--- a/net/ipv6/ilnp_wire.c
++++ b/net/ipv6/ilnp_wire.c
+@@ -125,16 +125,26 @@ int ilnp_tcp_establish(struct sock *sk, const struct sk_buff *skb)
+ 		return -EINVAL;
+ 	if (np->ilnp_session)
+ 		return -EALREADY;
+-	s = ilnp_begin(sock_net(sk), &path, &np->ilnp.tx);
+-	if (IS_ERR(s))
+-		return PTR_ERR(s);
+-	err = ilnp_confirm(s, &rx);
++	s = ilnp_lookup(sock_net(sk), &path.local, &path.peer, &rx);
++	if (s) {
++		struct ilnp_path active;
++
++		ilnp_read_path(s, &active);
++		err = ilnp_match_tx(s, &np->ilnp.tx) &&
++		      ipv6_addr_equal(&active.peer, &path.peer) ? 0 : -EINVAL;
++	} else {
++		s = ilnp_begin(sock_net(sk), &path, &np->ilnp.tx);
++		if (IS_ERR(s))
++			return PTR_ERR(s);
++		err = ilnp_confirm(s, &rx);
++	}
++	if (!err)
++		err = ilnp_attach(sk, s);
+ 	if (err) {
+ 		ilnp_put(s);
+ 		return err;
+ 	}
+ 	np->ilnp.rx = rx;
+-	np->ilnp_session = s;
+ 	return 0;
+ }
+ 
+@@ -148,6 +158,17 @@ int ilnp_tcp_xmit(const struct sock *sk, struct sk_buff *skb,
+ 	};
+ 	int len;
+ 
++	if (inet6_sk(sk)->ilnp_session) {
++		struct ilnp_path path;
++
++		ilnp_read_path(inet6_sk(sk)->ilnp_session, &path);
++		if (!ipv6_addr_equal(&fl6->saddr, &path.local) ||
++		    !ipv6_addr_equal(&fl6->daddr, &path.peer) ||
++		    inet6_sk(sk)->ilnp_generation != path.generation) {
++			kfree_skb(skb);
++			return -EAGAIN;
++		}
++	}
+ 	len = ilnp_write_nonce(header, sizeof(header), IPPROTO_TCP, nonce);
+ 	if (len < 0 || skb_is_gso(skb) || skb->ip_summed != CHECKSUM_PARTIAL) {
+ 		kfree_skb(skb);
+diff --git a/net/ipv6/inet6_connection_sock.c b/net/ipv6/inet6_connection_sock.c
+index 2b8e46993597627b7550292a82c2d67778846632..b58cd9c4e5a1c10817cfeb5276b1139b26122a94 100644
+--- a/net/ipv6/inet6_connection_sock.c
++++ b/net/ipv6/inet6_connection_sock.c
+@@ -16,6 +16,7 @@
+ #include <linux/slab.h>
+ 
+ #include <net/addrconf.h>
++#include <net/tcp.h>
+ #include <net/inet_connection_sock.h>
+ #include <net/inet_ecn.h>
+ #include <net/inet_hashtables.h>
+@@ -65,6 +66,9 @@ struct dst_entry *inet6_csk_route_socket(struct sock *sk,
+ 	struct ipv6_pinfo *np = inet6_sk(sk);
+ 	struct in6_addr *final_p;
+ 	struct dst_entry *dst;
++#ifdef CONFIG_IPV6_ILNP
++	struct ilnp_path path;
++#endif
+ 
+ 	memset(fl6, 0, sizeof(*fl6));
+ 	fl6->flowi6_proto = sk->sk_protocol;
+@@ -76,6 +80,15 @@ struct dst_entry *inet6_csk_route_socket(struct sock *sk,
+ 	if (sk->sk_protocol == IPPROTO_TCP)
+ 		ip6_ecmp_set_mp_hash(sock_net(sk), fl6, sk->sk_txhash);
+ 	fl6->flowi6_oif = sk->sk_bound_dev_if;
++#ifdef CONFIG_IPV6_ILNP
++	if (np->ilnp_session) {
++		ilnp_read_path(np->ilnp_session, &path);
++		fl6->saddr = path.local;
++		fl6->daddr = path.peer;
++		if (path.ifindex)
++			fl6->flowi6_oif = path.ifindex;
++	}
++#endif
+ 	fl6->flowi6_mark = sk->sk_mark;
+ 	fl6->fl6_sport = inet->inet_sport;
+ 	fl6->fl6_dport = inet->inet_dport;
+@@ -88,6 +101,18 @@ struct dst_entry *inet6_csk_route_socket(struct sock *sk,
+ 
+ 	dst = ip6_dst_lookup_flow(sock_net(sk), sk, fl6, final_p);
+ 
++#ifdef CONFIG_IPV6_ILNP
++	if (!IS_ERR(dst) && np->ilnp_session) {
++		struct ilnp_path latest;
++
++		ilnp_read_path(np->ilnp_session, &latest);
++		if (latest.generation != path.generation) {
++			dst_release(dst);
++			return ERR_PTR(-EAGAIN);
++		}
++		np->ilnp_generation = path.generation;
++	}
++#endif
+ 	if (!IS_ERR(dst))
+ 		ip6_dst_store(sk, dst, false, false);
+ 
+@@ -101,6 +126,15 @@ int inet6_csk_xmit(struct sock *sk, struct sk_buff *skb, struct flowi *fl_unused
+ 	struct dst_entry *dst;
+ 	int res;
+ 
++#ifdef CONFIG_IPV6_ILNP
++	if (np->ilnp_session) {
++		struct ilnp_path active;
++
++		ilnp_read_path(np->ilnp_session, &active);
++		if (np->ilnp_generation != active.generation)
++			sk_dst_reset(sk);
++	}
++#endif
+ 	dst = __sk_dst_check(sk, np->dst_cookie);
+ 	if (unlikely(!dst)) {
+ 		dst = inet6_csk_route_socket(sk, fl6);
+@@ -112,7 +146,12 @@ int inet6_csk_xmit(struct sock *sk, struct sk_buff *skb, struct flowi *fl_unused
+ 			return PTR_ERR(dst);
+ 		}
+ 		/* Restore final destination back after routing done */
+-		fl6->daddr = sk->sk_v6_daddr;
++#ifdef CONFIG_IPV6_ILNP
++		if (np->ilnp_session)
++			tcp_sync_mss(sk, dst6_mtu(dst));
++		else
++#endif
++			fl6->daddr = sk->sk_v6_daddr;
+ 	}
+ 
+ 	rcu_read_lock();
+diff --git a/net/ipv6/tcp_ipv6.c b/net/ipv6/tcp_ipv6.c
+index 588039b5b2ba9c11d4c1a0b2fade35971fff0c63..17fd8e51ec9de8dd0d266c18cf432a6849012f9e 100644
+--- a/net/ipv6/tcp_ipv6.c
++++ b/net/ipv6/tcp_ipv6.c
+@@ -327,8 +327,10 @@ static int tcp_v6_connect(struct sock *sk, struct sockaddr_unsized *uaddr,
+ 					 opt->opt_nflen;
+ 
+ #ifdef CONFIG_IPV6_ILNP
+-	if (np->ilnp.tx.len)
++	if (np->ilnp.tx.len) {
++		ilnp_reuse_nonce(net, &np->saddr, &sk->sk_v6_daddr, &np->ilnp.tx);
+ 		icsk->icsk_ext_hdr_len += np->ilnp.tx.len + 4;
++	}
+ #endif
+ 	tp->rx_opt.mss_clamp = IPV6_MIN_MTU - sizeof(struct tcphdr) - sizeof(struct ipv6hdr);
+ 
+@@ -846,6 +848,8 @@ static struct dst_entry *tcp_v6_route_req(const struct sock *sk,
+ 			return NULL;
+ 		r6->ilnp.tx.len = tcp_inet6_sk(sk)->ilnp.tx.len;
+ 		get_random_bytes(r6->ilnp.tx.value, r6->ilnp.tx.len);
++		ilnp_reuse_nonce(sock_net(sk), &ipv6_hdr(skb)->daddr,
++				 &ipv6_hdr(skb)->saddr, &r6->ilnp.tx);
+ 	}
+ #endif
+ 
+@@ -1815,12 +1819,26 @@ INDIRECT_CALLABLE_SCOPE int tcp_v6_rcv(struct sk_buff *skb)
+ 		goto discard_it;
+ 
+ #ifdef CONFIG_IPV6_ILNP
+-	if (IP6CB(skb)->ilnp_nonce) {
++	sk = ilnp_flow_lookup(net, skb, dif, sdif);
++	if (sk || IP6CB(skb)->ilnp_nonce) {
+ 		hdr = ipv6_hdr(skb);
+ 		if (ilnp_tcp_sum(&hdr->saddr, &hdr->daddr, skb->len,
+-				 skb_checksum(skb, 0, skb->len, 0)))
++				 skb_checksum(skb, 0, skb->len, 0))) {
++			if (sk) {
++				sock_put(sk);
++				sk = NULL;
++			}
+ 			goto csum_error;
++		}
+ 		skb->ip_summed = CHECKSUM_UNNECESSARY;
++		if (sk) {
++			th = tcp_hdr(skb);
++			refcounted = true;
++			if (skb->sk && skb->sk != sk)
++				goto discard_and_relse;
++			skb_orphan(skb);
++			goto process;
++		}
+ 	} else
+ #endif
+ 	if (skb_checksum_init(skb, IPPROTO_TCP, ip6_compute_pseudo))
+@@ -1851,6 +1869,8 @@ INDIRECT_CALLABLE_SCOPE int tcp_v6_rcv(struct sk_buff *skb)
+ 		const struct ilnp_handshake *hs = &tcp_inet6_sk(sk)->ilnp;
+ 		u16 off = IP6CB(skb)->ilnp_nonce;
+ 
++		if (READ_ONCE(tcp_inet6_sk(sk)->ilnp_session))
++			goto discard_and_relse;
+ 		if (!!hs->tx.len != !!off)
+ 			goto discard_and_relse;
+ 		if (off && hs->rx.len) {
+@@ -2182,12 +2202,7 @@ static void tcp6_destruct_sock(struct sock *sk)
+ #ifdef CONFIG_IPV6_ILNP
+ static void tcp_v6_ilnp_destroy(struct sock *sk)
+ {
+-	struct ipv6_pinfo *np = tcp_inet6_sk(sk);
+-
+-	if (np->ilnp_session) {
+-		ilnp_put(np->ilnp_session);
+-		np->ilnp_session = NULL;
+-	}
++	ilnp_detach(sk);
+ 	tcp_v4_destroy_sock(sk);
+ }
+ #endif

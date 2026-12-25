@@ -1,0 +1,92 @@
+From aab3345eb28bdc7c64324b95cbee4ab8630fb237 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Thu, 24 Dec 2026 16:46:46 -0800
+Subject: [PATCH 1/6] ipv6: add opt-in per-namespace ILNP cache lifecycle
+ (L03-T01)
+
+
+diff --git a/net/ipv6/Kconfig b/net/ipv6/Kconfig
+index c3806c6ac96f95681d78781c4e9c827915006976..cfe9b3d8d27b050d9e867c905adefaaad89c5fe4 100644
+--- a/net/ipv6/Kconfig
++++ b/net/ipv6/Kconfig
+@@ -18,6 +18,12 @@ menuconfig IPV6
+ 
+ if IPV6
+ 
++config IPV6_ILNP
++	bool "Experimental ILNPv6 TCP support"
++	help
++	  Enable experimental Identifier-Locator Network Protocol state
++	  for opt-in IPv6 TCP sockets. If unsure, say N.
++
+ config IPV6_ROUTER_PREF
+ 	bool "IPv6: Router Preference (RFC 4191) support"
+ 	help
+diff --git a/net/ipv6/Makefile b/net/ipv6/Makefile
+index cf5e01f83ce3d050eea3b497087afcb86896b2d6..252ce2983895233d4d4fc426a695dee8ef9cd020 100644
+--- a/net/ipv6/Makefile
++++ b/net/ipv6/Makefile
+@@ -26,6 +26,7 @@ ipv6-$(CONFIG_IPV6_SEG6_LWTUNNEL) += seg6_iptunnel.o seg6_local.o
+ ipv6-$(CONFIG_IPV6_SEG6_HMAC) += seg6_hmac.o
+ ipv6-$(CONFIG_IPV6_RPL_LWTUNNEL) += rpl_iptunnel.o
+ ipv6-$(CONFIG_IPV6_IOAM6_LWTUNNEL) += ioam6_iptunnel.o
++ipv6-$(CONFIG_IPV6_ILNP) += ilnp.o
+ 
+ obj-$(CONFIG_INET6_AH) += ah6.o
+ obj-$(CONFIG_INET6_ESP) += esp6.o
+diff --git a/net/ipv6/ilnp.c b/net/ipv6/ilnp.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f3e7d183163f74a25e73f5f021942cfb1851e529
+--- /dev/null
++++ b/net/ipv6/ilnp.c
+@@ -0,0 +1,50 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Per-network namespace ILNPv6 communication cache. */
++#include <linux/init.h>
++#include <linux/list.h>
++#include <linux/spinlock.h>
++#include <net/netns/generic.h>
++
++#define ILNP_MAX_SESSIONS 256
++#define ILNP_MAX_PENDING 32
++
++static unsigned int ilnp_net_id __read_mostly;
++
++struct ilnp_net {
++	spinlock_t lock; /* protects membership and counters */
++	struct list_head sessions;
++	unsigned int count;
++	unsigned int pending;
++	bool stopping;
++};
++
++static int __net_init ilnp_net_init(struct net *net)
++{
++	struct ilnp_net *in = net_generic(net, ilnp_net_id);
++
++	spin_lock_init(&in->lock);
++	INIT_LIST_HEAD(&in->sessions);
++	return 0;
++}
++
++static void __net_exit ilnp_net_exit(struct net *net)
++{
++	struct ilnp_net *in = net_generic(net, ilnp_net_id);
++
++	spin_lock_bh(&in->lock);
++	in->stopping = true;
++	spin_unlock_bh(&in->lock);
++}
++
++static struct pernet_operations ilnp_net_ops = {
++	.init = ilnp_net_init,
++	.exit = ilnp_net_exit,
++	.id = &ilnp_net_id,
++	.size = sizeof(struct ilnp_net),
++};
++
++static int __init ilnp_init(void)
++{
++	return register_pernet_subsys(&ilnp_net_ops);
++}
++subsys_initcall(ilnp_init);

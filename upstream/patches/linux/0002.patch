@@ -1,0 +1,436 @@
+From 472becedc4503a9587e7388e516223aee6b1056c Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Thu, 24 Dec 2026 16:52:09 -0800
+Subject: [PATCH 2/6] ipv6: bound ILNP sessions and publish generation-checked
+ paths (L03-T02/T03)
+
+
+diff --git a/include/net/ilnp.h b/include/net/ilnp.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6dcd6c73129e939d0fec433e7fba696c695676e2
+--- /dev/null
++++ b/include/net/ilnp.h
+@@ -0,0 +1,33 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _NET_ILNP_H
++#define _NET_ILNP_H
++
++#include <linux/in6.h>
++#include <linux/types.h>
++
++struct net;
++struct ilnp_session;
++
++struct ilnp_nonce {
++	u8 len;
++	u8 value[12];
++};
++
++struct ilnp_path {
++	struct in6_addr local;
++	struct in6_addr peer;
++	int ifindex;
++	u64 generation;
++};
++
++struct ilnp_session *ilnp_begin(struct net *net, const struct ilnp_path *path,
++				const struct ilnp_nonce *tx);
++int ilnp_confirm(struct ilnp_session *session, const struct ilnp_nonce *rx);
++struct ilnp_session *ilnp_lookup(struct net *net, const struct in6_addr *local,
++				 const struct in6_addr *peer,
++				 const struct ilnp_nonce *rx);
++void ilnp_put(struct ilnp_session *session);
++void ilnp_read_path(struct ilnp_session *session, struct ilnp_path *path);
++int ilnp_replace_path(struct ilnp_session *session, const struct ilnp_path *path);
++
++#endif
+diff --git a/net/ipv6/Kconfig b/net/ipv6/Kconfig
+index cfe9b3d8d27b050d9e867c905adefaaad89c5fe4..083937492f594c9f739bd7cd5783e8d48e7f8128 100644
+--- a/net/ipv6/Kconfig
++++ b/net/ipv6/Kconfig
+@@ -24,6 +24,11 @@ config IPV6_ILNP
+ 	  Enable experimental Identifier-Locator Network Protocol state
+ 	  for opt-in IPv6 TCP sockets. If unsure, say N.
+ 
++config IPV6_ILNP_KUNIT_TEST
++	bool "KUnit tests for the ILNPv6 cache" if !KUNIT_ALL_TESTS
++	depends on IPV6_ILNP && KUNIT=y && NET_NS
++	default KUNIT_ALL_TESTS
++
+ config IPV6_ROUTER_PREF
+ 	bool "IPv6: Router Preference (RFC 4191) support"
+ 	help
+diff --git a/net/ipv6/ilnp.c b/net/ipv6/ilnp.c
+index f3e7d183163f74a25e73f5f021942cfb1851e529..ea56c6182519654ccee830143742eca5323a733e 100644
+--- a/net/ipv6/ilnp.c
++++ b/net/ipv6/ilnp.c
+@@ -3,6 +3,9 @@
+ #include <linux/init.h>
+ #include <linux/list.h>
+ #include <linux/spinlock.h>
++#include <linux/workqueue.h>
++#include <net/ilnp.h>
++#include <net/ipv6.h>
+ #include <net/netns/generic.h>
+ 
+ #define ILNP_MAX_SESSIONS 256
+@@ -16,14 +19,230 @@ struct ilnp_net {
+ 	unsigned int count;
+ 	unsigned int pending;
+ 	bool stopping;
++	struct delayed_work gc;
+ };
+ 
++#define ILNP_PENDING_LIFE (30 * HZ)
++
++struct ilnp_snapshot {
++	struct rcu_head rcu;
++	struct ilnp_path path;
++};
++
++struct ilnp_session {
++	struct list_head node;
++	struct ilnp_net *owner;
++	refcount_t refs; /* cache plus one per caller */
++	unsigned long expires;
++	struct ilnp_nonce tx;
++	struct ilnp_nonce rx; /* zero length until confirmed */
++	spinlock_t lock; /* path writers */
++	struct ilnp_snapshot __rcu *snapshot;
++};
++
++static bool valid_nonce(const struct ilnp_nonce *nonce)
++{
++	return nonce && (nonce->len == 4 || nonce->len == 12);
++}
++
++static bool same_node(const struct in6_addr *a, const struct in6_addr *b)
++{
++	return !memcmp(&a->s6_addr32[2], &b->s6_addr32[2], 8);
++}
++
++void ilnp_read_path(struct ilnp_session *s, struct ilnp_path *path)
++{
++	rcu_read_lock();
++	*path = rcu_dereference(s->snapshot)->path;
++	rcu_read_unlock();
++}
++
++int ilnp_replace_path(struct ilnp_session *s, const struct ilnp_path *path)
++{
++	struct ilnp_snapshot *next, *old;
++	int err = 0;
++
++	next = kmalloc_obj(*next, GFP_ATOMIC);
++	if (!next)
++		return -ENOMEM;
++	next->path = *path;
++	next->path.generation++;
++	spin_lock_bh(&s->lock);
++	old = rcu_dereference_protected(s->snapshot, lockdep_is_held(&s->lock));
++	if (old->path.generation != path->generation)
++		err = -EAGAIN;
++	else if (!same_node(&old->path.local, &path->local) ||
++		 !same_node(&old->path.peer, &path->peer))
++		err = -EINVAL;
++	else
++		rcu_assign_pointer(s->snapshot, next);
++	spin_unlock_bh(&s->lock);
++	if (err)
++		kfree(next);
++	else
++		kfree_rcu(old, rcu);
++	return err;
++}
++
++void ilnp_put(struct ilnp_session *s)
++{
++	if (refcount_dec_and_test(&s->refs)) {
++		/* Every reader holds a reference for its whole read section. */
++		kfree(rcu_access_pointer(s->snapshot));
++		kfree(s);
++	}
++}
++
++/* One session per NID pair in this profile. A second flow takes a
++ * reference via lookup. Never guess among ambiguous pending handshakes.
++ * Callers keep their namespace alive while using its sessions.
++ */
++struct ilnp_session *ilnp_begin(struct net *net, const struct ilnp_path *path,
++				const struct ilnp_nonce *tx)
++{
++	struct ilnp_net *in = net_generic(net, ilnp_net_id);
++	struct ilnp_snapshot *initial;
++	struct ilnp_session *s, *other;
++	struct ilnp_path current_path;
++	int err;
++
++	if (!valid_nonce(tx))
++		return ERR_PTR(-EINVAL);
++	s = kzalloc_obj(*s, GFP_ATOMIC);
++	if (!s)
++		return ERR_PTR(-ENOMEM);
++	initial = kmalloc_obj(*initial, GFP_ATOMIC);
++	if (!initial) {
++		kfree(s);
++		return ERR_PTR(-ENOMEM);
++	}
++	initial->path = *path;
++	initial->path.generation = 1;
++	RCU_INIT_POINTER(s->snapshot, initial);
++	spin_lock_init(&s->lock);
++	s->owner = in;
++	s->tx = *tx;
++	refcount_set(&s->refs, 2);
++
++	spin_lock_bh(&in->lock);
++	err = -ESHUTDOWN;
++	if (in->stopping)
++		goto fail;
++	err = -ENOSPC;
++	if (in->pending >= ILNP_MAX_PENDING || in->count >= ILNP_MAX_SESSIONS)
++		goto fail;
++	err = -EEXIST;
++	list_for_each_entry(other, &in->sessions, node) {
++		ilnp_read_path(other, &current_path);
++		if (same_node(&path->local, &current_path.local) &&
++		    same_node(&path->peer, &current_path.peer))
++			goto fail;
++	}
++	s->expires = jiffies + ILNP_PENDING_LIFE;
++	list_add(&s->node, &in->sessions);
++	in->count++;
++	in->pending++;
++	schedule_delayed_work(&in->gc, HZ);
++	spin_unlock_bh(&in->lock);
++	return s;
++fail:
++	spin_unlock_bh(&in->lock);
++	kfree(initial);
++	kfree(s);
++	return ERR_PTR(err);
++}
++
++int ilnp_confirm(struct ilnp_session *s, const struct ilnp_nonce *rx)
++{
++	struct ilnp_net *in = s->owner;
++	int err = 0;
++
++	if (!valid_nonce(rx))
++		return -EINVAL;
++	spin_lock_bh(&in->lock);
++	if (s->rx.len)
++		err = -EALREADY;
++	else if (in->stopping || list_empty(&s->node) ||
++		 time_after_eq(jiffies, s->expires))
++		err = -ETIMEDOUT;
++	else {
++		s->rx = *rx;
++		in->pending--;
++	}
++	spin_unlock_bh(&in->lock);
++	return err;
++}
++
++struct ilnp_session *ilnp_lookup(struct net *net, const struct in6_addr *local,
++				 const struct in6_addr *peer,
++				 const struct ilnp_nonce *rx)
++{
++	struct ilnp_net *in = net_generic(net, ilnp_net_id);
++	struct ilnp_session *s, *found = NULL;
++	struct ilnp_path path;
++
++	if (rx && !valid_nonce(rx))
++		return NULL;
++	spin_lock_bh(&in->lock);
++	list_for_each_entry(s, &in->sessions, node) {
++		if (!s->rx.len)
++			continue;
++		ilnp_read_path(s, &path);
++		if (!ipv6_addr_equal(local, &path.local) ||
++		    !same_node(peer, &path.peer))
++			continue;
++		if (rx) {
++			if (s->rx.len != rx->len ||
++			    memcmp(s->rx.value, rx->value, rx->len))
++				continue;
++		} else if (!ipv6_addr_equal(peer, &path.peer)) {
++			continue;
++		}
++		/* A nonce match identifies a session, not a valid new path. */
++		refcount_inc(&s->refs);
++		found = s;
++		break;
++	}
++	spin_unlock_bh(&in->lock);
++	return found;
++}
++
++static void ilnp_reap(struct ilnp_net *in)
++{
++	struct ilnp_session *s, *next;
++
++	lockdep_assert_held(&in->lock);
++	list_for_each_entry_safe(s, next, &in->sessions, node) {
++		if (!in->stopping && refcount_read(&s->refs) > 1 &&
++		    (s->rx.len || time_before(jiffies, s->expires)))
++			continue;
++		list_del_init(&s->node);
++		in->count--;
++		if (!s->rx.len)
++			in->pending--;
++		ilnp_put(s);
++	}
++}
++
++static void ilnp_gc(struct work_struct *work)
++{
++	struct ilnp_net *in = container_of(to_delayed_work(work),
++					   struct ilnp_net, gc);
++
++	spin_lock_bh(&in->lock);
++	ilnp_reap(in);
++	if (!in->stopping && in->count)
++		schedule_delayed_work(&in->gc, HZ);
++	spin_unlock_bh(&in->lock);
++}
++
+ static int __net_init ilnp_net_init(struct net *net)
+ {
+ 	struct ilnp_net *in = net_generic(net, ilnp_net_id);
+ 
+ 	spin_lock_init(&in->lock);
+ 	INIT_LIST_HEAD(&in->sessions);
++	INIT_DELAYED_WORK(&in->gc, ilnp_gc);
+ 	return 0;
+ }
+ 
+@@ -33,7 +252,9 @@ static void __net_exit ilnp_net_exit(struct net *net)
+ 
+ 	spin_lock_bh(&in->lock);
+ 	in->stopping = true;
++	ilnp_reap(in);
+ 	spin_unlock_bh(&in->lock);
++	cancel_delayed_work_sync(&in->gc);
+ }
+ 
+ static struct pernet_operations ilnp_net_ops = {
+@@ -48,3 +269,7 @@ static int __init ilnp_init(void)
+ 	return register_pernet_subsys(&ilnp_net_ops);
+ }
+ subsys_initcall(ilnp_init);
++
++#ifdef CONFIG_IPV6_ILNP_KUNIT_TEST
++#include "ilnp_test.c"
++#endif
+diff --git a/net/ipv6/ilnp_test.c b/net/ipv6/ilnp_test.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e98e77078e56f6b97c00222562435933d9b91320
+--- /dev/null
++++ b/net/ipv6/ilnp_test.c
+@@ -0,0 +1,105 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <kunit/test.h>
++#include <linux/user_namespace.h>
++
++KUNIT_DEFINE_ACTION_WRAPPER(ilnp_test_net_put, put_net, struct net *);
++KUNIT_DEFINE_ACTION_WRAPPER(ilnp_test_put, ilnp_put, struct ilnp_session *);
++
++static struct net *ilnp_test_net(struct kunit *test)
++{
++	struct net *net = copy_net_ns(CLONE_NEWNET, &init_user_ns, &init_net);
++
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, net);
++	KUNIT_ASSERT_EQ(test, kunit_add_action_or_reset(test, ilnp_test_net_put,
++						       net), 0);
++	return net;
++}
++
++static const struct ilnp_nonce test_tx = { .len = 4, .value = { 1 } };
++static const struct ilnp_nonce test_rx = { .len = 12, .value = { 2 } };
++
++static struct ilnp_session *test_begin(struct kunit *test, struct net *net,
++				       struct ilnp_path *path)
++{
++	struct ilnp_session *s = ilnp_begin(net, path, &test_tx);
++
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, s);
++	KUNIT_ASSERT_EQ(test, kunit_add_action_or_reset(test, ilnp_test_put, s), 0);
++	return s;
++}
++
++static void ilnp_test_isolation(struct kunit *test)
++{
++	struct net *a = ilnp_test_net(test), *b = ilnp_test_net(test);
++	struct ilnp_path path = { .ifindex = 1 };
++	struct ilnp_session *s, *other, *found;
++
++	path.peer.s6_addr[15] = 1;
++	s = test_begin(test, a, &path);
++	KUNIT_EXPECT_EQ(test, PTR_ERR(ilnp_begin(a, &path, &test_tx)), -EEXIST);
++	KUNIT_EXPECT_PTR_EQ(test, ilnp_lookup(a, &path.local, &path.peer, NULL), NULL);
++	KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++	KUNIT_EXPECT_PTR_EQ(test, ilnp_lookup(b, &path.local, &path.peer, &test_rx), NULL);
++	other = test_begin(test, b, &path);
++	KUNIT_ASSERT_EQ(test, ilnp_confirm(other, &test_rx), 0);
++	found = ilnp_lookup(b, &path.local, &path.peer, &test_rx);
++	KUNIT_ASSERT_PTR_EQ(test, found, other);
++	ilnp_put(found);
++	found = ilnp_lookup(a, &path.local, &path.peer, NULL);
++	KUNIT_ASSERT_PTR_EQ(test, found, s);
++	ilnp_put(found);
++	KUNIT_EXPECT_PTR_EQ(test, ilnp_lookup(a, &path.local, &path.peer, &test_tx), NULL);
++	ilnp_read_path(s, &path);
++	path.peer.s6_addr[0] = 0x20;
++	KUNIT_EXPECT_PTR_EQ(test, ilnp_lookup(a, &path.local, &path.peer, NULL), NULL);
++	KUNIT_EXPECT_EQ(test, ilnp_replace_path(s, &path), 0);
++	KUNIT_EXPECT_EQ(test, ilnp_replace_path(s, &path), -EAGAIN);
++	ilnp_read_path(s, &path);
++	KUNIT_EXPECT_EQ(test, path.generation, 2);
++	KUNIT_EXPECT_EQ(test, path.peer.s6_addr[0], 0x20);
++}
++
++static void ilnp_test_limit(struct kunit *test)
++{
++	struct net *net = ilnp_test_net(test);
++	struct ilnp_net *in = net_generic(net, ilnp_net_id);
++	struct ilnp_path path = {};
++	struct ilnp_session *s = NULL;
++	unsigned int count;
++	int i;
++
++	for (i = 0; i < ILNP_MAX_PENDING; i++) {
++		path.peer.s6_addr[15] = i;
++		s = test_begin(test, net, &path);
++	}
++	path.peer.s6_addr[15]++;
++	KUNIT_EXPECT_EQ(test, PTR_ERR(ilnp_begin(net, &path, &test_tx)), -ENOSPC);
++	spin_lock_bh(&in->lock);
++	s->expires = jiffies;
++	ilnp_reap(in);
++	count = in->pending;
++	spin_unlock_bh(&in->lock);
++	KUNIT_EXPECT_EQ(test, count, ILNP_MAX_PENDING - 1);
++	KUNIT_EXPECT_EQ(test, ilnp_confirm(s, &test_rx), -ETIMEDOUT);
++	KUNIT_EXPECT_EQ(test, refcount_read(&s->refs), 1);
++	s = ilnp_begin(net, &path, &test_tx);
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, s);
++	ilnp_put(s);
++	spin_lock_bh(&in->lock);
++	ilnp_reap(in);
++	count = in->count;
++	spin_unlock_bh(&in->lock);
++	KUNIT_EXPECT_EQ(test, count, ILNP_MAX_PENDING - 1);
++}
++
++static struct kunit_case ilnp_cases[] = {
++	KUNIT_CASE(ilnp_test_isolation),
++	KUNIT_CASE(ilnp_test_limit),
++	{}
++};
++
++static struct kunit_suite ilnp_suite = {
++	.name = "ilnp-cache",
++	.test_cases = ilnp_cases,
++};
++kunit_test_suite(ilnp_suite);

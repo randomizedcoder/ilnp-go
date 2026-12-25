@@ -1,0 +1,274 @@
+From b354d4aedf516aa9303b96532fd0ae68d15f0918 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Thu, 24 Dec 2026 16:57:43 -0800
+Subject: [PATCH 3/6] ipv6: validate ILNP nonce options and implement update
+ and checksum helpers (L04)
+
+
+diff --git a/include/linux/ipv6.h b/include/linux/ipv6.h
+index a7421382a91629c5693f4b4737f7d10f566bee4f..507561f5e4d9690cac82ae57138e31a7d84dfbf2 100644
+--- a/include/linux/ipv6.h
++++ b/include/linux/ipv6.h
+@@ -167,6 +167,9 @@ struct inet6_skb_parm {
+ #endif
+ 	__u16			frag_max_size;
+ 	__u16			srhoff;
++#ifdef CONFIG_IPV6_ILNP
++	__u16			ilnp_nonce; /* TLV offset from network header */
++#endif
+ 
+ #define IP6SKB_XFRM_TRANSFORMED	1
+ #define IP6SKB_FORWARDED	2
+diff --git a/include/net/ilnp.h b/include/net/ilnp.h
+index 6dcd6c73129e939d0fec433e7fba696c695676e2..74935cb95006af920c80d9e5bc8d32e5e6421378 100644
+--- a/include/net/ilnp.h
++++ b/include/net/ilnp.h
+@@ -30,4 +30,28 @@ void ilnp_put(struct ilnp_session *session);
+ void ilnp_read_path(struct ilnp_session *session, struct ilnp_path *path);
+ int ilnp_replace_path(struct ilnp_session *session, const struct ilnp_path *path);
+ 
++#define ILNP_NONCE_OPT 0x8b
++#define ILNP_LU_TYPE 156
++#define ILNP_MAX_LOCATORS 4
++
++struct ilnp_locator {
++	__be64 prefix;
++	u16 preference;
++	u16 lifetime;
++};
++
++struct ilnp_update {
++	u8 count;
++	u8 operation;
++	struct ilnp_locator locators[ILNP_MAX_LOCATORS];
++};
++
++int ilnp_write_nonce(u8 *dst, size_t len, u8 proto, const struct ilnp_nonce *nonce);
++int ilnp_parse_nonce(const u8 *tlv, size_t len, struct ilnp_nonce *nonce);
++int ilnp_write_update(u8 *dst, size_t len, const struct ilnp_update *update,
++		      const struct in6_addr *src, const struct in6_addr *dest);
++int ilnp_parse_update(const u8 *data, size_t len, struct ilnp_update *update,
++		      const struct in6_addr *src, const struct in6_addr *dest);
++__sum16 ilnp_tcp_sum(const struct in6_addr *src, const struct in6_addr *dest,
++		     unsigned int len, __wsum sum);
+ #endif
+diff --git a/net/ipv6/Makefile b/net/ipv6/Makefile
+index 252ce2983895233d4d4fc426a695dee8ef9cd020..d5ecf980f6935c6850fbd54f45a431e75b9240d0 100644
+--- a/net/ipv6/Makefile
++++ b/net/ipv6/Makefile
+@@ -26,7 +26,7 @@ ipv6-$(CONFIG_IPV6_SEG6_LWTUNNEL) += seg6_iptunnel.o seg6_local.o
+ ipv6-$(CONFIG_IPV6_SEG6_HMAC) += seg6_hmac.o
+ ipv6-$(CONFIG_IPV6_RPL_LWTUNNEL) += rpl_iptunnel.o
+ ipv6-$(CONFIG_IPV6_IOAM6_LWTUNNEL) += ioam6_iptunnel.o
+-ipv6-$(CONFIG_IPV6_ILNP) += ilnp.o
++ipv6-$(CONFIG_IPV6_ILNP) += ilnp.o ilnp_wire.o
+ 
+ obj-$(CONFIG_INET6_AH) += ah6.o
+ obj-$(CONFIG_INET6_ESP) += esp6.o
+diff --git a/net/ipv6/exthdrs.c b/net/ipv6/exthdrs.c
+index 843f78d2c6c08a9fe70f896c0e1a6e68782389b9..ff47f45fbbd9c21e07a09aed2a6ad702231b9cfb 100644
+--- a/net/ipv6/exthdrs.c
++++ b/net/ipv6/exthdrs.c
+@@ -33,6 +33,7 @@
+ #include <net/snmp.h>
+ 
+ #include <net/ipv6.h>
++#include <net/ilnp.h>
+ #include <net/protocol.h>
+ #include <net/transp_v6.h>
+ #include <net/rawv6.h>
+@@ -195,6 +196,14 @@ static bool ip6_parse_tlv(bool hopbyhop,
+ 				}
+ 			} else {
+ 				switch (nh[off]) {
++#ifdef CONFIG_IPV6_ILNP
++				case ILNP_NONCE_OPT:
++					if (off > U16_MAX || IP6CB(skb)->ilnp_nonce ||
++					    ilnp_parse_nonce(nh + off, optlen, NULL))
++						goto bad;
++					IP6CB(skb)->ilnp_nonce = off;
++					break;
++#endif
+ #if IS_ENABLED(CONFIG_IPV6_MIP6)
+ 				case IPV6_TLV_HAO:
+ 					if (!ipv6_dest_hao(skb, off))
+diff --git a/net/ipv6/ilnp_test.c b/net/ipv6/ilnp_test.c
+index e98e77078e56f6b97c00222562435933d9b91320..931548d4218359bf89f0a9bcfb023aea2b36b6c6 100644
+--- a/net/ipv6/ilnp_test.c
++++ b/net/ipv6/ilnp_test.c
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include <kunit/test.h>
++#include <net/checksum.h>
+ #include <linux/user_namespace.h>
+ 
+ KUNIT_DEFINE_ACTION_WRAPPER(ilnp_test_net_put, put_net, struct net *);
+@@ -92,7 +93,54 @@ static void ilnp_test_limit(struct kunit *test)
+ 	KUNIT_EXPECT_EQ(test, count, ILNP_MAX_PENDING - 1);
+ }
+ 
++static void ilnp_test_wire(struct kunit *test)
++{
++	const struct in6_addr src = { .s6_addr32 = {
++		cpu_to_be32(0x20010db8), cpu_to_be32(0x00100001),
++		cpu_to_be32(0x00144fff), cpu_to_be32(0xff20ee65) } };
++	const struct in6_addr dst = { .s6_addr32 = {
++		cpu_to_be32(0x20010db8), cpu_to_be32(0x11401000),
++		cpu_to_be32(0x00144fff), cpu_to_be32(0xff20ee64) } };
++	const u8 update[] = {
++		156, 0, 0x3c, 0xa9, 1, 1, 0, 0,
++		0x20, 1, 0x0d, 0xb8, 0, 0x10, 0, 1, 0, 10, 0, 60 };
++	const u8 ack[] = {
++		156, 0, 0x0d, 0xa1, 2, 2, 0, 0,
++		0x20, 1, 0x0d, 0xb8, 0, 0x10, 0, 1, 0, 10, 0, 60,
++		0x20, 1, 0x0d, 0xb8, 0, 0x10, 0, 0, 0, 20, 0, 30 };
++	const u8 syn[] = {
++		0x23, 0x28, 0x23, 0x29, 0, 0, 0, 1, 0, 0, 0, 0,
++		0x50, 2, 0x10, 0, 0xde, 0x5d, 0, 0 };
++	struct ilnp_update lu;
++	struct ilnp_nonce nonce;
++	u8 buf[32];
++
++	KUNIT_ASSERT_EQ(test, ilnp_parse_update(update, 20, &lu, &src, &dst), 0);
++	KUNIT_EXPECT_EQ(test, lu.locators[0].preference, 10);
++	KUNIT_EXPECT_EQ(test, ilnp_write_update(buf, 32, &lu, &src, &dst), 20);
++	KUNIT_EXPECT_MEMEQ(test, buf, update, 20);
++	KUNIT_ASSERT_EQ(test, ilnp_parse_update(ack, 32, &lu, &src, &dst), 0);
++	KUNIT_EXPECT_EQ(test, lu.locators[1].lifetime, 30);
++	KUNIT_EXPECT_EQ(test, ilnp_write_update(buf, 32, &lu, &src, &dst), 32);
++	KUNIT_EXPECT_MEMEQ(test, buf, ack, 32);
++	KUNIT_EXPECT_EQ(test, ilnp_parse_update(buf, 31, &lu, &src, &dst), -EINVAL);
++	buf[2] ^= 1;
++	KUNIT_EXPECT_EQ(test, ilnp_parse_update(buf, 32, &lu, &src, &dst), -EBADMSG);
++	buf[4] = 0;
++	KUNIT_EXPECT_EQ(test, ilnp_parse_update(buf, 8, &lu, &src, &dst), -EINVAL);
++	KUNIT_EXPECT_EQ(test, ilnp_write_nonce(buf, 32, 6, &test_tx), 8);
++	KUNIT_EXPECT_EQ(test, ilnp_parse_nonce(buf + 2, 6, &nonce), 0);
++	KUNIT_EXPECT_EQ(test, nonce.len, 4);
++	KUNIT_EXPECT_EQ(test, ilnp_write_nonce(buf, 32, 58, &test_rx), 16);
++	KUNIT_EXPECT_EQ(test, ilnp_parse_nonce(buf + 2, 14, &nonce), 0);
++	KUNIT_EXPECT_EQ(test, nonce.len, 12);
++	KUNIT_EXPECT_EQ(test, ilnp_parse_nonce(buf + 2, 13, &nonce), -EINVAL);
++	KUNIT_EXPECT_EQ(test, ilnp_tcp_sum(&src, &dst, sizeof(syn),
++					  csum_partial(syn, sizeof(syn), 0)), 0);
++}
++
+ static struct kunit_case ilnp_cases[] = {
++	KUNIT_CASE(ilnp_test_wire),
+ 	KUNIT_CASE(ilnp_test_isolation),
+ 	KUNIT_CASE(ilnp_test_limit),
+ 	{}
+diff --git a/net/ipv6/ilnp_wire.c b/net/ipv6/ilnp_wire.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..660935b1d161b7bb1aa67ba28a507036b1c9e163
+--- /dev/null
++++ b/net/ipv6/ilnp_wire.c
+@@ -0,0 +1,108 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* RFC 6743 and 6744. All input buffers are complete TLVs or ICMP bodies. */
++#include <linux/unaligned.h>
++#include <net/ilnp.h>
++#include <net/ip6_checksum.h>
++#include <net/tcp.h>
++
++/* tcp_v6_fill_cb relocates the entire IPv6 control block, including
++ * the offset. Do not keep a pointer into a potentially moved skb head.
++ */
++static_assert(sizeof(struct tcp_skb_cb) <= sizeof_field(struct sk_buff, cb));
++
++int ilnp_parse_nonce(const u8 *tlv, size_t len, struct ilnp_nonce *nonce)
++{
++	if ((len != 6 && len != 14) || tlv[0] != ILNP_NONCE_OPT ||
++	    tlv[1] != len - 2)
++		return -EINVAL;
++	if (nonce) {
++		*nonce = (struct ilnp_nonce){ .len = tlv[1] };
++		memcpy(nonce->value, tlv + 2, nonce->len);
++	}
++	return 0;
++}
++
++int ilnp_write_nonce(u8 *dst, size_t len, u8 proto, const struct ilnp_nonce *nonce)
++{
++	if (nonce->len != 4 && nonce->len != 12)
++		return -EINVAL;
++	if (len < nonce->len + 4)
++		return -EMSGSIZE;
++	dst[0] = proto;
++	dst[1] = nonce->len == 12;
++	dst[2] = ILNP_NONCE_OPT;
++	dst[3] = nonce->len;
++	memcpy(dst + 4, nonce->value, nonce->len);
++	return nonce->len + 4;
++}
++
++__sum16 ilnp_tcp_sum(const struct in6_addr *src, const struct in6_addr *dest,
++		     unsigned int len, __wsum sum)
++{
++	struct in6_addr s = *src, d = *dest;
++
++	memset(s.s6_addr, 0, 8);
++	memset(d.s6_addr, 0, 8);
++	return csum_ipv6_magic(&s, &d, len, IPPROTO_TCP, sum);
++}
++
++static __sum16 lu_sum(const struct in6_addr *src, const struct in6_addr *dest,
++		       const u8 *data, size_t len)
++{
++	return csum_ipv6_magic(src, dest, len, IPPROTO_ICMPV6,
++			       csum_partial(data, len, 0));
++}
++
++static bool valid_lu(u8 count, u8 operation)
++{
++	return count && count <= ILNP_MAX_LOCATORS &&
++	       (operation == 1 || operation == 2);
++}
++
++int ilnp_write_update(u8 *dst, size_t len, const struct ilnp_update *update,
++		      const struct in6_addr *src, const struct in6_addr *dest)
++{
++	size_t size = 8 + 12 * update->count;
++	int i;
++
++	if (!valid_lu(update->count, update->operation))
++		return -EINVAL;
++	if (len < size)
++		return -EMSGSIZE;
++	memset(dst, 0, 8);
++	dst[0] = ILNP_LU_TYPE;
++	dst[4] = update->count;
++	dst[5] = update->operation;
++	for (i = 0; i < update->count; i++) {
++		const struct ilnp_locator *loc = &update->locators[i];
++		u8 *p = dst + 8 + 12 * i;
++
++		memcpy(p, &loc->prefix, 8);
++		put_unaligned_be16(loc->preference, p + 8);
++		put_unaligned_be16(loc->lifetime, p + 10);
++	}
++	put_unaligned(lu_sum(src, dest, dst, size), (__sum16 *)(dst + 2));
++	return size;
++}
++
++int ilnp_parse_update(const u8 *data, size_t len, struct ilnp_update *update,
++		      const struct in6_addr *src, const struct in6_addr *dest)
++{
++	int i;
++
++	if (len < 8 || data[0] != ILNP_LU_TYPE || data[1] ||
++	    !valid_lu(data[4], data[5]) || len != 8 + 12 * data[4])
++		return -EINVAL;
++	if (lu_sum(src, dest, data, len))
++		return -EBADMSG;
++	*update = (struct ilnp_update){ .count = data[4], .operation = data[5] };
++	for (i = 0; i < update->count; i++) {
++		struct ilnp_locator *loc = &update->locators[i];
++		const u8 *p = data + 8 + 12 * i;
++
++		memcpy(&loc->prefix, p, 8);
++		loc->preference = get_unaligned_be16(p + 8);
++		loc->lifetime = get_unaligned_be16(p + 10);
++	}
++	return 0;
++}

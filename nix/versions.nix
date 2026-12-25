@@ -33,4 +33,8 @@
   # dig (dnsutils) queries it.
   knot = pkgs.knot-dns;
   inherit (pkgs) dnsutils;
+
+  # Independent packet builder for the ilnpv6 wire fixtures
+  # (ilnpv6/testdata/scapy_fixtures.py).
+  scapy = pkgs.python3.withPackages (p: [ p.scapy ]);
 }

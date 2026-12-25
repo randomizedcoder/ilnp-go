@@ -17,6 +17,7 @@ below. Modelled on xtcp2's layout.
 | `nix flake check path:. -L` | Every check below |
 | `nix build path:.#checks.x86_64-linux.<name> -L` | One check |
 | `nix run path:.#dns-test-server` | knotd serving `ilnp.test.` on 127.0.0.1:5353 (`LISTEN=addr@port`) |
+| `nix run path:.#pdns-test-server` | [Patched PowerDNS](../upstream/README.md#powerdns) serving `rfc6742.test.` on 127.0.0.1:5354 (`LISTEN=addr:port`) |
 | `nix run path:.#fuzz-all` | Every `Fuzz*` target, `FUZZTIME` (30s) each, `FUZZ_FILTER=<regex>` |
 | `nix run path:.#upstream-checkout` | go + x/net at `upstream/pins.json` into `./build/` |
 | `nix build path:.#x-net-patched` | x/net source with the patch series applied |
@@ -35,6 +36,7 @@ below. Modelled on xtcp2's layout.
 | `test-fuzz-smoke` | Every fuzz target for 5s |
 | `test-ilnpv6-scapy` | scapy rebuilds `ilnpv6/testdata/fixtures.txt`, the Nonce, Locator Update and checksum bytes the Go tests decode |
 | `test-dns-zone` | `kzonecheck`, then knotd on sandbox loopback and the `integration`-tagged tests (`dnsrr`, `resolver`) against it |
+| `test-pdns-ilnp` | Patched and stock PowerDNS on sandbox loopback; the `resolver` integration tests check the additional section of each reply against RFC 6742 |
 | `test-upstream-x-net` | x/net at its pin with `upstream/patches/x-net` applied: gofmt, vet, `dns/dnsmessage` tests, 5s of each fuzz target |
 | `test-upstream-go` | Patched Go toolchain: gofmt and vet of the changes, the ILNP `net` tests, `go test -short net go/build`, `-race` on the DNS tests |
 | `test-go-xnet-patched` | This module's vet and tests with the patched `dns/dnsmessage` swapped into `vendor/`: the resolver works whether ILNP bodies arrive typed or raw |

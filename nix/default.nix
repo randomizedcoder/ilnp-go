@@ -85,6 +85,11 @@ let
   dnsTestServer = import ./apps/dns-test-server.nix { inherit pkgs; };
   upstreamCheckout = import ./apps/upstream-checkout.nix { inherit pkgs; };
   upstream = import ./upstream { inherit pkgs lib mkGoCheck; };
+  pdnsTestServer = import ./apps/pdns-test-server.nix {
+    inherit pkgs;
+    inherit (upstream) pdnsPatched;
+    namedConf = upstream.pdnsNamedConf;
+  };
 
   checks =
     import ./checks {
@@ -137,6 +142,8 @@ in
       upstream-checkout = upstreamCheckout;
       x-net-patched = upstream.xnetPatched;
       go-patched = upstream.goPatched;
+      pdns-patched = upstream.pdnsPatched;
+      pdns-test-server = pdnsTestServer;
     };
 
   devShells.default = import ./devshell.nix {
@@ -158,6 +165,7 @@ in
       ilnp-lookup = mkApp binaries.ilnp-lookup;
       fuzz-all = mkApp fuzzAll.script;
       dns-test-server = mkApp dnsTestServer;
+      pdns-test-server = mkApp pdnsTestServer;
       upstream-checkout = mkApp upstreamCheckout;
     };
 

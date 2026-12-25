@@ -1,0 +1,89 @@
+From d306bf520306e19db3eeaa860ecfec50b407d243 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <64496590+randomizedcoder@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:54:57 -0800
+Subject: [PATCH 2/2] auth: leave out ILNP additional records that do not fit
+
+A reply that outgrows the client's buffer is sent truncated, whichever
+record did not fit. With ILNP additional section processing, a reply
+whose answer fits could then be truncated only because of the records
+added to help the client, which costs it a retry over TCP. A signed
+zone makes this likely, since each added RRset brings its signature.
+
+RFC 6742 adds these records only "if space permits", and RFC 2181
+section 9 says a reply is not truncated for want of room for additional
+data. When a reply does not fit and its additional section holds ILNP
+records, remove all of them, with their signatures, and write the reply
+again. All of them go because an RRset must be whole, and records
+already written cannot be taken back.
+
+A reply that still does not fit is truncated as before.
+---
+ pdns/dnspacket.cc | 32 ++++++++++++++++++++++++++++++++
+ pdns/dnspacket.hh |  1 +
+ 2 files changed, 33 insertions(+)
+
+diff --git a/pdns/dnspacket.cc b/pdns/dnspacket.cc
+index cf99900..8e01aaf 100644
+--- a/pdns/dnspacket.cc
++++ b/pdns/dnspacket.cc
+@@ -275,6 +275,31 @@ bool DNSPacket::isEmpty()
+   return (d_rrs.empty());
+ }
+ 
++/* RFC 6742 has a server add ILNP records to the additional section only "if
++   space permits". They are the only ILNP records that section holds. */
++bool DNSPacket::dropILNPAdditionals()
++{
++  auto newEnd = std::remove_if(d_rrs.begin(), d_rrs.end(), [](const DNSZoneRecord& rr) {
++    if (rr.dr.d_place != DNSResourceRecord::ADDITIONAL) {
++      return false;
++    }
++    uint16_t type = rr.dr.d_type;
++    if (type == QType::RRSIG) {
++      auto content = getRR<RRSIGRecordContent>(rr.dr);
++      if (!content) {
++        return false;
++      }
++      type = content->d_type;
++    }
++    return QType(type).isILNPType();
++  });
++  if (newEnd == d_rrs.end()) {
++    return false;
++  }
++  d_rrs.erase(newEnd, d_rrs.end());
++  return true;
++}
++
+ /** Must be called before attempting to access getData(). This function stuffs all resource
+  *  records found in rrs into the data buffer. It also frees resource records queued for us.
+  */
+@@ -370,6 +395,13 @@ void DNSPacket::wrapup(bool throwsOnTruncation)
+         pw.startRecord(pos->dr.d_name, pos->dr.d_type, pos->dr.d_ttl, pos->dr.d_class, pos->dr.d_place);
+         pos->dr.getContent()->toPacket(pw);
+         if(pw.size() + optsize > (d_tcp ? 65535 : getMaxReplyLen())) {
++          if (dropILNPAdditionals()) {
++            // Whole RRsets must go, and written records cannot be taken
++            // back, so start again without any of them.
++            d_wrapped = false;
++            wrapup(throwsOnTruncation);
++            return;
++          }
+           if (throwsOnTruncation) {
+             throw PDNSException("attempt to write an oversized chunk, see https://docs.powerdns.com/authoritative/settings.html#workaround-11804");
+           }
+diff --git a/pdns/dnspacket.hh b/pdns/dnspacket.hh
+index fca3d19..35ffaf4 100644
+--- a/pdns/dnspacket.hh
++++ b/pdns/dnspacket.hh
+@@ -186,6 +186,7 @@ public:
+ private:
+   int reinit(const char *mesg, size_t len);
+   void pasteQ(const char *question, int length); //!< set the question of this packet, useful for crafting replies
++  bool dropILNPAdditionals(); // removes the ILNP records of the additional section, and their signatures. Returns whether there were any
+   void wrapup(bool throwsOnTruncation=false);  // writes out queued rrs, and generates the binary packet. also shuffles. also rectifies dnsheader 'd', and copies it to the stringbuffer. If throwsOnTruncation is set, an exception will be raised if the records are too large to fit inside a single DNS payload, instead of setting the TC bit
+ 
+   string d_tsigsecret;
+-- 
+2.56.1
+

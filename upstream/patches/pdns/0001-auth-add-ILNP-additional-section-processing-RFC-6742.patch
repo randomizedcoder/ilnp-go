@@ -1,0 +1,214 @@
+From b80f2e86897531ecb9d440c14425349f27a94365 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <64496590+randomizedcoder@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:51:52 -0800
+Subject: [PATCH 1/2] auth: add ILNP additional section processing (RFC 6742)
+
+The server knows the ILNP record types NID, L32, L64 and LP but adds
+nothing to the additional section for them. An ILNP client that asks for
+a name's NID records needs its locators next, so it sends up to three
+more queries.
+
+RFC 6742 lets a server return the related ILNP RRsets as additional
+data, "if space permits and only when the QTYPE equals NID, L64, L32, or
+LP" (section 1.2). Do that:
+
+- NID, L32 or L64 query (sections 2.1.4, 2.2.4 and 2.3.4): add the
+  other three ILNP RRsets of the owner name.
+- LP query (section 2.4.4): add the L32 and L64 RRsets of the owner
+  name, as the text says, and of each LP target in the same zone, which
+  is where the locators of a node that uses LP records are found.
+
+Replies to every other query type, A and AAAA included, are unchanged.
+RFC 6740 section 8 asks for ILNP records in replies to AAAA queries,
+which contradicts RFC 6742 section 1.2 and RFC 3596 section 2.3; this
+change follows RFC 6742.
+
+Only authoritative records are added, so nothing below a zone cut. An
+owner name synthesised from a wildcard gets no additional records.
+
+The new setting ilnp-additional-processing (default yes) turns this off.
+
+QType gains isILNPType() and LPRecordContent gains getFQDN().
+---
+ pdns/auth-main.cc     |  2 ++
+ pdns/dnsrecords.hh    |  4 +++
+ pdns/packethandler.cc | 67 +++++++++++++++++++++++++++++++++++++++++++
+ pdns/packethandler.hh |  2 ++
+ pdns/qtype.cc         |  5 ++++
+ pdns/qtype.hh         |  4 +++
+ 6 files changed, 84 insertions(+)
+
+diff --git a/pdns/auth-main.cc b/pdns/auth-main.cc
+index 0fe5c61..f975cef 100644
+--- a/pdns/auth-main.cc
++++ b/pdns/auth-main.cc
+@@ -346,6 +346,7 @@ static void declareArguments()
+   ::arg().setSwitch("upgrade-unknown-types", "Transparently upgrade known TYPExxx records. Recommended to keep off, except for PowerDNS upgrades until data sources are cleaned up") = "no";
+   ::arg().setSwitch("svc-autohints", "Transparently fill ipv6hint=auto ipv4hint=auto SVC params with AAAA/A records for the target name of the record (if within the same zone)") = "no";
+   ::arg().setSwitch("naptr-additional-processing", "Add NAPTR a and s records to the additional section") = "yes";
++  ::arg().setSwitch("ilnp-additional-processing", "Add the other ILNP records (NID, L32, L64, LP) of a name to the additional section of replies to NID, L32, L64 and LP queries (RFC 6742)") = "yes";
+ 
+   ::arg().setSwitch("consistent-backends", "Assume individual zones are not divided over backends. Send only ANY lookup operations to the backend to reduce the number of lookups") = "yes";
+ 
+@@ -860,6 +861,7 @@ static void mainthread()
+   DNSPacket::s_doEDNSSubnetProcessing = ::arg().mustDo("edns-subnet-processing");
+   PacketHandler::s_SVCAutohints = ::arg().mustDo("svc-autohints");
+   PacketHandler::s_NAPTRprocessing = ::arg().mustDo("naptr-additional-processing");
++  PacketHandler::s_ILNPprocessing = ::arg().mustDo("ilnp-additional-processing");
+ 
+   g_proxyProtocolACL.toMasks(::arg()["proxy-protocol-from"]);
+   g_proxyProtocolMaximumSize = ::arg().asNum("proxy-protocol-maximum-size");
+diff --git a/pdns/dnsrecords.hh b/pdns/dnsrecords.hh
+index 37eea71..c1cd0c0 100644
+--- a/pdns/dnsrecords.hh
++++ b/pdns/dnsrecords.hh
+@@ -1133,6 +1133,10 @@ public:
+   {
+     return sizeof(*this) + d_fqdn.sizeEstimate();
+   }
++  [[nodiscard]] const DNSName& getFQDN() const
++  {
++    return d_fqdn;
++  }
+ 
+ private:
+   uint16_t d_preference;
+diff --git a/pdns/packethandler.cc b/pdns/packethandler.cc
+index ac9a34a..566111d 100644
+--- a/pdns/packethandler.cc
++++ b/pdns/packethandler.cc
+@@ -61,6 +61,7 @@ NetmaskGroup PacketHandler::s_allowNotifyFrom;
+ set<string> PacketHandler::s_forwardNotify;
+ bool PacketHandler::s_SVCAutohints{false};
+ bool PacketHandler::s_NAPTRprocessing{false};
++bool PacketHandler::s_ILNPprocessing{false};
+ 
+ extern string g_programname;
+ 
+@@ -626,6 +627,72 @@ void PacketHandler::doAdditionalProcessing(DNSPacket& p, std::unique_ptr<DNSPack
+       }
+     }
+   }
++
++  if (s_ILNPprocessing) {
++    doAdditionalILNPProcessing(p, r);
++  }
++}
++
++/* RFC 6742 additional section processing for the ILNP record types.
++
++   Section 1.2 allows it only when QTYPE is NID, L32, L64 or LP, so a reply
++   to any other query, A and AAAA included, is left alone:
++
++   - NID, L32 or L64 query (sections 2.1.4, 2.2.4 and 2.3.4): the other three
++     ILNP RRsets of the owner name.
++   - LP query (section 2.4.4): the L32 and L64 RRsets of the owner name, as
++     the text says, and of each LP target in this zone, which is where the
++     locators of a node that uses LP records are found.
++
++   An owner name synthesised from a wildcard gets no additional records. */
++void PacketHandler::doAdditionalILNPProcessing(DNSPacket& p, std::unique_ptr<DNSPacket>& r) // NOLINT(readability-identifier-length)
++{
++  if (!p.qtype.isILNPType()) {
++    return;
++  }
++  const uint16_t qtype = p.qtype.getCode();
++
++  std::unordered_set<DNSName> owners;
++  std::unordered_set<DNSName> targets;
++  for (const auto& rr : r->getRRS()) {
++    if (rr.dr.d_place != DNSResourceRecord::ANSWER || rr.dr.d_type != qtype) {
++      continue;
++    }
++    if (rr.wildcardname.empty()) {
++      owners.emplace(rr.dr.d_name);
++    }
++    if (qtype == QType::LP) {
++      auto content = getRR<LPRecordContent>(rr.dr);
++      if (content && content->getFQDN().isPartOf(d_sd.qname())) {
++        targets.emplace(content->getFQDN());
++      }
++    }
++  }
++
++  auto addRecords = [&](const DNSName& name, bool locatorsOnly) {
++    DNSZoneRecord dzr;
++    B.lookup(QType(QType::ANY), name, d_sd.domain_id, &p);
++    while (B.get(dzr)) {
++      const uint16_t type = dzr.dr.d_type;
++      const bool wanted = locatorsOnly ? (type == QType::L32 || type == QType::L64) : QType(type).isILNPType();
++      // The answer already holds the QTYPE records of an owner name. Records
++      // below a zone cut are not ours to give.
++      if (!wanted || !dzr.auth || (type == qtype && owners.count(name) != 0)) {
++        continue;
++      }
++      dzr.dr.d_place = DNSResourceRecord::ADDITIONAL;
++      r->addRecord(std::move(dzr));
++    }
++  };
++
++  for (const auto& owner : owners) {
++    addRecords(owner, qtype == QType::LP);
++  }
++  for (const auto& target : targets) {
++    if (owners.count(target) == 0) {
++      addRecords(target, true);
++    }
++  }
+ }
+ 
+ void PacketHandler::doAdditionalNAPTRProcessing(DNSPacket&p, const DNSZoneRecord& rr, std::unordered_set<DNSName>& lookup, vector<DNSZoneRecord>& extraRecords) // NOLINT(readability-identifier-length)
+diff --git a/pdns/packethandler.hh b/pdns/packethandler.hh
+index c76718a..dec3e6e 100644
+--- a/pdns/packethandler.hh
++++ b/pdns/packethandler.hh
+@@ -68,6 +68,7 @@ public:
+   static set<string> s_forwardNotify;
+   static bool s_SVCAutohints;
+   static bool s_NAPTRprocessing;
++  static bool s_ILNPprocessing;
+   static const std::shared_ptr<CDNSKEYRecordContent> s_deleteCDNSKEYContent;
+   static const std::shared_ptr<CDSRecordContent> s_deleteCDSContent;
+ 
+@@ -85,6 +86,7 @@ private:
+   bool addNSEC3PARAM(const DNSPacket& p, std::unique_ptr<DNSPacket>& r);
+   void doAdditionalProcessing(DNSPacket& p, std::unique_ptr<DNSPacket>& r);
+   void doAdditionalNAPTRProcessing(DNSPacket& p, const DNSZoneRecord& rr, std::unordered_set<DNSName>& lookup, vector<DNSZoneRecord>& extraRecords);
++  void doAdditionalILNPProcessing(DNSPacket& p, std::unique_ptr<DNSPacket>& r);
+   DNSName doAdditionalServiceProcessing(const DNSName &firstTarget, const uint16_t &qtype, std::unique_ptr<DNSPacket>& r, vector<DNSZoneRecord>& extraRecords);
+ 
+   //! Get all IPv4 or IPv6 addresses (based on |qtype|) for |target|.
+diff --git a/pdns/qtype.cc b/pdns/qtype.cc
+index 9ef63ae..ab23330 100644
+--- a/pdns/qtype.cc
++++ b/pdns/qtype.cc
+@@ -125,6 +125,11 @@ bool QType::isMetadataType() const
+   return false;
+ }
+ 
++bool QType::isILNPType() const
++{
++  return code == QType::NID || code == QType::L32 || code == QType::L64 || code == QType::LP;
++}
++
+ const string QType::toString() const
+ {
+   const auto& name = numbers.find(code);
+diff --git a/pdns/qtype.hh b/pdns/qtype.hh
+index 57cf409..156403c 100644
+--- a/pdns/qtype.hh
++++ b/pdns/qtype.hh
+@@ -73,6 +73,10 @@ public:
+    * Note that ANY is 255 and falls outside the range.
+    */
+   bool isMetadataType() const;
++  /**
++   * \brief Whether the type is one of the ILNP record types of RFC 6742: NID, L32, L64 or LP.
++   */
++  bool isILNPType() const;
+ 
+   static uint16_t chartocode(const char* p);
+ 
+-- 
+2.56.1
+

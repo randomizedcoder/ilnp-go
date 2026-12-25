@@ -1,0 +1,101 @@
+; rfc6742.test. — fixture zone for ILNP additional section processing
+; (RFC 6742 sections 1.2 and 2.1.4 to 2.4.4). Read by
+; resolver/integration_additional_test.go; keep the two in step.
+;
+; Documentation addresses only. The ILNP records are in their RFC 6742
+; presentation format, not the RFC 3597 generic syntax of ilnp.test.zone:
+; the PowerDNS bind backend, which serves this zone, rejects the generic
+; syntax for a type it knows.
+$ORIGIN rfc6742.test.
+$TTL 60
+@       IN SOA  ns.rfc6742.test. hostmaster.rfc6742.test. 1 3600 600 86400 60
+@       IN NS   ns.rfc6742.test.
+ns      IN AAAA ::1
+
+; Every ILNP type at one owner, with ordinary addresses beside them.
+multi   IN NID 10 0014:4fff:ff20:ee64
+multi   IN L32 10 192.0.2.1
+multi   IN L64 10 2001:0db8:1140:1000
+multi   IN L64 20 2001:0db8:2140:2000
+multi   IN LP  10 site.rfc6742.test.
+multi   IN A    192.0.2.1
+multi   IN AAAA 2001:db8:1140:1000:14:4fff:ff20:ee64
+
+; A subnetwork: locators but no NID.
+site    IN L64 10 2001:0db8:8140:8000
+site    IN L32 10 192.0.2.8
+site    IN AAAA 2001:db8:8140:8000::1
+
+; A mobile node with no locators of its own.
+mobile  IN NID 10 0014:4fff:ff20:ee64
+mobile  IN LP  10 site.rfc6742.test.
+
+; Two LP targets, the second outside this zone.
+roam    IN NID 10 0014:4fff:ff20:ee64
+roam    IN LP  10 site.rfc6742.test.
+roam    IN LP  20 net.elsewhere.test.
+
+; An LP record that names its own owner.
+self    IN LP  10 self.rfc6742.test.
+self    IN L64 10 2001:0db8:5140:5000
+
+; Wildcard owner.
+*.wild  IN NID 10 0014:4fff:ff20:ee64
+*.wild  IN L64 10 2001:0db8:7140:7000
+*.wild  IN LP  10 site.rfc6742.test.
+
+alias   IN CNAME multi.rfc6742.test.
+
+; A delegation. The L64 below the cut is not this zone's data, so the LP
+; record that points at it gets no additional records.
+child   IN NS   ns.child.rfc6742.test.
+ns.child IN AAAA ::1
+host.child IN L64 10 2001:0db8:c140:c000
+below   IN LP  10 host.child.rfc6742.test.
+
+; Ordinary host.
+plain   IN AAAA 2001:db8::1
+
+; An NID with 40 L64 records, preferences 1 to 40. The L64 RRset alone is
+; over 512 bytes.
+big     IN NID 10 0014:4fff:ff20:ee64
+big     IN L64 1 2001:0db8:b000:0001
+big     IN L64 2 2001:0db8:b000:0002
+big     IN L64 3 2001:0db8:b000:0003
+big     IN L64 4 2001:0db8:b000:0004
+big     IN L64 5 2001:0db8:b000:0005
+big     IN L64 6 2001:0db8:b000:0006
+big     IN L64 7 2001:0db8:b000:0007
+big     IN L64 8 2001:0db8:b000:0008
+big     IN L64 9 2001:0db8:b000:0009
+big     IN L64 10 2001:0db8:b000:000a
+big     IN L64 11 2001:0db8:b000:000b
+big     IN L64 12 2001:0db8:b000:000c
+big     IN L64 13 2001:0db8:b000:000d
+big     IN L64 14 2001:0db8:b000:000e
+big     IN L64 15 2001:0db8:b000:000f
+big     IN L64 16 2001:0db8:b000:0010
+big     IN L64 17 2001:0db8:b000:0011
+big     IN L64 18 2001:0db8:b000:0012
+big     IN L64 19 2001:0db8:b000:0013
+big     IN L64 20 2001:0db8:b000:0014
+big     IN L64 21 2001:0db8:b000:0015
+big     IN L64 22 2001:0db8:b000:0016
+big     IN L64 23 2001:0db8:b000:0017
+big     IN L64 24 2001:0db8:b000:0018
+big     IN L64 25 2001:0db8:b000:0019
+big     IN L64 26 2001:0db8:b000:001a
+big     IN L64 27 2001:0db8:b000:001b
+big     IN L64 28 2001:0db8:b000:001c
+big     IN L64 29 2001:0db8:b000:001d
+big     IN L64 30 2001:0db8:b000:001e
+big     IN L64 31 2001:0db8:b000:001f
+big     IN L64 32 2001:0db8:b000:0020
+big     IN L64 33 2001:0db8:b000:0021
+big     IN L64 34 2001:0db8:b000:0022
+big     IN L64 35 2001:0db8:b000:0023
+big     IN L64 36 2001:0db8:b000:0024
+big     IN L64 37 2001:0db8:b000:0025
+big     IN L64 38 2001:0db8:b000:0026
+big     IN L64 39 2001:0db8:b000:0027
+big     IN L64 40 2001:0db8:b000:0028

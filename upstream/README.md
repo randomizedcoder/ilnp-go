@@ -19,7 +19,10 @@ git format-patch -o ../../upstream/patches/x-net <rev>..HEAD
 ```
 
 The checkout is idempotent: an existing clone is reset to the pinned commit
-and the series re-applied. Bump a pin by editing `pins.json` (ref and rev
+and the series re-applied. It also writes `build/go.mod`, a module boundary
+so `go list`/`vet`/`test ./...` and golangci-lint from the repo root skip the
+checkouts. `gofmt` ignores modules: from the root use
+`gofmt -l $(git ls-files '*.go')`, not `gofmt -l .`. Bump a pin by editing `pins.json` (ref and rev
 together) and re-running the checkout.
 
 ## Nix check

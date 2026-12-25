@@ -1,8 +1,12 @@
 package dnstest
 
 import (
+	"encoding/binary"
+	"io"
+	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -63,4 +67,104 @@ func TestZone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestServerAnswersConcurrently checks that a Handler blocked on one
+// query does not hold up others, over either transport, so tests can keep
+// queries in flight together.
+func TestServerAnswersConcurrently(t *testing.T) {
+	tests := []struct {
+		description string
+		network     string
+		expected    string
+	}{
+		{description: "UDP", network: "udp", expected: "fast.test."},
+		{description: "TCP", network: "tcp", expected: "fast.test."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.description, func(t *testing.T) {
+			release := make(chan struct{})
+			held := make(chan struct{})
+			s := NewServer(t, func(_ string, req dnsmessage.Message) Reply {
+				if req.Questions[0].Name.String() == "slow.test." {
+					close(held)
+					<-release
+				}
+				return Reply{Msg: ReplyTo(req, dnsmessage.RCodeSuccess)}
+			})
+			// Runs before the server's own cleanup, which waits for the
+			// held Handler.
+			t.Cleanup(func() { close(release) })
+
+			slow := dialQuery(t, tt.network, s.Addr)
+			slow.send(t, "slow.test.")
+			<-held
+			fast := dialQuery(t, tt.network, s.Addr)
+			fast.send(t, "fast.test.")
+			if got := fast.recv(t); got != tt.expected {
+				t.Errorf("answered %q, expected %q", got, tt.expected)
+			}
+		})
+	}
+}
+
+// queryConn is a client connection to a Server.
+type queryConn struct {
+	net.Conn
+	tcp bool
+}
+
+func dialQuery(t *testing.T, network, addr string) queryConn {
+	t.Helper()
+	c, err := net.Dial(network, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return queryConn{c, network == "tcp"}
+}
+
+func (c queryConn) send(t *testing.T, name string) {
+	t.Helper()
+	m := dnsmessage.Message{Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	b, err := m.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.tcp {
+		b = append(binary.BigEndian.AppendUint16(nil, uint16(len(b))), b...) //nolint:gosec // tiny query
+	}
+	if _, err := c.Write(b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// recv reads one reply and returns its question name.
+func (c queryConn) recv(t *testing.T) string {
+	t.Helper()
+	buf := make([]byte, 512)
+	var (
+		n   int
+		err error
+	)
+	if c.tcp {
+		var l [2]byte
+		if _, err = io.ReadFull(c, l[:]); err == nil {
+			n = int(binary.BigEndian.Uint16(l[:]))
+			_, err = io.ReadFull(c, buf[:n])
+		}
+	} else {
+		n, err = c.Read(buf)
+	}
+	if err != nil {
+		t.Fatalf("no reply: %v", err)
+	}
+	var m dnsmessage.Message
+	if err := m.Unpack(buf[:n]); err != nil || len(m.Questions) != 1 {
+		t.Fatalf("bad reply %x: %v", buf[:n], err)
+	}
+	return m.Questions[0].Name.String()
 }

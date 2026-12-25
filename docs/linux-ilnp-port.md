@@ -226,6 +226,11 @@ comparison. A port-to-port pass alone establishes no historical compatibility.
 
 ## Patch and validation plan
 
+Use the [implementation plan](linux-ilnp-implementation-plan.md) for the
+task breakdown and the [status tracker](linux-ilnp-implementation-status.md)
+to record results. The plan runs stress tests before final packaging and
+repeats the full handover suite on the packaged kernels.
+
 Develop on a dedicated `ilnp/v7.4` branch of the existing
 [Linux fork](https://github.com/randomizedcoder/linux). Keep the historical
 source pinned for comparison. Preserve authorship and notices on adapted

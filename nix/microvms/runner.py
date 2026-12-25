@@ -15,7 +15,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 STRICT = ("c-timeout", "c-route", "strict-errors", "c", "c-handover", "c-two", "go", "go-handover",
-          "go-two", "go-reuse", "go-ilnpnet", "go-ordinary")
+          "go-two", "go-reuse", "go-ilnpnet", "go-ordinary", "go-controls")
 ROLES = ("router", "client", "server")
 LINKS = [(f"r{i}", f"c{i}", f"2001:db8:10:{i:x}::") for i in range(4)]
 LINKS.append(("rs", "s0", "2001:db8:1140:1000::"))
@@ -134,7 +134,8 @@ def save_result(out, result):
 PATHS = {"MOVE-001": [0, 1, 2, 3], "MOVE-002": [3, 2, 1, 0],
          "MOVE-003": [0, 1, 0, 1], "MOVE-004": [0, 1, 2, 3, 0],
          "MOVE-005": [0, 3, 1, 2]}
-RECIPES = {**PATHS, "MULTI-001": PATHS["MOVE-001"]}
+SHARED = {"MULTI-001": PATHS["MOVE-001"], "MULTI-002": [0, 1, 2], "MULTI-003": [0, 1]}
+RECIPES = {**PATHS, **SHARED}
 
 
 def resolve_scenario(data):
@@ -150,7 +151,7 @@ def resolve_scenario(data):
     if type(seed) is not int or seed < 0:
         raise ValueError("expected a nonnegative integer seed")
     ports = data.get("ports")
-    flows = 2 if case == "MULTI-001" else 1
+    flows = 2 if case in SHARED else 1
     if (not isinstance(ports, list) or len(ports) != flows
             or any(type(p) is not int or not 1 <= p <= 65535 or p in (9000, 9001) for p in ports)
             or len(set(ports)) != flows):
@@ -169,7 +170,7 @@ def resolve_scenario(data):
 def path_schedule(case, probe, nonce, seed, ports=None):
     links = RECIPES[case]
     if ports is None:
-        ports = [9002, 9003] if case == "MULTI-001" else [9002]
+        ports = [9002, 9003] if case in SHARED else [9002]
     moves = len(links) - 1
     markers = 10 + 11 * moves + int(case == "MOVE-004")
     expected = dict(version=1, case=case, seed=seed, probe=probe, nonce_bytes=nonce,
@@ -179,12 +180,18 @@ def path_schedule(case, probe, nonce, seed, ports=None):
                     budgets_s=dict(move=30, echo_gap=5, run=180))
     if case == "MOVE-004":
         expected["events"][-1].update(wait_after_withdrawal_s=61, extra_markers=1)
+    if case == "MULTI-002":
+        expected["events"][0]["close_after_cut"] = ports[0]
+        expected["expect"]["markers_per_flow"] = [22, 32]
+    if case == "MULTI-003":
+        expected["events"][0]["idle_until_overlap"] = ports[1]
+        expected["expect"]["markers_per_flow"] = [21, 22]
     return expected
 
 
 def scheduled_args(args, schedule):
     mode = "go-reuse" if schedule["case"] == "MOVE-004" else schedule["probe"] + "-handover"
-    if schedule["case"] == "MULTI-001":
+    if schedule["case"] in SHARED:
         mode = "go-two"
     return argparse.Namespace(**{**vars(args), "mode": mode, "nonce": str(schedule["nonce_bytes"]),
                                  "schedule": schedule})
@@ -192,13 +199,34 @@ def scheduled_args(args, schedule):
 
 def check_schedule(schedule, wire, journal):
     expect = schedule["expect"]
-    totals = {port: expect["markers_per_flow"] for port in schedule["ports"]}
+    ports = schedule["ports"]
+    counts = expect["markers_per_flow"]
+    totals = dict(zip(ports, counts if isinstance(counts, list) else [counts] * len(ports), strict=True))
     if (wire["Flows"], wire["Markers"], wire["Exchanges"]) != (
             len(totals), sum(totals.values()), 2 * expect["moves"]):
         raise RuntimeError(f"unexpected final counts: {wire}, expected {expect}")
     markers = Counter(e["Port"] for e in journal if "Marker" in e)
     if markers != totals:
         raise RuntimeError(f"unexpected marker count per port: {markers}, expected {totals}")
+    # Check the planned barriers independently of packet replay.
+    planned = []
+    if schedule["case"] == "MULTI-002":
+        planned = [(2, (21, 21), "close", ports[0], 1)]
+    elif schedule["case"] == "MULTI-003":
+        planned = [(0, (10, 10), "idle", ports[1], 0), (1, (11, 11), "resume", ports[1], 1)]
+    controls = []
+    seen = Counter()
+    updates = 0
+    for entry in journal:
+        if "Control" in entry:
+            controls.append((updates, tuple(seen[p] for p in ports),
+                             entry["Control"], entry["Port"], entry["Link"]))
+        if "Marker" in entry:
+            seen[entry["Port"]] += 1
+        if "Set" in entry:
+            updates += 1
+    if controls != planned:
+        raise RuntimeError(f"unexpected flow controls: {controls}, expected {planned}")
 
 
 def run_paths(args, out):
@@ -339,6 +367,56 @@ def check_ilnpnet(log, role):
         raise ValueError(f"missing {role} ConnInfo evidence")
 
 
+def probe_ports(mode, schedule):
+    if schedule:
+        return schedule["ports"]
+    return (9002, 9003) if mode in ("c-two", "go-two", "go-controls") else (9002,)
+
+
+def c_records(log, role, ports):
+    """Join per-record checksums to the socket's stable application ports."""
+    sockets = {}
+    listeners = {}
+    history = {port: [] for port in ports}
+    for line in log.splitlines():
+        query = re.fullmatch(r"cookie=(\d+) nonce_size=\d+ .* ports=(\d+),(\d+)", line)
+        if query:
+            cookie, src, dst = map(int, query.groups())
+            client, port = (src, dst) if role == "client" else (dst, src)
+            if (not cookie or not 1 <= client <= 65535 or port not in history
+                    or sockets.setdefault(cookie, (client, port)) != (client, port)
+                    or listeners.setdefault(port, cookie) != cookie):
+                raise ValueError(f"{role} unexpected C socket: {line}")
+        elif line.startswith("stream "):
+            record = re.fullmatch(r"stream cookie=(\d+) records=(\d+) fnv64=([0-9a-f]{16})", line)
+            if not record or int(record[1]) not in sockets:
+                raise ValueError(f"{role} invalid C record: {line}")
+            _, port = sockets[int(record[1])]
+            if int(record[2]) != len(history[port]) + 1:
+                raise ValueError(f"{role} noncontiguous C records on port {port}")
+            history[port].append(record[3])
+    if any(not values for values in history.values()):
+        raise ValueError(f"{role} missing C records")
+    return {port: (sockets[listeners[port]][0], values) for port, values in history.items()}
+
+
+def check_c_streams(out, ports):
+    """Bind the final replay to both endpoints after the serial logs close."""
+    client, server = (c_records((out / f"{role}.log").read_text(errors="replace"), role, ports)
+                      for role in ("client", "server"))
+    path = out / "expectations.json"
+    journal = json.loads(path.read_text())
+    last = {entry["Port"]: entry for entry in journal if "Marker" in entry}
+    if last.keys() != client.keys():
+        raise ValueError("C markers do not cover the declared listeners")
+    for port, (source, hashes) in client.items():
+        if server[port] != (source, hashes):
+            raise ValueError(f"C endpoint stream mismatch on port {port}")
+        last[port]["Stream"] = dict(ClientPort=source, Records=len(hashes), FNV64=hashes[-1])
+    path.write_text(json.dumps(journal, indent=2))
+    return {str(port): entry["Stream"] for port, entry in last.items()}
+
+
 def check_plain(out):
     """Require each direction on the original fixed tuple, directly over IPv6."""
     plain = json.loads((out / "plain.json").read_text())
@@ -368,11 +446,122 @@ def check_blocked(out):
     (out / "blocked.json").write_text(json.dumps(evidence))
 
 
+def control_sequence(reply, action):
+    match = re.fullmatch(action + r" ([1-9]\d*)", reply)
+    if not match:
+        raise ValueError(f"expected {action} sequence, got {reply!r}")
+    return int(match[1])
+
+
+def idle_query(guest, out, port, seq, cookies, expected):
+    """Require a fresh serial query on the idle port, even if other flows log ticks."""
+    path = out / f"{guest.role}.log"
+    offset = path.stat().st_size
+    if control_sequence(guest.call("marker", "query", port), "idle") != seq:
+        raise ValueError("idle sequence changed")
+    until = time.monotonic() + 1
+    while True:
+        with path.open("rb") as log:
+            log.seek(offset)
+            data = log.read().rpartition(b"\n")[0].decode(errors="replace")
+        for row in re.finditer(r"frame=(\d+) cookie=(\d+) socket=\[.+?\]:(\d+) remote=\[.+?\]:(\d+) "
+                               r"nonce_size=(\d+) local=([0-9a-f:]+) peer=([0-9a-f:]+)\r?$", data, re.M):
+            if int(row[4 if guest.role == "client" else 3]) != port:
+                continue
+            if int(row[1]) != seq or row[2] not in cookies or row.groups()[4:] != expected:
+                raise ValueError(f"unexpected idle socket: {row.group()}")
+            return dict(cookie=row[2], sequence=seq, local=row[6], peer=row[7], nonce=row[5])
+        if time.monotonic() >= until:
+            raise TimeoutError(f"missing idle query on port {port}")
+        time.sleep(.01)
+
+
+def go_cookies(out, role, ports, identities):
+    """Bind each listener to its original cookie before changing the live set."""
+    log = (out / f"{role}.log").read_text(errors="replace")
+    rows = re.findall(r"frame=0 cookie=(\d+) socket=\[.+?\]:(\d+) remote=\[.+?\]:(\d+) ", log)
+    cookies = {int(dst if role == "client" else src): cookie for cookie, src, dst in rows}
+    if (len(rows) != len(ports) or set(cookies) != set(ports)
+            or len(set(cookies.values())) != len(ports) or set(cookies.values()) != identities[role]):
+        raise ValueError(f"{role} unexpected initial sockets: {rows}")
+    return cookies
+
+
+def start_idle(client, expected, idle, link):
+    marker = secrets.token_hex(16)
+    seq = control_sequence(client.call("marker", "idle " + marker, idle), "idle")
+    # Interim verification covers this echo and the overlap update. Add
+    # the paired control assertions together once the resume echo arrives.
+    entry = dict(Link=link, Port=idle, Marker=marker)
+    expected.append(entry)
+    return entry, seq, time.monotonic()
+
+
+def resume_idle(client, server, out, progress, expected, ports, identities, nonce, link, state):
+    entry, seq, started = state
+    idle = entry["Port"]
+    mobile = LINKS[link][2][:-2] + ":" + TOKEN[2:]
+    snapshots = {}
+    for guest, local, peer in ((client, mobile, SERVER), (server, SERVER, mobile)):
+        cookie = go_cookies(out, guest.role, ports, identities)[idle]
+        snapshots[guest.role] = idle_query(guest, out, idle, seq, {cookie}, (nonce, local, peer))
+    progress("resume idle stream")
+    resumed = time.monotonic()
+    if control_sequence(server.call("marker", "resume", idle), "resumed") != seq:
+        raise RuntimeError("wrong server resume sequence")
+    marker = secrets.token_hex(16)
+    if client.call("marker", "resume " + marker, idle) != marker:
+        raise RuntimeError("resume echo mismatch")
+    delay = time.monotonic() - resumed
+    if delay > 5:
+        raise TimeoutError("first echo after resume")
+    entry.update(Control="idle", Sequence=seq)
+    expected.append(dict(Link=link, Port=idle, Marker=marker, Control="resume", Sequence=seq + 1))
+
+    return dict(idle_port=idle, idle_seconds=resumed-started, snapshots=snapshots, first_echo_seconds=delay)
+
+
+def close_first(client, server, out, expected, ports, identities, link):
+    active, survivor = ports
+    marker = secrets.token_hex(16)
+    final = control_sequence(client.call("marker", "close " + marker, active), "closed")
+    expected.append(dict(Link=link, Port=active, Marker=marker, Control="close", Sequence=final))
+    for guest in (client, server):
+        guest.call("wait-close", active)
+        cookie = go_cookies(out, guest.role, ports, identities)[survivor]
+        identities[guest.role] = {cookie}
+    return dict(closed_port=active, final_sequence=final)
+
+
+def exercise_controls(client, server, out, progress, expected, ports, identities, nonce):
+    """Calibrate each operation on link 0 before combining it with a move."""
+    active, idle = ports
+    progress("two-frame pipeline")
+    first, second = secrets.token_hex(16), secrets.token_hex(16)
+    command = f"pair {first} {second}"
+    if client.call("marker", command, active) != command:
+        raise RuntimeError("pipeline echo mismatch")
+    expected.append(dict(Link=0, Port=active, Marker=first, Pair=second))
+
+    progress("idle with active peer")
+    state = start_idle(client, expected, idle, 0)
+    for _ in range(10):
+        marker = secrets.token_hex(16)
+        if client.call("marker", marker, active) != marker:
+            raise RuntimeError("active stream stalled")
+        expected.append(dict(Link=0, Port=active, Marker=marker))
+    # Cross the normal deadline to prove that neither endpoint times out.
+    time.sleep(max(0, state[2] + 5.25 - time.monotonic()))
+    evidence = resume_idle(client, server, out, progress, expected, ports, identities, nonce, 0, state)
+    progress("close one stream")
+    evidence.update(close_first(client, server, out, expected, ports, identities, 0))
+    (out / "controls.json").write_text(json.dumps(evidence, indent=2))
+    return (idle,)
+
+
 def control(router, client, server, out, progress, reference=None, strict=None, mode=None, schedule=None):
     expected = []
-    ports = (9002, 9003) if mode in ("c-two", "go-two") else (9002,)
-    if schedule:
-        ports = schedule["ports"]
+    ports = probe_ports(mode, schedule)
     probe = "/ilnp-probe" if mode.startswith("go") else "/ilnp_tcp"
     switches = []
     identities = {}
@@ -382,11 +571,17 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
         (out / "expectations.json").write_text(json.dumps(expected, indent=2))
         verify(out, strict, timeout, steps[0])
 
-    def markers(link, count):
+    def markers(link, count, idle=None):
         progress(f"r{link} markers and endpoint queries")
         offsets = {role: (out / f"{role}.log").stat().st_size for role in ("client", "server")}
         for _ in range(count):
             for port in ports:
+                if idle and port == idle[0]["Port"]:
+                    evidence = resume_idle(client, server, out, progress, expected, ports,
+                                           identities, strict, link, idle)
+                    (out / "controls.json").write_text(json.dumps(evidence, indent=2))
+                    idle = None
+                    continue
                 marker = secrets.token_hex(16)
                 if client.call("marker", marker, port) != marker:
                     raise RuntimeError("strict echo mismatch")
@@ -464,6 +659,11 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
     for step, i in enumerate(steps):
         progress(f"step {step} bring up r{i}")
         previous = steps[step-1]
+        event = schedule["events"][step-1] if schedule and step else {}
+        idle = None
+        if "idle_until_overlap" in event:
+            progress("idle before overlap")
+            idle = start_idle(client, expected, event["idle_until_overlap"], previous)
         r, c, prefix = LINKS[i]
         if mode == "go-reuse" and step == 4:
             # The verifier checks the 60 second lifetime in the overlap LU.
@@ -544,6 +744,11 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                     if client.call(operation, SERVER, strict, probe, port) != "connected":
                         raise RuntimeError("strict handshake failed")
                 markers(i, 10)
+                if mode == "go-controls":
+                    ports = exercise_controls(client, server, out, progress, expected, ports, identities, strict)
+                    markers(i, 10)
+                    finish()
+                    return
                 if mode == "c-timeout":
                     server.ip("-6", "rule", "add", "priority", "10", "to", prefix + "/64",
                               "ipproto", "58", "blackhole")
@@ -561,7 +766,7 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                 progress(f"r{previous} overlap update for r{i}")
                 expected.append(dict(Link=previous, Set=[i, previous]))
                 check(8)
-                markers(i, 1)
+                markers(i, 1, idle)
                 switches.append(time.monotonic() - started)
             progress(f"r{i} ordinary connectivity")
             ordinary(router, fixed + "1")
@@ -600,6 +805,12 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             if step == 1:
                 reuse_after = time.monotonic() + 61
             markers(i, 10)
+            if "close_after_cut" in event:
+                progress("close first stream after withdrawal")
+                evidence = close_first(client, server, out, expected, ports, identities, i)
+                (out / "controls.json").write_text(json.dumps(evidence, indent=2))
+                ports = ports[1:]
+                check()
             progress(f"r{i} post-cut connectivity")
             ordinary(router, fixed + "1")
             if (not schedule and mode in ("c-handover", "c-route", "c-two", "go-ilnpnet")) or step == len(steps)-1:
@@ -756,6 +967,9 @@ def scenario(args, out, reference, cancel=None):
                 if not packets:
                     raise RuntimeError(f"missing control capture on {dev}")
         if strict and args.mode != "strict-errors":
+            if args.mode == "c" or args.mode.startswith("c-"):
+                progress("C stream counts and digests")
+                result["c_streams"] = check_c_streams(out, probe_ports(args.mode, schedule))
             progress("final trace verification")
             result["wire"] = verify(out, strict, 0, result.get("initial_link", 0))
             if args.mode == "c-timeout":
@@ -767,9 +981,10 @@ def scenario(args, out, reference, cancel=None):
                 (out / "timeout.json").write_text(json.dumps(counts))
                 if counts["Updates"] != 5 or counts["Acks"] != 0:
                     raise RuntimeError(counts)
-            if args.mode in ("go-ilnpnet", "go-ordinary"):
+            if args.mode in ("go-ilnpnet", "go-ordinary", "go-controls"):
                 wire = result["wire"]
-                counts = (1, 21, 2) if args.mode == "go-ilnpnet" else (1, 43, 6)
+                counts = {"go-ilnpnet": (1, 21, 2), "go-ordinary": (1, 43, 6),
+                          "go-controls": (2, 45, 0)}[args.mode]
                 if (wire["Flows"], wire["Markers"], wire["Exchanges"]) != counts:
                     raise RuntimeError(f"unexpected Go handover: {wire}")
                 if args.mode == "go-ordinary":

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/netip"
 	"slices"
@@ -12,10 +13,22 @@ import (
 // Expectation describes an ordered observation on the fixed segment and
 // one access link. Set is the complete, preference-ordered list of links.
 type Expectation struct {
-	Link   int
-	Set    []int
-	Marker string
-	Port   uint16
+	Link     int
+	Set      []int
+	Marker   string
+	Port     uint16
+	Stream   *StreamSummary `json:",omitempty"`
+	Control  string         `json:",omitempty"`
+	Sequence uint64         `json:",omitempty"`
+	Pair     string         `json:",omitempty"`
+}
+
+// StreamSummary is the final observation agreed by both C endpoints.
+// The last marker for a listener carries it, including any later ticks.
+type StreamSummary struct {
+	ClientPort uint16
+	Records    uint64
+	FNV64      string
 }
 
 // Evidence reports independently verified traffic on the five router ports.
@@ -24,11 +37,13 @@ type Evidence struct {
 }
 
 type stream struct {
-	syn   bool
-	isn   uint32
-	data  []byte
-	links []int
-	order []int
+	syn     bool
+	isn     uint32
+	data    []byte
+	links   []int
+	order   []int
+	fin     int
+	finLink int
 }
 
 func (s *stream) add(tcp []byte, link int, packet int) error {
@@ -77,6 +92,30 @@ type flow struct {
 	sides  [2]stream
 }
 
+// checkRecords runs after reassembly and byte-for-byte echo verification.
+// Retransmissions must contribute exactly once, even for split records.
+func (f *flow) checkRecords(want StreamSummary) error {
+	const size = 64
+	data := f.sides[0].data
+	if want.ClientPort == 0 || f.client != want.ClientPort {
+		return fmt.Errorf("client port %d, expected %d", f.client, want.ClientPort)
+	}
+	if len(data)%size != 0 || want.Records == 0 || uint64(len(data)/size) != want.Records {
+		return fmt.Errorf("got %d bytes, expected %d complete records", len(data), want.Records)
+	}
+	for i := 0; i < len(data); i += size {
+		if got, seq := binary.BigEndian.Uint64(data[i:]), uint64(i/size+1); got != seq {
+			return fmt.Errorf("record sequence %d, expected %d", got, seq)
+		}
+	}
+	h := fnv.New64a()
+	_, _ = h.Write(data)
+	if got := fmt.Sprintf("%016x", h.Sum64()); got != want.FNV64 {
+		return fmt.Errorf("stream digest %s, expected %s", got, want.FNV64)
+	}
+	return nil
+}
+
 type exchange struct {
 	link, sent, ack int
 	locators        []Locator
@@ -89,6 +128,7 @@ type proof struct {
 	nonces      [2][]byte
 	flows       map[uint16]*flow
 	exchanges   []exchange
+	closing     map[uint16]bool
 }
 
 const basePrefix uint64 = 0x20010db800100000
@@ -159,17 +199,26 @@ func (v *proof) observe(p Packet, side, link int) error {
 		(side == 1 && binary.BigEndian.Uint32(tcp[8:]) != f.sides[0].isn+1)) {
 		return fmt.Errorf("unexpected handshake")
 	}
-	return f.sides[side].add(tcp, link, v.Packets)
+	s := &f.sides[side]
+	if tcp[13]&1 != 0 && v.closing[port] {
+		return s.finish(tcp, link, v.Packets)
+	}
+	return s.add(tcp, link, v.Packets)
 }
 
 func (v *proof) match(want []Expectation) error {
 	after := 0
 	seen := map[string]bool{}
+	summaries := map[uint16]*StreamSummary{}
+	idle := map[uint16]uint64{}
 	for _, w := range want {
 		if w.Link < 0 || w.Link > 3 {
 			return fmt.Errorf("invalid link")
 		}
 		if len(w.Set) > 0 {
+			if w.Stream != nil || w.Control != "" || w.Pair != "" || w.Sequence != 0 {
+				return fmt.Errorf("stream evidence on locator exchange")
+			}
 			matched := false
 			for _, e := range v.exchanges {
 				if e.sent <= after || e.ack == 0 || e.link != w.Link || len(e.locators) != len(w.Set) {
@@ -197,10 +246,29 @@ func (v *proof) match(want []Expectation) error {
 		if f == nil || len(w.Marker) != 32 || seen[w.Marker] {
 			return fmt.Errorf("unknown flow or stale marker")
 		}
+		if summaries[w.Port] != nil {
+			return fmt.Errorf("marker after stream summary on port %d", w.Port)
+		}
+		if w.Stream != nil {
+			summaries[w.Port] = w.Stream
+		}
 		seen[w.Marker] = true
 		pos := bytes.Index(f.sides[0].data, []byte(w.Marker))
 		if pos < 0 {
 			return fmt.Errorf("marker missing")
+		}
+		if w.Pair != "" {
+			if len(w.Pair) != 32 || seen[w.Pair] || w.Control != "" || w.Sequence != 0 || idle[w.Port] != 0 {
+				return fmt.Errorf("invalid pipeline markers")
+			}
+			var err error
+			after, err = f.checkPair(w, pos, after)
+			if err != nil {
+				return err
+			}
+			seen[w.Pair] = true
+			v.Markers += 2
+			continue
 		}
 		for _, s := range f.sides {
 			if bytes.Index(s.data, []byte(w.Marker)) != pos || bytes.Count(s.data, []byte(w.Marker)) != 1 {
@@ -212,11 +280,29 @@ func (v *proof) match(want []Expectation) error {
 			}
 			after = slices.Max(s.order[pos:end])
 		}
+		if w.Control != "" || w.Sequence != 0 || idle[w.Port] != 0 {
+			var err error
+			after, err = f.checkControl(w, pos, after, idle)
+			if err != nil {
+				return err
+			}
+		}
 		v.Markers++
 	}
-	for _, f := range v.flows {
+	if len(idle) != 0 {
+		return fmt.Errorf("missing resume")
+	}
+	for port, f := range v.flows {
 		if len(f.sides[0].data) == 0 || !bytes.Equal(f.sides[0].data, f.sides[1].data) || slices.Contains(f.sides[0].order, 0) || slices.Contains(f.sides[1].order, 0) {
 			return fmt.Errorf("incomplete TCP stream")
+		}
+		if len(summaries) != 0 {
+			if summaries[port] == nil {
+				return fmt.Errorf("missing stream summary on port %d", port)
+			}
+			if err := f.checkRecords(*summaries[port]); err != nil {
+				return fmt.Errorf("port %d: %w", port, err)
+			}
 		}
 	}
 	if v.Markers == 0 {
@@ -264,6 +350,15 @@ func VerifyPorts(fixed io.Reader, access [4]io.Reader, want []Expectation, nonce
 func (v *proof) verify(fixed io.Reader, access [4]io.Reader, want []Expectation, nonceSize int, journal *dropJournal) error {
 	if v.initialLink < 0 || v.initialLink >= len(access) {
 		return fmt.Errorf("invalid initial link %d", v.initialLink)
+	}
+	v.closing = make(map[uint16]bool)
+	for _, w := range want {
+		if w.Control == "close" {
+			if v.closing[w.Port] {
+				return fmt.Errorf("duplicate close")
+			}
+			v.closing[w.Port] = true
+		}
 	}
 	counts := make(map[string]int)
 	for i, r := range access {

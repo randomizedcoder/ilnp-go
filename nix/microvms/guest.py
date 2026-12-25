@@ -17,10 +17,26 @@ role = sys.argv[1]
 control = os.open("/dev/ttyS1", os.O_RDWR | os.O_NOCTTY)
 tty.setraw(control)
 streams = {}
+console_lock = threading.Lock()
+
+
+def diagnostic(line):
+    with console_lock:
+        sys.stdout.write(line)
+
+
+def forward_records(pipe):
+    # libc may split a query across writes. Reassemble it on the probe's
+    # private pipe before sharing ttyS0 with other probes and commands.
+    with pipe:
+        for line in pipe:
+            diagnostic(line)
 
 
 def run(*args):
-    print("+", *args)
+    # PID 1 runs unbuffered. A multi-argument print would let a probe
+    # write a complete record between the "+" and the final newline.
+    diagnostic("+ " + " ".join(map(str, args)) + "\n")
     return subprocess.check_output(args, text=True)
 
 
@@ -71,7 +87,7 @@ def listen(addr, port):
     def serve():
         while True:
             conn, peer = server.accept()
-            print("accepted", peer, port)
+            diagnostic(f"accepted {peer} {port}\n")
             if port == 9000:
                 server.close()
             with conn:
@@ -108,13 +124,21 @@ def command(op, *args):
         flags = ["-ilnpnet"] if op == "ilnpnet" else []
         streams[port] = subprocess.Popen(
             [probe, *flags, role, dest, size, str(port)], stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, text=True)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE if probe == "/ilnp_tcp" else None, text=True)
+        if streams[port].stderr is not None:
+            threading.Thread(target=forward_records, args=(streams[port].stderr,), daemon=True).start()
         return streams[port].stdout.readline().strip()
     elif op == "marker":
         probe = streams[args[1]]
         probe.stdin.write(args[0] + "\n")
         probe.stdin.flush()
         return probe.stdout.readline().strip()
+    elif op == "wait-close":
+        probe = streams.pop(args[0])
+        if probe.wait(timeout=5) != 0 or probe.stdout.read():
+            raise RuntimeError("probe did not close cleanly")
+        probe.stdin.close()
+        probe.stdout.close()
     elif op == "reference":
         action, = args
         if action in ("ping", "tcp"):

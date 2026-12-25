@@ -91,6 +91,12 @@ The runner prints its output directory. Use `--artifacts PATH` to select a
 new directory. Each run retains QEMU arguments, consoles, serial exchanges,
 router pcaps and a JSON verdict. Keep the directory outside the flake source.
 
+For timing failures, keep the failed capture and rerun the same build
+with `--max-jobs 1` after other labs exit. Compare the same packet in
+the router's access and fixed captures, allowing for the hop limit
+change. In one concurrent run the router took 5.258 seconds to forward
+a data segment, exceeding the active echo budget by itself.
+
 ### Strict handover and replay
 
 Nix builds both patched variants using the [same series](../upstream/patches/linux/README.md).
@@ -132,6 +138,47 @@ points and validates checksums, nonces and update contents. See
 the nonce size in `result.json` when replaying a case. Passing just one
 pcap on stdin produces diagnostic counts only.
 
+### Stream controls and replay
+
+Run the [T07 controls](../docs/linux-ilnp-testing-implementation-plan.md#t07-scenario-runner-and-trace-proof)
+with fresh guests for each nonce size.
+
+```sh
+root=$(mktemp -d)
+for nonce in 4 12; do
+  for mode in go-controls c-two; do
+    run="$root/$mode-$nonce"
+    nix run path:.#test-handover-vm -- --mode "$mode" --nonce "$nonce" --artifacts "$run"
+    nix run path:.#ilnp-trace -- -dir "$run" -nonce "$nonce"
+  done
+done
+```
+
+`go-controls` keeps two streams on link 0 for a calibration run.
+It requires 45 distinct marked echoes across both ports.
+
+| Step | Required evidence |
+|---|---|
+| Establish | Ten marked echoes per listener and two original cookies per guest |
+| Pipeline on 9002 | Two consecutive numbered records in separate client segments. The client writes both before reading either echo |
+| Idle on 9003 | One marked idle record. Both sockets suspend deadlines for at least 5.25 seconds while 9002 returns ten more markers |
+| Resume on 9003 | Serial queries on both guests report the idle sequence and original sockets. The next record echoes within five seconds |
+| Close 9002 | One final marked record followed by client FIN, server FIN and clean exits. Port 9003 returns ten fresh markers on the original socket |
+
+`controls.json` records the idle snapshots, times and final sequence.
+The verifier rejects resets, unexpected FINs and a pipeline carried in
+one segment. This calibration leaves packet order and connectivity intact.
+
+`c-two` moves both C streams from link 0 to link 1. Every strict C
+run numbers all 64-byte records from one, including timer ticks.
+The first eight bytes hold the sequence in network order. Each endpoint
+logs a running 64-bit FNV-1a digest over the entire record stream.
+The runner checks matching sequences, application ports and digests,
+then saves each final summary in `result.json` under `c_streams` and
+on that port's last marker in `expectations.json`. Replay checks the
+summary against the complete reassembled stream, counting retransmitted
+bytes once. Older captures without summaries retain their original checks.
+
 ### Scheduled handovers
 
 Run all twelve single-stream variants with
@@ -149,6 +196,8 @@ nix run path:.#ilnp-trace -- -dir "$run" -nonce 12 -initial-link 3
 ```
 
 To move two streams together, run the [two-listener example](microvms/scenarios/two.json).
+Use [close.json](microvms/scenarios/close.json) or [idle.json](microvms/scenarios/idle.json)
+in the same command for the other shared-session cases.
 
 ```sh
 run=$(mktemp -d)/two
@@ -158,7 +207,7 @@ nix run path:.#ilnp-trace -- -dir "$run" -nonce 12
 
 The runner checks the recipe, ports, events, budgets and expected counts
 before boot. Version 1 accepts one listener for each MOVE recipe and
-two distinct listeners for MULTI-001. Go accepts ports 1 through 65535
+two distinct listeners for MULTI-001 through MULTI-003. Go accepts ports 1 through 65535
 except 9000 and 9001, which serve ordinary IPv6 traffic. The C selftest
 accepts 9002 or 9003. Use a nonce size of 4 or 12 and the budgets in
 the examples. The seed identifies the schedule. Each live run generates
@@ -173,6 +222,21 @@ for the movement assertions.
 | MOVE-004 | Go | 0 → 1 → 2 → 3 → 0 | 55 | 8 |
 | MOVE-005 | Go | 0 → 3 → 1 → 2 | 43 | 6 |
 | MULTI-001 | Go | 0 → 1 → 2 → 3 | 43 per listener, 86 total | 6 shared |
+| MULTI-002 | Go | 0 → 1 → 2 | 22 and 32 | 4 shared |
+| MULTI-003 | Go | 0 → 1 | 21 and 22 | 2 shared |
+
+When the totals differ, `markers_per_flow` lists them in `ports` order.
+In MULTI-002, `close_after_cut` closes the first listener's connection
+after both have completed 21 echoes. The closing record is number 22
+among its marked echoes. Both FINs must precede the next update.
+Only the second connection moves to link 2.
+
+In MULTI-003, `idle_until_overlap` pauses the second stream on link 0.
+After the overlap update, the first stream returns a marker on link 1.
+The runner queries the idle socket on each guest, then requires the
+next sequence on link 1 within five seconds of resume. Only then can
+it cut link 0. Both streams must return ten more markers after the cut.
+The two scenarios save the close or idle evidence in `controls.json`.
 
 The runner verifies the marker count for each listener. The verifier
 reads the declared ports from the saved `scenario.json`, checks the

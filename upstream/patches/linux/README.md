@@ -28,6 +28,11 @@ shared flows, concurrent path readers and stale publication. It changes
 only `net/ipv6/ilnp_test.c`. The [T05 check](../../../nix/README.md#session-and-isolation-tests)
 also exercises routing, namespace reuse and interrupted lab cleanup.
 
+Patch 14 changes only the C selftest. It numbers every 64-byte record
+and reports a running count and FNV-1a digest on both endpoints. The
+[stream checks](../../../nix/README.md#stream-controls-and-replay)
+compare those observations with the reassembled TCP bytes.
+
 [series.nix](../../../nix/kernel/series.nix) checks each mail header against
 the corresponding commit and each patch against [SHA256SUMS](SHA256SUMS).
 The kernel and C selftest builders apply the series with zero fuzz and check

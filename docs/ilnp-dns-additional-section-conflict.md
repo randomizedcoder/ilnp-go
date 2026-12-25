@@ -1,6 +1,6 @@
 # RFC conflict: ILNP records in replies to AAAA queries
 
-**Analysis and recommendation · 25 December 2026 · not yet sent to the RFC authors**
+**Analysis and recommendation · 25 December 2026 · implemented in this repository · not yet sent to the RFC authors**
 
 The ILNP RFCs disagree about whether a DNS server adds a node's ILNP
 records (NID, L64, L32, LP) to the additional section of a reply to an
@@ -16,10 +16,12 @@ ordinary AAAA query.
 **Recommendation:** treat RFC 6742 as correct. A client learns that a host
 supports ILNP by sending an NID query, alongside its AAAA query, and never
 from what an AAAA reply does or does not carry. The sentences in RFC 6740,
-6741 and 6744 should be corrected by errata. This repository's resolver
-already behaves this way, so step 4 of the
-[development plan](go-ilnp-development.md#5-phase-b--native-resolver-api)
-needs no code.
+6741 and 6744 should be corrected by errata.
+
+This repository implements that choice, and a
+[test](../resolver/discovery_test.go) holds it in place. Step 4 of the
+[development plan](go-ilnp-development.md#5-phase-b--native-resolver-api),
+which would have read ILNP records from AAAA replies, is closed.
 
 | To read | Go to |
 |---|---|
@@ -28,6 +30,7 @@ needs no code.
 | Draft history, deployed servers, other DNS rules | [Context](#context) |
 | The choices and their costs | [Options](#options) |
 | What we propose and why | [Recommendation](#recommendation) |
+| What the code does, and what is left | [Implementation](#implementation) |
 | The message for the authors | [Draft note to the authors](#draft-note-to-the-authors) |
 
 ## The conflicting text
@@ -226,9 +229,11 @@ Source read on 25 December 2026.
 |---|---|---|---|
 | BIND 9 (`main`, `lib/dns/rdata`) | Adds nothing | Adds nothing | Adds the L32 and L64 records of the LP target |
 | Knot DNS (`master`, `knot_rrtype_additional_needed`) | Adds nothing | Adds nothing | Adds nothing |
+| PowerDNS Authoritative Server (development tree of September 2026, `PacketHandler::doAdditionalProcessing`) | Adds nothing | Adds nothing | Adds nothing |
 
-We found no server that adds ILNP records to AAAA replies. Knot DNS is the
-server this repository tests against.
+All three know the four ILNP record types. We found no server that adds
+ILNP records to AAAA replies. Knot DNS is the server this repository tests
+against.
 
 ### Additional data is the least dependable part of a reply
 
@@ -256,14 +261,6 @@ leaves A and AAAA replies alone, and has clients send the new query next
 to the address queries. Clients already send AAAA and A queries together
 ([RFC 8305 §3](https://www.rfc-editor.org/rfc/rfc8305.html#section-3)), so
 a further parallel query costs no extra round trip.
-
-### What this repository does
-
-`resolver.LookupILNP` sends an NID query first and treats its answer as
-the test for ILNP support. It uses L64, L32 and LP records from the
-additional section of that NID reply when they belong to the same owner
-name, and queries for any type that is missing. It never sends an AAAA
-query. This matches RFC 6742 §1.2, §2.1.4 and §3.1.
 
 ## Options
 
@@ -371,9 +368,8 @@ In detail:
    [note below](#draft-note-to-the-authors).
 3. **Clients send the NID query in parallel** with AAAA and A, so learning
    of ILNP support adds no delay.
-4. **This repository makes no code change.** Step 4 of the development
-   plan is closed as "not to be implemented". The resolver keeps using
-   additional records from NID replies, which RFC 6742 allows.
+4. **This repository implements it**, as described under
+   [Implementation](#implementation).
 
 Option 3 is declined for now. If a server that follows RFC 6740 §8
 appears, accepting its records is a small change, and the reasons above
@@ -390,9 +386,9 @@ revision, and is outside this proposal.
   Document Update" or rejected. The change from "SHOULD" to "might" in the
   final Nonce draft suggests otherwise, and that is why the note asks the
   authors first.
-- **We have not examined every server.** The survey covers BIND 9 and
-  Knot DNS. The St Andrews ILNP implementation's DNS handling was not
-  checked.
+- **We have not examined every server.** The survey covers BIND 9, Knot
+  DNS and PowerDNS. The St Andrews ILNP implementation's DNS handling was
+  not checked.
 
 ### A related, smaller mismatch
 
@@ -402,6 +398,54 @@ The useful records are those of the name the LP points to, which is what
 [RFC 6741 §6.2](rfc/rfc6741.txt#L932) describes and what BIND 9 returns.
 This looks like wording carried over from the neighbouring sections. It is
 mentioned in the note and does not affect the recommendation.
+
+## Implementation
+
+The IETF's working principle is "rough consensus and running code". This
+repository is the running code for option 1.
+
+| Rule | Where | Held by |
+|---|---|---|
+| A name is an ILNP node only when an NID query returns NID records | `resolver.LookupILNP` | `TestDiscoveryByNIDQuery`, `TestLookupILNP` |
+| No A or AAAA query is ever sent to learn of ILNP support | `resolver.LookupILNP` | `TestDiscoveryByNIDQuery` checks the exact queries sent |
+| ILNP records in the additional section of an empty NID answer are not used | `resolver` | `TestDiscoveryByNIDQuery` |
+| L64, L32 and LP records for the same owner in an NID reply are used (RFC 6742 §2.1.4) | `resolver` | `TestLookupILNPAdditional` |
+| A type missing from the additional section is queried (RFC 6742 §3.1) | `resolver` | `TestLookupILNPAdditional` |
+| Locator queries run in parallel, each name and type asked once | `resolver` | `TestLookupILNPOverlap`, `TestLookupILNPQueriesEachNameOnce` |
+| The dialer treats "no NID" as "not an ILNP host" | `ilnpnet.Dialer` | `TestDialContext` |
+
+The whole path, from NID query to a TCP connection that survives a move,
+runs in the [KVM handover tests](linux-ilnp-implementation-status.md)
+against Knot DNS, which adds no additional records at all.
+
+### Not yet done
+
+**The fallback lookup is not parallel.** An `ilnpnet.Dialer` with
+`Fallback` set sends the NID query first. Only after a negative answer
+does the fallback `net.Dialer` start its own A and AAAA lookup. A name
+that is not an ILNP node therefore costs one extra round trip before the
+ordinary connection starts. Point 3 of the recommendation asks for these
+lookups to run side by side. Doing that means the dialer resolves the
+addresses itself, which changes how the fallback connects, so it is left
+for a separate change.
+
+### Follow-up: a server that does the same
+
+No surveyed server implements the additional section processing that
+RFC 6742 does allow, apart from BIND 9 for LP queries. A server that does
+would show both halves of option 1 working together.
+
+To do, after phases A to D of the development plan:
+
+- Patch PowerDNS Authoritative Server so that a reply to an NID, L64, L32
+  or LP query carries the owner's other ILNP record sets, and a reply to
+  an LP query carries the L32 and L64 records of the LP target. Replies to
+  A and AAAA queries stay unchanged.
+- Take the PowerDNS source from nixpkgs and apply the patches in the
+  flake, as the Linux and Go patch series do, under
+  `upstream/patches/pdns/`.
+- Run the resolver's integration tests against that server and check that
+  one NID query is enough for a node with records in the same zone.
 
 ## Draft note to the authors
 
@@ -430,8 +474,8 @@ one report per document.
 > The practical risk is a silent fallback. A client written to RFC 6740 §8
 > looks for ILNP records in the AAAA reply. A server written to RFC 6742
 > does not send them. The client then "uses classic IP", as §8 directs,
-> and ILNP is never used, with no error on either side. BIND 9 and Knot
-> DNS both leave AAAA replies unchanged today.
+> and ILNP is never used, with no error on either side. BIND 9, Knot DNS
+> and PowerDNS all leave AAAA replies unchanged today.
 >
 > Both rules are present from the January 2012 drafts. We noticed that the
 > last Nonce draft changed "SHOULD include" to "might include" while the
@@ -441,8 +485,9 @@ one report per document.
 > We suggest that RFC 6742 governs, and that a client learns of ILNP
 > support only from an explicit NID query, sent in parallel with its AAAA
 > query. That answer is definite, cacheable and can be authenticated,
-> which a possibly dropped additional record cannot be. We would propose
-> these errata:
+> which a possibly dropped additional record cannot be. Our resolver and
+> dialer work this way, and carry a TCP connection across locator changes
+> in our tests. We would propose these errata:
 >
 > - **RFC 6740 §8.** Replace the sentence beginning "DNS servers that
 >   support NID and Locator" with: "An ILNP host learns whether the
@@ -486,5 +531,6 @@ one report per document.
 - BIND 9: `lib/dns/rdata/generic/{nid_104,l32_105,l64_106,lp_107}.c` and
   `lib/dns/rdata/in_1/aaaa_28.c` on `main`.
 - Knot DNS: `src/libknot/descriptor.c` on `master`.
+- PowerDNS: `pdns/packethandler.cc` and `pdns/dnsrecords.hh`.
 - Existing errata for RFC 6740 to 6744: none covers this, as of
   25 December 2026.

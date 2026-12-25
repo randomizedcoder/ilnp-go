@@ -5,6 +5,7 @@ import os
 import socket
 import struct
 import subprocess
+import sys
 import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -14,7 +15,8 @@ IPV6_ILNP_INFO = 81
 
 
 def ip(*args):
-    subprocess.run(["ip", *args], check=True)
+    # Keep ethtool diagnostics out of the C probe's result stream.
+    subprocess.run(["ip", *args], check=True, stdout=sys.stderr)
 
 
 @contextmanager
@@ -37,7 +39,7 @@ def endpoint(stack, name, size, addr, port):
         return conn
 
 
-def pair(stack, index, size):
+def topology(stack, index):
     left, right = f"left{index}", f"right{index}"
     for ns in left, right:
         ip("netns", "add", ns)
@@ -50,6 +52,20 @@ def pair(stack, index, size):
         ip("-n", ns, "link", "set", dev, "up")
         ip("-n", ns, "-6", "addr", "add", f"2001:db8:1::{suffix}/64", "dev", dev, "nodad")
         ip("netns", "exec", ns, "ethtool", "-K", dev, "gro", "off", "gso", "off", "tso", "off", "tx", "off")
+    return left, right
+
+
+def abi(case):
+    with ExitStack() as stack:
+        left, right = topology(stack, 0)
+        subprocess.run(["/ilnp_tcp", "abi", case, "/run/netns/" + left, "/run/netns/" + right],
+                       check=True, timeout=8)
+    if subprocess.check_output(["ip", "netns", "list"]).strip():
+        raise RuntimeError("namespace leak after " + case)
+
+
+def pair(stack, index, size):
+    left, right = topology(stack, index)
     with namespace(left), socket.socket(socket.AF_INET6) as bound:
         bound.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         bound.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"vleft\0")
@@ -227,6 +243,12 @@ def exercise(size):
         raise RuntimeError("namespace leak")
 
 
-for nonce in (4, 12):
-    exercise(nonce)
-    print(f"namespace stress passed for nonce length {nonce}", flush=True)
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "abi":
+        abi(sys.argv[2])
+    elif len(sys.argv) == 1:
+        for nonce in (4, 12):
+            exercise(nonce)
+            print(f"namespace stress passed for nonce length {nonce}", flush=True)
+    else:
+        raise SystemExit("usage: stress.py [abi ID]")

@@ -87,12 +87,18 @@ def command(op, *args):
         smoke()
     elif op == "stress":
         return run(sys.executable, "-u", "/stress.py")
-    elif op == "strict":
+    elif op == "abi-list":
+        return run("/ilnp_tcp", "abi").splitlines()
+    elif op == "abi":
+        case, = args
+        return run(sys.executable, "-u", "/stress.py", "abi", case).splitlines()
+    elif op in ("strict", "ilnpnet"):
         dest, size, probe, port = args
         for knob in ("tcp_syncookies", "tcp_fastopen"):
             Path("/proc/sys/net/ipv4", knob).write_text("0")
+        flags = ["-ilnpnet"] if op == "ilnpnet" else []
         streams[port] = subprocess.Popen(
-            [probe, role, dest, size, str(port)], stdin=subprocess.PIPE,
+            [probe, *flags, role, dest, size, str(port)], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, text=True)
         return streams[port].stdout.readline().strip()
     elif op == "marker":
@@ -212,7 +218,7 @@ def command(op, *args):
         except (TimeoutError, ConnectionError, EOFError) as error:
             return type(error).__name__
         finally:
-            if port == 9001:
+            if port in (9001, 9002):
                 streams.pop(port).close()
         if echoed != marker.encode():
             raise ValueError("corrupt echo")

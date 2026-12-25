@@ -242,3 +242,37 @@ func TestJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestILVBoundaries(t *testing.T) {
+	for _, tt := range []struct {
+		variant, class string
+		value          [8]byte
+	}{
+		{"0", "lower boundary", [8]byte{}},
+		{"1", "lower boundary", [8]byte{7: 1}},
+		{"fffffffffffffffe", "upper boundary", [8]byte{255, 255, 255, 255, 255, 255, 255, 254}},
+		{"ffffffffffffffff", "upper boundary", [8]byte{255, 255, 255, 255, 255, 255, 255, 255}},
+	} {
+		for _, half := range []string{"locator", "identifier"} {
+			t.Run("NID-004/"+half+"-"+tt.variant, func(t *testing.T) {
+				const fixed = "0123456789abcdef"
+				other := [8]byte{1, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef}
+				hi, lo := tt.value, other
+				want := fmt.Sprintf("%016s%s", tt.variant, fixed)
+				if half == "identifier" {
+					hi, lo = other, tt.value
+					want = fmt.Sprintf("%s%016s", fixed, tt.variant)
+				}
+				t.Logf("%s: set %s to %x, expect %s", tt.class, half, tt.value, want)
+				addr := ILV(hi, lo)
+				if got := fmt.Sprintf("%x", addr.As16()); got != want {
+					t.Fatalf("ILV=%s, want %s", got, want)
+				}
+				l, n, ok := SplitILV(addr)
+				if !ok || l != hi || n != lo {
+					t.Fatalf("SplitILV(%v)=%v %v %t, want %x %x true", addr, l, n, ok, hi, lo)
+				}
+			})
+		}
+	}
+}

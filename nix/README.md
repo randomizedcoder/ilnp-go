@@ -29,6 +29,7 @@ below. Modelled on xtcp2's layout.
 |---|---|
 | `gofmt`, `go-vet`, `golangci-lint` | Go static analysis (`.golangci.yml`) |
 | `nix-fmt`, `deadnix`, `statix` | Nix static analysis |
+| `handover-runner` | Host-only scenario validation, KUnit log parsing and result files |
 | `test-go-unit` | `go test ./...` |
 | `test-go-race` | `go test -race ./...` (cgo) |
 | `test-fuzz-smoke` | Every fuzz target for 5s |
@@ -128,6 +129,138 @@ points and validates checksums, nonces and update contents. See
 `verification.json` and `timing.json` for the counts and timings. Use
 the nonce size in `result.json` when replaying a case. Passing just one
 pcap on stdin produces diagnostic counts only.
+
+### Scheduled handovers
+
+Run all twelve single-stream variants with
+`nix run path:.#test-handover-vm -- --mode paths`. Add `--nonce 4` or
+`--nonce 12` to select six. Each variant gets fresh guests and its own
+directory. The command reports failures after trying every variant.
+
+To run one [JSON scenario](microvms/scenarios/reverse.json), use a fresh
+output directory and replay its five captures from the repository root.
+
+```sh
+run=$(mktemp -d)/reverse
+nix run path:.#test-handover-vm -- --scenario nix/microvms/scenarios/reverse.json --artifacts "$run"
+nix run path:.#ilnp-trace -- -dir "$run" -nonce 12 -initial-link 3
+```
+
+The runner checks the declared recipe, events, budgets and expected counts
+before boot. Version 1 uses one flow on port 9002, nonce size 4 or 12 and
+the budgets in the example. The seed identifies the schedule. Each live
+run generates fresh markers. Use [the plan](../docs/linux-ilnp-testing-implementation-plan.md#t08-t01-forward-reverse-and-reuse)
+for the full assertions.
+
+| Case | Probe | Initial link and successive move targets | Markers | LU/ACK exchanges |
+|---|---|---|---:|---:|
+| MOVE-001 | Go or C | 0 → 1 → 2 → 3 | 43 | 6 |
+| MOVE-002 | Go | 3 → 2 → 1 → 0 | 43 | 6 |
+| MOVE-003 | Go | 0 → 1 → 0 → 1 | 43 | 6 |
+| MOVE-004 | Go | 0 → 1 → 2 → 3 → 0 | 55 | 8 |
+| MOVE-005 | Go | 0 → 3 → 1 → 2 | 43 | 6 |
+
+For MOVE-004 add `"wait_after_withdrawal_s": 61` and `"extra_markers": 1`
+to the last move object. Set `expect.moves` to 4 and `markers_per_flow`
+to 55. Replay with the original nonce size and initial link. The verifier
+defaults to link 0 for all existing modes.
+
+Each directory includes a `result.json` with the original boolean `pass`,
+verdict, expected and observed results, first failed barrier and a map
+of relative artifact names to SHA-256 hashes. Scheduled runs save
+`scenario.json` before guest startup. Strict runs save complete endpoint query records by
+marker barrier in `queries.jsonl`. Debug guests must report every
+case in the versioned `ilnp-cache` list, with a matching KTAP plan,
+totals and final verdict. Run the host checks locally with
+`python3 -B -m unittest discover -s nix/microvms -v`.
+
+### Wire and identity tests
+
+Run the [T02 matrix](../docs/linux-ilnp-testing-implementation-plan.md#t02-wire-formats-and-identity)
+on an x86_64 Linux builder with KVM.
+
+```sh
+out=$(nix build path:.#test-ilnp-wire --no-link --print-out-paths -L)
+jq '.[] | select(.id == "NID-003")' "$out/variants.json"
+```
+
+Nix checks the Scapy byte fixtures and runs the Go tables. The client
+and server boot the same KUnit kernel. Each must report the five
+original cases and 34 named parameters in four groups. The runner checks
+the suite plan, each parameter, group subtotals and both final totals.
+A missing, skipped, repeated or failed result stops the run.
+
+The C probe moves a single connection from link 0 to link 1 with
+12-byte nonces. It checks the socket cookies, application addresses and
+ports on each echo. The runner checks the changing locator queries on
+both ends, 21 marked echoes and two acknowledged updates across five
+captures. The [report builder](microvms/wire.py) reconciles the 51 plan
+rows with their required layers and writes `variants.json`. Check
+`go.jsonl`, `scapy.log`, `kernel.config`, `kernel.sha256` and
+`handover/{client.log,server.log,queries.jsonl,result.json}` for the
+underlying records. Use `--keep-failed` to retain a failed Nix build.
+
+### Socket contract tests
+
+Run the [T03 matrix](../docs/linux-ilnp-testing-implementation-plan.md#t03-socket-contract)
+on an x86_64 Linux builder with KVM.
+
+```sh
+out=$(nix build path:.#test-ilnp-contract --no-link --print-out-paths -L)
+jq '.[] | select(.id == "ABI-008/45")' "$out/variants.json"
+```
+
+The stock IPv6 run checks ordinary routing and the effect of losing
+the original link. The enabled guest creates a fresh namespace pair
+and veth for each of 28 [C cases](../upstream/patches/linux/0011.patch).
+Each retry uses the original socket. For the length tests the client
+sends 4-byte nonces and the server sends 12-byte nonces. Both sockets
+must report the correct local and peer sizes and addresses on a full
+read after each test, including after a short read fails.
+
+The [report builder](microvms/contract.py) checks each native transcript
+and three routed cases against the plan. Both disabled endpoints must
+return `ENOPROTOOPT`. The enabled C pair must retain its cookies and
+application tuples while the queried addresses follow the move from
+link 0 to 1. A strict dial to a plain listener must remain unconnected
+for two seconds between two successful ordinary echoes to that same port.
+
+Inspect `abi/result.json` for the native calls. A `strict` line gives
+nonce size, option length and errno (zero on success). An `info` line
+gives capacity and errno. Successful reads also record returned length,
+negotiated flag, local and peer sizes, both addresses and the spare
+byte (165). The routed runs retain serial logs and packet captures in
+`ipv6`, `disabled`, `c-handover` and `strict-errors`. To run just the
+native cases use `nix run path:.#test-handover-vm -- --mode abi`.
+
+### Go API and ordinary IPv6
+
+Run the [T10 tables](../docs/linux-ilnp-testing-implementation-plan.md#t10-ordinary-ipv6-and-go-clients)
+with loopback available. The two guest modes need KVM.
+
+```sh
+go test -race -count=1 -v ./ilnpnet ./resolver
+nix run path:.#test-handover-vm -- --mode go-ilnpnet
+nix run path:.#test-handover-vm -- --mode go-ordinary
+```
+
+The Go tests use local DNS and TLS servers. They record strict attempts,
+check that two candidates share a deadline, count ordinary dials and
+require the original hostname for fallback and TLS. An IP-only certificate
+must fail hostname verification before the HTTP handler runs.
+
+`go-ilnpnet` runs the Go probe with `-ilnpnet` on both ends. It requires
+one call to the dialer without fallback, one accepted socket and
+`ConnInfo` on the initial tuple and subsequent frames. The client
+moves from link 0 to link 1 with 21 marked echoes and two update exchanges.
+
+`go-ordinary` keeps a plain TCP connection from the router to port 9000
+on the fixed server while a separate strict connection moves three times.
+It saves seven numbered echoes in `plain.json` and checks each direction
+on the original ports in `rs.pcap`. The IPv6 next header must be TCP
+for those markers. The strict stream must complete 43 marked echoes
+and six update exchanges. The stock and disabled controls are included
+in `test-handover-kvm`.
 
 ### Additional regressions
 

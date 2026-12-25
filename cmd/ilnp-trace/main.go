@@ -12,7 +12,7 @@ import (
 	"github.com/randomizedcoder/ilnp-go/internal/ilnpwire"
 )
 
-func verify(dir string, size int) (ilnpwire.Evidence, error) {
+func verify(dir string, size, initialLink int) (ilnpwire.Evidence, error) {
 	var want []ilnpwire.Expectation
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -40,19 +40,20 @@ func verify(dir string, size int) (ilnpwire.Evidence, error) {
 		return ilnpwire.Evidence{}, err
 	}
 	defer fixed.Close()
-	return ilnpwire.Verify(fixed, access, want, size)
+	return ilnpwire.VerifyFrom(fixed, access, want, size, initialLink)
 }
 
 func main() {
 	dir := flag.String("dir", "", "directory containing expectations.json and the five router captures")
 	size := flag.Int("nonce", 4, "expected nonce length in bytes")
+	initial := flag.Int("initial-link", 0, "expected access link for the handshake")
 	flag.Parse()
 	var result any
 	var err error
 	if *dir == "" {
 		result, err = ilnpwire.Inspect(os.Stdin)
 	} else {
-		result, err = verify(*dir, *size)
+		result, err = verify(*dir, *size, *initial)
 	}
 	if err != nil {
 		log.Fatal(err)

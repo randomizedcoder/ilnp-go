@@ -22,20 +22,37 @@ let
     );
   enabled = variant { enabled = true; };
   disabled = variant { };
+  kunitKernel = variant {
+    enabled = true;
+    kunit = true;
+  };
   lab =
     endpoint:
     import ./microvms/handover.nix {
       inherit pkgs;
       kernel = stock;
       development = {
-        inherit binaries disabled;
+        inherit binaries;
         kernel = endpoint;
         expectKunit = endpoint != enabled;
         probe = import ./kernel/selftest.nix { inherit pkgs; };
-      };
+      }
+      // lib.optionalAttrs (endpoint != kunitKernel) { inherit disabled; };
     };
 
   handover = lab enabled;
+  kvm =
+    contract:
+    import ./microvms/kvm.nix {
+      inherit
+        pkgs
+        handover
+        stock
+        enabled
+        disabled
+        contract
+        ;
+    };
   sanitizer =
     debug:
     variant {
@@ -95,9 +112,12 @@ in
       handover-stock = stock;
       handover-enabled = enabled;
       handover-disabled = disabled;
-      handover-kunit = variant {
-        enabled = true;
-        kunit = true;
+      handover-kunit = kunitKernel;
+      test-ilnp-wire = import ./microvms/wire.nix {
+        inherit pkgs mkGoCheck;
+        kernel = kunitKernel;
+        lab = lab kunitKernel;
+        scapy = checks.test-ilnpv6-scapy;
       };
       handover-kasan = sanitizer "kasan";
       handover-kcsan = sanitizer "kcsan";
@@ -105,15 +125,8 @@ in
       test-handover-kcsan = lab (sanitizer "kcsan");
       handover-reference = import ./kernel/reference.nix { inherit pkgs; };
       test-handover-vm = handover;
-      test-handover-kvm = import ./microvms/kvm.nix {
-        inherit
-          pkgs
-          handover
-          stock
-          enabled
-          disabled
-          ;
-      };
+      test-handover-kvm = kvm false;
+      test-ilnp-contract = kvm true;
     }
     // {
       default = binaries.ilnp-lookup;

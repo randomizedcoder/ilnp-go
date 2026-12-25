@@ -48,14 +48,48 @@ disabled by default and tested with one moving client and a fixed server.
   and the new port. Building both from this revision isolates the effect
   of the ILNP patches.
   <https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88>
-- **Linux 7.4 with ILNP** — the [eight patches](upstream/patches/linux/README.md)
-  from the local `ilnp/v7.4` branch through `fb96d9b5bed4` apply to that
-  same upstream revision. The first seven patches were published in PR #12.
-  The [eighth patch](upstream/patches/linux/0008.patch) adds support for
-  data arriving before a Locator Update.
+- **Linux 7.4 with ILNP** — the [eleven patches](upstream/patches/linux/README.md)
+  apply to that same upstream revision. The [ninth patch](upstream/patches/linux/0009.patch)
+  moves the status query to option 81 and reports the peer's nonce size.
+  The [tenth patch](upstream/patches/linux/0010.patch) adds kernel tests.
+  The [eleventh patch](upstream/patches/linux/0011.patch) extends the C socket tests.
+  The [commit list](upstream/patches/linux/commits) ends at `f5798d201315`.
   <https://github.com/randomizedcoder/ilnp-go/tree/main/upstream/patches/linux>
 
 ## Integration tests
+
+The [ILNPv6 testing design](docs/linux-ilnp-testing-design.md) maps existing
+tests to their expected results and proposes additional boundary tests,
+cancelled handovers, controlled link disruptions and endurance runs.
+The [testing implementation plan](docs/linux-ilnp-testing-implementation-plan.md)
+lists the inputs and expected outcomes for each variant. Follow the
+[testing progress tracker](docs/linux-ilnp-testing-implementation-status.md)
+for implementation, run results and findings.
+
+Run `nix build path:.#test-ilnp-wire --no-link --print-out-paths` on
+x86_64 Linux with KVM for the [wire and identity tests](nix/README.md#wire-and-identity-tests).
+They check nonce lengths, Locator Update encoding and rejection, checksums,
+and whether changing a locator preserves the TCP socket. The output includes
+each variant’s description, expected result and evidence from every required layer.
+
+Run `nix build path:.#test-ilnp-contract --no-link --print-out-paths`
+for the [31 socket contract tests](nix/README.md#socket-contract-tests).
+They check opt-in errors and retries, query lengths with different nonce
+sizes at each end, and both sockets across a live move. Ordinary IPv6
+echoes check reachability before and after a strict connection attempt
+to a plain listener.
+
+The [Go API and ordinary IPv6 checks](nix/README.md#go-api-and-ordinary-ipv6)
+exercise `ilnpnet.Dialer`, `ListenConfig` and `ConnInfo` during a handover.
+A separate run keeps a plain TCP stream on the fixed segment while the
+strict stream migrates three times.
+
+Run `nix run path:.#test-handover-vm -- --mode paths` for all twelve
+single-stream variants, or try the [reverse handover scenario](nix/README.md#scheduled-handovers)
+to start on link 3 and move through 2 and 1 to 0. The runner and trace verifier
+require the original handshake on link 3, six update exchanges and
+43 marked echoes. The [verified matrix](docs/linux-ilnp-testing-implementation-status.md#measurements)
+completed 38 moves and 540 marked echoes after a serial logging fix.
 
 ### DNS resolution (available now)
 
@@ -134,6 +168,7 @@ gap of 300 ms.
 | `ilnp.go` | `NodeID`, `Locator64`, `Locator32`, I-LV assembly |
 | `dnsrr/` | NID/L32/L64/LP RDATA codec |
 | `ilnpv6/` | ILNPv6 wire decoder: Nonce option, ICMPv6 Locator Update, identifier-only checksums, packet walker; scapy-checked fixtures |
+| `ilnpnet/` | Opt-in TCP dialer, listener and negotiated socket queries |
 | `resolver/` | `LookupILNP`: resolv.conf search, CNAMEs, LP chase, UDP→TCP, owner-scoped results |
 | `cmd/ilnp-lookup/` | dig-like CLI printing the records and ILNPv6 I-LVs |
 | `cmd/ilnp-probe/`, `cmd/ilnp-trace/` | Strict TCP endpoints and router capture verifier |

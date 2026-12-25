@@ -27,15 +27,23 @@ multihome — without breaking connections. DNS publishes the parts as the
 > records**. The resolver never sends an AAAA query to find out, and never
 > reads ILNP records from an AAAA reply. Read the
 > [analysis, options and draft note to the RFC authors](docs/ilnp-dns-additional-section-conflict.md).
+> The [patched PowerDNS](#powerdns-patches) in this repository is a server
+> that follows the same rule.
 
 ## Approach
 
-1. **External module (this repo).** Typed DNS codec for the ILNP record types on
-   top of `golang.org/x/net/dns/dnsmessage`, I-LV helpers, and an opt-in
-   `LookupILNP` resolver. No toolchain rebuild needed.
-2. **Upstream patches (`upstream/`).** Once proven, port the work to
-   `golang.org/x/net` and the Go standard library following the Go
-   contribution and proposal process.
+1. **External module (this repo).** Works with a released Go toolchain.
+   - `dnsrr`: typed codec for the four ILNP record types, on top of
+     `golang.org/x/net/dns/dnsmessage`.
+   - `resolver`: `LookupILNP`, an opt-in resolver with its own DNS client.
+   - `ilnpnet`: TCP dialer and listener for ILNPv6 sockets, with an
+     optional fallback to ordinary IP.
+   - `ilnpv6`: decoder for the Nonce option and Locator Update messages,
+     used to verify packet captures.
+2. **Patch series (`upstream/`).** Changes to other projects, kept as
+   `git format-patch` series that the flake applies, builds and tests:
+   `golang.org/x/net`, the Go standard library, Linux 7.4 and PowerDNS.
+   None has been submitted to its project.
 
 The full engineering plan is in
 [docs/go-ilnp-development.md](docs/go-ilnp-development.md).
@@ -45,10 +53,135 @@ The full engineering plan is in
 | Phase | Scope | Status |
 |---|---|---|
 | A | DNS codec: NID (104), L32 (105), L64 (106), LP (107) | done in `dnsrr` (on `UnknownResource`, no x/net fork); x/net Patch 1 in `upstream/patches/x-net/`, Go vendor integration (Patch 2) in `upstream/patches/go/` |
-| B | Native resolver API: `LookupILNP` | done in `resolver` (own DNS client; ILNP support decided by NID query, uses NID-reply additional records, [RFC 6742 over RFC 6740](docs/ilnp-dns-additional-section-conflict.md)) |
-| C | Test DNS server and integration tests (no ILNP kernel) | done: in-process fake server, knotd zone, integration check |
-| D | [TCP handover across four links](#tcp-handover) | C and Go handovers passed under KVM, [implementation status](docs/linux-ilnp-implementation-status.md) |
-| Later | [PowerDNS patches](docs/ilnp-dns-additional-section-conflict.md#a-server-that-does-the-same-patched-powerdns): a server that adds ILNP records to replies for ILNP queries only | done in [`upstream/patches/pdns/`](upstream/README.md#powerdns) against PowerDNS 5.1.7; tested against the resolver, not sent upstream |
+| B | Native resolver API: `LookupILNP` | done in `resolver`, see [what the resolver does](#what-the-resolver-and-dialer-do) |
+| C | Test DNS servers and integration tests (no ILNP kernel) | done: in-process fake server, and flake checks against Knot DNS and against stock and patched PowerDNS |
+| D | Dialing on an ILNP kernel and [TCP handover across four links](#tcp-handover) | done: `ilnpnet` on the [Linux 7.4 port](#linux-kernels); C and Go handovers passed under KVM, [implementation status](docs/linux-ilnp-implementation-status.md) |
+| DNS server | [PowerDNS patches](#powerdns-patches): a server that adds ILNP records to replies for ILNP queries only | done against PowerDNS 5.1.7 in [`upstream/patches/pdns/`](upstream/README.md#powerdns); tested with the resolver |
+
+Not done:
+
+- No patch series is submitted upstream: x/net, Go, Linux and PowerDNS
+  changes all live in `upstream/patches/`.
+- The [draft note to the RFC authors](docs/ilnp-dns-additional-section-conflict.md#draft-note-to-the-authors)
+  about the conflict is not sent, and no erratum is filed.
+- The PowerDNS series has no settings documentation and no PowerDNS
+  regression tests, and applies to the 5.1.7 release tarball only.
+
+### What the resolver and dialer do
+
+`resolver.LookupILNP`:
+
+- Sends an NID query first. Records in the answer make the name an ILNP
+  node; nothing else does.
+- Uses the L64, L32 and LP records a server adds to its NID reply
+  (RFC 6742 §2.1.4), and queries any type that is missing (§3.1).
+  `IgnoreAdditional` turns this off.
+- Sends the remaining locator queries in parallel, each name and type
+  once, and follows LP records to their targets.
+- Applies the `resolv.conf` search list and `ndots`, follows CNAMEs, and
+  retries over TCP when a UDP reply is truncated.
+- Reads `/etc/resolv.conf` again when the file changes.
+
+`ilnpnet.Dialer`:
+
+- Resolves the name once and connects to its I-LV candidates in order on
+  sockets that accept only ILNPv6. This needs the [Linux 7.4 port](#linux-kernels)
+  at both ends.
+- Never downgrades to ordinary IP unless `Fallback` is set. Even then it
+  falls back only for a host that is not an ILNP node or a kernel without
+  ILNP, never after a failed lookup or a failed ILNP connection attempt.
+- With `Fallback` set, looks up the A and AAAA addresses at the same time
+  as the NID query, so a host without ILNP costs no extra round trip.
+  It then connects to those addresses itself, with the same race between
+  address families as `net.Dialer`.
+
+`ilnpnet.ListenConfig` opens a listener that completes only ILNP
+handshakes, and `ilnpnet.ConnInfo` reports the nonce sizes and current
+I-LVs of a connection.
+
+## PowerDNS patches
+
+Of the servers [surveyed for the RFC conflict analysis](docs/ilnp-dns-additional-section-conflict.md#deployed-servers-follow-rfc-6742-or-do-less)
+(BIND 9, Knot DNS, PowerDNS), none adds the ILNP records RFC 6742 allows
+in a reply, apart from BIND 9 for LP queries. Against such a server the
+resolver sends up to six queries to find one node in the test zone.
+[Two patches](upstream/README.md#powerdns) to PowerDNS Authoritative
+Server 5.1.7 add that processing, so the rule this repository follows has
+a server as well as a client.
+
+| Query type | The patched server adds to the additional section |
+|---|---|
+| NID, L32 or L64 | The other three ILNP record sets of the owner name (RFC 6742 §2.1.4, §2.2.4, §2.3.4) |
+| LP | The L32 and L64 record sets of the owner name and of each LP target in the same zone (§2.4.4) |
+| Anything else, A and AAAA included | Nothing (§1.2) |
+
+- [Patch 1](upstream/patches/pdns/0001-auth-add-ILNP-additional-section-processing-RFC-6742.patch)
+  adds the processing. Only records the zone is authoritative for are
+  added: nothing from below a zone cut and nothing from another zone.
+  An owner name synthesised from a wildcard gets none.
+- [Patch 2](upstream/patches/pdns/0002-auth-leave-out-ILNP-additional-records-that-do-not-f.patch)
+  covers a reply that does not fit the client's buffer. All the added
+  ILNP records are left out, with their DNSSEC signatures, and the reply
+  is not marked truncated ("if space permits", §1.2).
+- The setting `ilnp-additional-processing` (default `yes`) turns it off.
+- In a signed zone each added record set comes with its signature.
+
+The flake takes the PowerDNS source from nixpkgs and applies the patches.
+The first build compiles PowerDNS, which takes over ten minutes.
+
+```sh
+nix build path:.#pdns-patched      # the patched server
+nix run path:.#pdns-test-server    # serves rfc6742.test. on 127.0.0.1:5354
+dig @127.0.0.1 -p 5354 multi.rfc6742.test. NID +norec +noall +answer +additional
+```
+
+One NID query returns the answer and the node's other ILNP records:
+
+```text
+multi.rfc6742.test.  60  IN  NID  10 14:4fff:ff20:ee64
+multi.rfc6742.test.  60  IN  LP   10 site.rfc6742.test.
+multi.rfc6742.test.  60  IN  L64  20 2001:db8:2140:2000
+multi.rfc6742.test.  60  IN  L32  10 192.0.2.1
+multi.rfc6742.test.  60  IN  L64  10 2001:db8:1140:1000
+```
+
+The same query for `AAAA` returns the address and no ILNP records.
+
+### PowerDNS tests
+
+`nix build path:.#checks.x86_64-linux.test-pdns-ilnp -L` starts four
+servers on loopback and runs the [additional section tests](resolver/integration_additional_test.go)
+against each, using the zone [`rfc6742.test.`](testdata/zones/rfc6742.test.zone).
+
+| Server | Expected |
+|---|---|
+| Patched | Exactly the records in the table above, for 23 queries |
+| Patched, `ilnp-additional-processing=no` | No ILNP additional records |
+| Stock PowerDNS 5.1.7 | No ILNP additional records |
+| Patched, zone signed with ECDSA P-256 | Each added record set with its signature; the 596-byte reply arrives whole in a 596-byte buffer and without any ILNP additional records in a 595-byte one |
+
+The tests also count the queries `LookupILNP` sends. The records found
+are the same from both servers.
+
+| Name in `rfc6742.test.` | Stock server | Patched server |
+|---|---|---|
+| `multi`: NID, L32, L64 and an LP record | 6 | 3 |
+| `mobile`: NID and an LP record | 6 | 5 |
+| `big`: NID and 40 L64 records | 4 | 3 |
+
+`mobile` saves one query only. Its NID reply carries the LP record but
+no L64 or L32 records, and RFC 6742 §3.1 has the resolver ask for a type
+that is missing, since it may have been left out for space.
+
+### PowerDNS limits
+
+- The series applies to the 5.1.7 release tarball. Against the PowerDNS
+  git tree four hunks need their context rebased.
+- The PowerDNS bind backend answers SERVFAIL for ILNP records written in
+  RFC 3597 generic syntax (`TYPE104 \# 10 …`). It cannot serve
+  [`ilnp.test.`](testdata/zones/ilnp.test.zone), so these tests use a
+  zone in RFC 6742 presentation format.
+- Nothing is sent to the PowerDNS project.
 
 ## Linux kernels
 
@@ -135,6 +268,9 @@ loopback. It checks that the Go resolver combines one node identifier with
 two locators to produce the expected IPv6 addresses and follows a locator
 pointer for `mobile.ilnp.test.`. Run it with `nix flake check path:. -L`.
 
+The same run starts stock and patched PowerDNS and checks the additional
+section of each reply against RFC 6742, see [PowerDNS tests](#powerdns-tests).
+
 ### Stock TCP control (available now)
 
 On x86_64 Linux with KVM access, run the [VM lab](nix/README.md#linux-handover-lab).
@@ -204,26 +340,31 @@ gap of 300 ms.
 | `ilnp.go` | `NodeID`, `Locator64`, `Locator32`, I-LV assembly |
 | `dnsrr/` | NID/L32/L64/LP RDATA codec |
 | `ilnpv6/` | ILNPv6 wire decoder: Nonce option, ICMPv6 Locator Update, identifier-only checksums, packet walker; scapy-checked fixtures |
-| `ilnpnet/` | Opt-in TCP dialer, listener and negotiated socket queries |
-| `resolver/` | `LookupILNP`: resolv.conf search, CNAMEs, LP chase, UDP→TCP, owner-scoped results |
+| `ilnpnet/` | Opt-in TCP dialer with optional fallback to ordinary IP, listener and negotiated socket queries |
+| `resolver/` | `LookupILNP`: NID-first discovery, additional records, parallel locator queries, resolv.conf search and reload, CNAMEs, LP chase, UDP→TCP, owner-scoped results |
 | `cmd/ilnp-lookup/` | dig-like CLI printing the records and ILNPv6 I-LVs |
 | `cmd/ilnp-probe/`, `cmd/ilnp-trace/` | Strict TCP endpoints and router capture verifier |
 | `internal/dnstest/` | In-process fake DNS server for tests |
-| `testdata/zones/` | Test zone (`ilnp.test.`) |
-| `upstream/` | Pinned Go, x/net and Linux sources and patches |
+| `testdata/zones/` | Test zones: `ilnp.test.` (Knot DNS, handover lab) and `rfc6742.test.` (PowerDNS) |
+| `upstream/` | Pinned Go, x/net, Linux and PowerDNS sources and patches |
 | `nix/` | Flake modules: dev shell, checks, tests, apps |
-| `docs/` | Plans and design notes |
+| `docs/` | Plans, design notes, test status, the [RFC conflict analysis](docs/ilnp-dns-additional-section-conflict.md) and the ILNP RFCs |
 
 ## Quick start
 
 ```sh
 nix develop path:.               # Go 1.27, linters, dig, knot
 go test ./...
-nix flake check path:. -L        # fmt, vet, lint, unit, race, fuzz smoke, nix lints
+nix flake check path:. -L        # every check: Go, Nix, fuzz smoke, DNS servers, patch series
 nix run path:.#dns-test-server   # knotd serving ilnp.test. on 127.0.0.1:5353
 dig @127.0.0.1 -p 5353 node.ilnp.test. TYPE104
 nix run path:. -- -server 127.0.0.1:5353 mobile.ilnp.test
 ```
+
+The first `nix flake check` builds the patched Go toolchain and the
+patched PowerDNS, which takes a while. To run the quick checks alone, build
+them by name, for example `nix build path:.#checks.x86_64-linux.test-go-unit -L`.
+The [target index](nix/README.md#checks) lists them.
 
 `ilnp-lookup` (the default package) follows the LP and prints:
 
@@ -247,6 +388,27 @@ for _, c := range set.Candidates() {
 	fmt.Println(c.ILV) // 2001:db8:8140:8000:14:4fff:ff20:ee64
 }
 ```
+
+To connect, on a kernel with the [ILNP port](#linux-kernels):
+
+```go
+d := &ilnpnet.Dialer{
+	Timeout:  10 * time.Second,
+	Fallback: &net.Dialer{Timeout: 10 * time.Second}, // nil: ILNPv6 or an error
+}
+conn, err := d.DialContext(ctx, "tcp", "node.example:443")
+if err != nil {
+	return err
+}
+defer conn.Close()
+if info, err := ilnpnet.ConnInfo(conn); err == nil {
+	fmt.Println(info.Local, info.Peer) // current I-LVs; they change when a locator moves
+}
+```
+
+`Dialer.DialContext` has the signature `http.Transport.DialContext`
+expects. The [package examples](ilnpnet/example_test.go) show an HTTP
+client and an ILNP-only HTTP server.
 
 Flake refs use `path:.` because this repo uses SHA-256 git objects, which
 Nix cannot read. See [nix/README.md](nix/README.md) for every target.

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/randomizedcoder/ilnp-go/ilnpnet"
 	"github.com/randomizedcoder/ilnp-go/resolver"
 )
 
@@ -286,6 +287,99 @@ func TestExchange(t *testing.T) {
 			}
 			if !slices.Equal(verified, tc.verified) {
 				t.Fatalf("verified frames %v, expected %v", verified, tc.verified)
+			}
+		})
+	}
+}
+
+func TestParse(t *testing.T) {
+	const ilv = "2001:db8:1140:1000:14:4fff:ff20:ee64"
+	for _, tc := range []struct {
+		description string
+		args        []string
+		expected    config
+		message     string
+	}{
+		{description: "raw client", args: []string{"client", ilv, "4", "9002"},
+			expected: config{role: "client", addr: ilv, port: "9002", size: 4}},
+		{description: "raw server, 12-byte nonce", args: []string{"server", ilv, "12", "9003"},
+			expected: config{role: "server", addr: ilv, port: "9003", size: 12}},
+		{description: "ilnpnet client", args: []string{"-ilnpnet", "client", ilv, "4", "9002"},
+			expected: config{role: "client", addr: ilv, port: "9002", size: 4, ilnpnet: true}},
+		{description: "double-dash flag", args: []string{"--ilnpnet", "server", ilv, "12", "9002"},
+			expected: config{role: "server", addr: ilv, port: "9002", size: 12, ilnpnet: true}},
+		{description: "explicit false", args: []string{"-ilnpnet=false", "client", ilv, "4", "9002"},
+			expected: config{role: "client", addr: ilv, port: "9002", size: 4}},
+		{description: "lowest port", args: []string{"client", ilv, "4", "1"},
+			expected: config{role: "client", addr: ilv, port: "1", size: 4}},
+		{description: "highest port", args: []string{"client", ilv, "4", "65535"},
+			expected: config{role: "client", addr: ilv, port: "65535", size: 4}},
+		{description: "flag after the role is an argument", args: []string{"client", "-ilnpnet", ilv, "4", "9002"}, message: usage},
+		{description: "unknown flag", args: []string{"-fallback", "client", ilv, "4", "9002"}, message: usage},
+		{description: "no arguments", args: nil, message: usage},
+		{description: "three arguments", args: []string{"client", ilv, "4"}, message: usage},
+		{description: "five arguments", args: []string{"client", ilv, "4", "9002", "x"}, message: usage},
+		{description: "unknown role", args: []string{"router", ilv, "4", "9002"}, message: "invalid role"},
+		{description: "host name", args: []string{"client", "node.ilnp.test", "4", "9002"}, message: "invalid address"},
+		{description: "nonce size 8", args: []string{"client", ilv, "8", "9002"}, message: "invalid nonce length"},
+		{description: "nonce size 0", args: []string{"client", ilv, "0", "9002"}, message: "invalid nonce length"},
+		{description: "nonce size not a number", args: []string{"client", ilv, "four", "9002"}, message: "invalid nonce length"},
+		{description: "port 0", args: []string{"client", ilv, "4", "0"}, message: "invalid port"},
+		{description: "port 65536", args: []string{"client", ilv, "4", "65536"}, message: "invalid port"},
+		{description: "named port", args: []string{"client", ilv, "4", "http"}, message: "invalid port"},
+	} {
+		t.Run(tc.description, func(t *testing.T) {
+			got, err := parse(tc.args)
+			if tc.message != "" {
+				if err == nil || !strings.HasPrefix(err.Error(), tc.message) || got != (config{}) {
+					t.Fatalf("parse = %+v, %v; expected error %q", got, err, tc.message)
+				}
+				return
+			}
+			if err != nil || got != tc.expected {
+				t.Fatalf("parse = %+v, %v; expected %+v", got, err, tc.expected)
+			}
+		})
+	}
+}
+
+func TestFromConnInfo(t *testing.T) {
+	local := netip.MustParseAddr("2001:db8:10:0:14:4fff:ff20:ee65")
+	peer := netip.MustParseAddr("2001:db8:1140:1000:14:4fff:ff20:ee64")
+	mapped := netip.MustParseAddr("::ffff:192.0.2.1")
+	failed := errors.New("getsockopt failed")
+	for _, tc := range []struct {
+		description string
+		in          ilnpnet.Info
+		err         error
+		expected    info
+		message     string
+	}{
+		{description: "4-byte nonces", in: ilnpnet.Info{NonceSize: 4, PeerNonceSize: 4, Local: local, Peer: peer},
+			expected: info{Negotiated: 1, Size: 4, PeerSize: 4, Local: local.As16(), Peer: peer.As16()}},
+		{description: "mixed nonce sizes are carried for compare to reject", in: ilnpnet.Info{NonceSize: 12, PeerNonceSize: 4, Local: local, Peer: peer},
+			expected: info{Negotiated: 1, Size: 12, PeerSize: 4, Local: local.As16(), Peer: peer.As16()}},
+		{description: "ilnpnet error passes through", err: ilnpnet.ErrNotNegotiated, message: ilnpnet.ErrNotNegotiated.Error()},
+		{description: "socket error passes through", err: failed, message: failed.Error()},
+		{description: "missing locators", in: ilnpnet.Info{NonceSize: 4, PeerNonceSize: 4}, message: "ilnpnet reported locators"},
+		{description: "IPv4-mapped peer", in: ilnpnet.Info{NonceSize: 4, PeerNonceSize: 4, Local: local, Peer: mapped}, message: "ilnpnet reported locators"},
+		{description: "IPv4 local", in: ilnpnet.Info{NonceSize: 4, PeerNonceSize: 4, Local: netip.MustParseAddr("192.0.2.1"), Peer: peer}, message: "ilnpnet reported locators"},
+		{description: "nonce size 13", in: ilnpnet.Info{NonceSize: 13, PeerNonceSize: 4, Local: local, Peer: peer}, message: "ilnpnet reported nonce sizes"},
+		{description: "negative peer nonce size", in: ilnpnet.Info{NonceSize: 4, PeerNonceSize: -1, Local: local, Peer: peer}, message: "ilnpnet reported nonce sizes"},
+	} {
+		t.Run(tc.description, func(t *testing.T) {
+			got, err := fromConnInfo(tc.in, tc.err)
+			if tc.message != "" {
+				if err == nil || !strings.HasPrefix(err.Error(), tc.message) || got != (info{}) {
+					t.Fatalf("fromConnInfo = %+v, %v; expected error %q", got, err, tc.message)
+				}
+				if tc.err != nil && !errors.Is(err, tc.err) {
+					t.Fatalf("error %v does not wrap %v", err, tc.err)
+				}
+				return
+			}
+			if err != nil || got != tc.expected {
+				t.Fatalf("fromConnInfo = %+v, %v; expected %+v", got, err, tc.expected)
 			}
 		})
 	}

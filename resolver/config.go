@@ -139,10 +139,65 @@ func absolute(d string) string {
 	return d + "."
 }
 
-// systemConfig is /etc/resolv.conf, read once per process.
-var systemConfig = sync.OnceValues(func() (*Config, error) {
-	return ReadConfig("/etc/resolv.conf")
-})
+// recheckInterval is how long a read of resolv.conf is used before the
+// file is checked for changes, as in the standard library.
+const recheckInterval = 5 * time.Second
+
+// confFile caches a parsed resolv.conf and reloads it when the file
+// changes. A host that moves to a new network often gets new DNS servers,
+// so a long-lived process must not keep the first servers it read.
+//
+// The file is checked at most once per recheckInterval. It is read again
+// when its modification time or size differs from the last read, or when
+// it was removed or recreated. A failed read is returned, and retried on
+// the next check.
+type confFile struct {
+	path string
+	now  func() time.Time
+
+	mu      sync.Mutex
+	checked time.Time
+	stat    fileStamp
+	conf    *Config // nil before the first read and after a failed one
+	err     error
+}
+
+// fileStamp identifies one version of a file. A missing file has the zero
+// stamp.
+type fileStamp struct {
+	mtime time.Time
+	size  int64
+}
+
+func stampOf(path string) fileStamp {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{}
+	}
+	return fileStamp{mtime: fi.ModTime(), size: fi.Size()}
+}
+
+func (f *confFile) get() (*Config, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.now()
+	// The first call (checked is the zero time), or a clock that went
+	// backwards, forces a check. A failed read is kept until the next one.
+	if since := now.Sub(f.checked); since >= 0 && since < recheckInterval {
+		return f.conf, f.err
+	}
+	f.checked = now
+	st := stampOf(f.path)
+	if f.conf != nil && st == f.stat {
+		return f.conf, nil
+	}
+	f.conf, f.err = ReadConfig(f.path)
+	f.stat = st
+	return f.conf, f.err
+}
+
+// systemConfig returns /etc/resolv.conf, reloaded when it changes.
+var systemConfig = (&confFile{path: "/etc/resolv.conf", now: time.Now}).get
 
 // withDefaults returns c with zero Timeout and Attempts filled in.
 func (c Config) withDefaults() Config {

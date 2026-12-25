@@ -1,11 +1,17 @@
 // Command ilnp-probe exchanges numbered 64-byte frames on one strict TCP6
 // connection. Stdin requests a fresh marker. Stdout confirms its exact echo.
+//
+// By default it opts in with raw socket options. With -ilnpnet it dials
+// through ilnpnet.Dialer, without fallback, listens with
+// ilnpnet.ListenConfig and reads the path from ilnpnet.ConnInfo.
 package main
 
 import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -17,8 +23,44 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/randomizedcoder/ilnp-go/ilnpnet"
 	"github.com/randomizedcoder/ilnp-go/resolver"
 )
+
+// config is the parsed command line.
+type config struct {
+	role, addr, port string
+	size             int
+	ilnpnet          bool
+}
+
+const usage = "usage: ilnp-probe [-ilnpnet] client|server address nonce-size port"
+
+func parse(args []string) (config, error) {
+	fs := flag.NewFlagSet("ilnp-probe", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var cfg config
+	fs.BoolVar(&cfg.ilnpnet, "ilnpnet", false, "use the ilnpnet package")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 4 {
+		return config{}, errors.New(usage)
+	}
+	cfg.role, cfg.addr, cfg.port = fs.Arg(0), fs.Arg(1), fs.Arg(3)
+	if cfg.role != "client" && cfg.role != "server" {
+		return config{}, errors.New("invalid role")
+	}
+	if _, err := netip.ParseAddr(cfg.addr); err != nil {
+		return config{}, fmt.Errorf("invalid address: %w", err)
+	}
+	size, err := strconv.Atoi(fs.Arg(2))
+	if err != nil || (size != 4 && size != 12) {
+		return config{}, errors.New("invalid nonce length")
+	}
+	cfg.size = size
+	if p, err := strconv.Atoi(cfg.port); err != nil || p < 1 || p > 65535 {
+		return config{}, errors.New("invalid port")
+	}
+	return cfg, nil
+}
 
 // Private to the v7.4 experimental UAPI and the x86_64 guest.
 const (
@@ -77,19 +119,46 @@ func address(sa syscall.Sockaddr, err error) (netip.AddrPort, error) {
 	return netip.AddrPortFrom(netip.AddrFrom16(a.Addr), uint16(a.Port)), nil
 }
 
-func (first *identity) check(c *net.TCPConn, size int, seq uint64) error {
+// fromConnInfo converts ilnpnet's report into the layout compare checks.
+func fromConnInfo(i ilnpnet.Info, err error) (info, error) {
+	if err != nil {
+		return info{}, err
+	}
+	if !i.Local.Is6() || !i.Peer.Is6() || i.Local.Is4In6() || i.Peer.Is4In6() {
+		return info{}, fmt.Errorf("ilnpnet reported locators %v, %v", i.Local, i.Peer)
+	}
+	if i.NonceSize < 0 || i.NonceSize > 12 || i.PeerNonceSize < 0 || i.PeerNonceSize > 12 {
+		return info{}, fmt.Errorf("ilnpnet reported nonce sizes %d, %d", i.NonceSize, i.PeerNonceSize)
+	}
+	return info{
+		Negotiated: 1,
+		Size:       uint32(i.NonceSize),     // #nosec G115 -- bounded above
+		PeerSize:   uint32(i.PeerNonceSize), // #nosec G115 -- bounded above
+		Local:      i.Local.As16(),
+		Peer:       i.Peer.As16(),
+	}, nil
+}
+
+func (first *identity) check(c *net.TCPConn, size int, seq uint64, viaILNPNet bool) error {
 	raw, err := c.SyscallConn()
 	if err != nil {
 		return err
 	}
 	var got identity
 	var status info
+	if viaILNPNet {
+		if status, err = fromConnInfo(ilnpnet.ConnInfo(c)); err != nil {
+			return err
+		}
+	}
 	if e := raw.Control(func(fd uintptr) {
 		if err = option(fd, syscall.SOL_SOCKET, cookieOpt, &got.cookie); err != nil {
 			return
 		}
-		if err = option(fd, syscall.IPPROTO_IPV6, infoOpt, &status); err != nil {
-			return
+		if !viaILNPNet {
+			if err = option(fd, syscall.IPPROTO_IPV6, infoOpt, &status); err != nil {
+				return
+			}
 		}
 		if got.local, err = address(syscall.Getsockname(int(fd))); err != nil {
 			return
@@ -134,6 +203,50 @@ func pick(candidates []resolver.Candidate, addr string) (netip.Addr, error) {
 	return want, nil
 }
 
+// openILNPNet is open through the ilnpnet package. The client dials the
+// name, never falls back and must land on addr.
+func openILNPNet(ctx context.Context, role, addr, port string, size int) (net.Conn, error) {
+	if role == "server" {
+		lc := ilnpnet.ListenConfig{NonceSize: size, PeerNonceSize: size, OnReject: func(remote net.Addr, err error) {
+			log.Printf("rejected %v: %v", remote, err)
+		}}
+		l, err := lc.Listen(ctx, "tcp6", net.JoinHostPort(addr, port))
+		if err != nil {
+			return nil, err
+		}
+		defer l.Close()
+		fmt.Println("listening")
+		c, _, err := l.AcceptILNP()
+		if err == nil {
+			log.Print("accepted")
+		}
+		return c, err
+	}
+	if role != "client" {
+		return nil, fmt.Errorf("invalid role")
+	}
+	want, err := netip.ParseAddr(addr)
+	if err != nil {
+		return nil, err
+	}
+	r := resolver.Resolver{Config: &resolver.Config{Servers: []string{"127.0.0.1:5353"}, Attempts: 1, Timeout: 2 * time.Second}}
+	d := ilnpnet.Dialer{Resolver: &r, NonceSize: size, PeerNonceSize: size}
+	log.Print("dial")
+	c, err := d.DialContext(ctx, "tcp6", net.JoinHostPort("node.ilnp.test.", port))
+	if err != nil {
+		return nil, err
+	}
+	i, err := ilnpnet.ConnInfo(c)
+	if err == nil && i.Peer != want {
+		err = fmt.Errorf("dialled %v, expected %v", i.Peer, want)
+	}
+	if err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
 func open(ctx context.Context, role, addr, port string, size int) (net.Conn, error) {
 	set := strict(size)
 	if role == "server" {
@@ -170,10 +283,15 @@ func open(ctx context.Context, role, addr, port string, size int) (net.Conn, err
 	return d.DialContext(ctx, "tcp6", dest)
 }
 
-func run(role, addr, port string, size int) error {
+func run(cfg config) error {
+	role, size := cfg.role, cfg.size
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	conn, err := open(ctx, role, addr, port, size)
+	opener := open
+	if cfg.ilnpnet {
+		opener = openILNPNet
+	}
+	conn, err := opener(ctx, role, cfg.addr, cfg.port, size)
 	if err != nil {
 		return err
 	}
@@ -183,7 +301,7 @@ func run(role, addr, port string, size int) error {
 		return fmt.Errorf("expected TCP")
 	}
 	var first identity
-	verify := func(seq uint64) error { return first.check(c, size, seq) }
+	verify := func(seq uint64) error { return first.check(c, size, seq, cfg.ilnpnet) }
 	if err = verify(0); err != nil {
 		return err
 	}
@@ -269,14 +387,11 @@ func exchange(c net.Conn, role string, markers <-chan string, out io.Writer, tic
 
 func main() {
 	log.SetFlags(log.Lmicroseconds)
-	if len(os.Args) != 5 {
-		log.Fatal("usage: ilnp-probe client|server address nonce-size port")
+	cfg, err := parse(os.Args[1:])
+	if err != nil {
+		log.Fatal(err)
 	}
-	size, err := strconv.Atoi(os.Args[3])
-	if err != nil || (size != 4 && size != 12) {
-		log.Fatal("invalid nonce length")
-	}
-	if err = run(os.Args[1], os.Args[2], os.Args[4], size); err != nil {
+	if err = run(cfg); err != nil {
 		log.Fatal(err)
 	}
 }

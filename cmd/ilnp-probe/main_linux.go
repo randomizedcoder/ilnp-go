@@ -173,7 +173,11 @@ func (first *identity) check(c *net.TCPConn, size int, seq uint64, viaILNPNet bo
 	if err = first.compare(got, status, size, seq); err != nil {
 		return err
 	}
-	log.Printf("frame=%d cookie=%d socket=%v remote=%v nonce_size=%d local=%v peer=%v", seq, got.cookie, got.local, got.peer, size, netip.AddrFrom16(status.Local), netip.AddrFrom16(status.Peer))
+	api := ""
+	if viaILNPNet {
+		api = " api=ilnpnet"
+	}
+	log.Printf("frame=%d cookie=%d socket=%v remote=%v nonce_size=%d local=%v peer=%v%s", seq, got.cookie, got.local, got.peer, size, netip.AddrFrom16(status.Local), netip.AddrFrom16(status.Peer), api)
 	return nil
 }
 

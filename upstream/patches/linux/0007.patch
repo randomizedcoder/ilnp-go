@@ -1,0 +1,44 @@
+From 1c33a772274afcfcec2ab3fed77130fbee795d0b Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Thu, 24 Dec 2026 19:21:32 -0800
+Subject: [PATCH] tcp: keep delayed ILNP segments out of the ordinary IPv6
+ reset path
+
+
+diff --git a/net/ipv6/tcp_ipv6.c b/net/ipv6/tcp_ipv6.c
+index 17fd8e51ec9de8dd0d266c18cf432a6849012f9e..6e83b81ce1c471395cd1db0d9e0bf7dc31a9829a 100644
+--- a/net/ipv6/tcp_ipv6.c
++++ b/net/ipv6/tcp_ipv6.c
+@@ -1034,8 +1034,15 @@ static void tcp_v6_send_response(const struct sock *sk, struct sk_buff *skb, u32
+ 		dst = ip6_dst_lookup_flow(net, ctl_sk, &fl6, NULL);
+ 	if (!IS_ERR(dst)) {
+ 		skb_dst_set(buff, dst);
+-		ip6_xmit(ctl_sk, buff, &fl6, fl6.flowi6_mark, NULL,
+-			 tclass, priority);
++#ifdef CONFIG_IPV6_ILNP
++		if (sk && sk_fullsock(sk) && tcp_inet6_sk(sk)->ilnp.tx.len) {
++			if (ilnp_tcp_xmit(ctl_sk, buff, &fl6, fl6.flowi6_mark,
++					  tclass, priority, &tcp_inet6_sk(sk)->ilnp.tx))
++				return;
++		} else
++#endif
++			ip6_xmit(ctl_sk, buff, &fl6, fl6.flowi6_mark, NULL,
++				 tclass, priority);
+ 		TCP_INC_STATS(net, TCP_MIB_OUTSEGS);
+ 		if (rst)
+ 			TCP_INC_STATS(net, TCP_MIB_OUTRSTS);
+@@ -2041,6 +2048,14 @@ INDIRECT_CALLABLE_SCOPE int tcp_v6_rcv(struct sk_buff *skb)
+ 
+ no_tcp_socket:
+ 	drop_reason = SKB_DROP_REASON_NO_SOCKET;
++#ifdef CONFIG_IPV6_ILNP
++	/* A segment in flight on a previous locator can outlive its
++	 * mapping. Without an ILNP socket there is no directional nonce
++	 * for a response. Never turn this into an ordinary IPv6 reset.
++	 */
++	if (IP6CB(skb)->ilnp_nonce)
++		goto discard_it;
++#endif
+ 	if (!xfrm6_policy_check(NULL, XFRM_POLICY_IN, skb))
+ 		goto discard_it;
+ 

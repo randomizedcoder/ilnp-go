@@ -9,8 +9,9 @@ sessions bind to the identifier, so a node can change locators — move networks
 multihome — without breaking connections. DNS publishes the parts as the
 `NID`, `L64`, `L32` and `LP` resource records (RFC 6742).
 
-> **Status: experimental.** ILNPv6 on Linux first. Stock Linux does not
-> implement ILNP; nothing here assumes kernel support until it is verified.
+> **Experimental.** The DNS resolver and its integration tests run on stock
+> Linux. Keeping a TCP connection alive across IPv6 address changes requires
+> the [experimental ILNPv6 kernel port](#linux-kernels).
 
 ## Approach
 
@@ -23,8 +24,6 @@ multihome — without breaking connections. DNS publishes the parts as the
 
 The full engineering plan is in
 [docs/go-ilnp-development.md](docs/go-ilnp-development.md).
-Phase D has separate designs for the [Linux kernel port](docs/linux-ilnp-port.md)
-and the [four-link handover test](docs/ilnp-handover-test.md).
 
 ## Roadmap
 
@@ -33,7 +32,80 @@ and the [four-link handover test](docs/ilnp-handover-test.md).
 | A | DNS codec: NID (104), L32 (105), L64 (106), LP (107) | done in `dnsrr` (on `UnknownResource`, no x/net fork); x/net Patch 1 in `upstream/patches/x-net/`, Go vendor integration (Patch 2) in `upstream/patches/go/` |
 | B | Native resolver API: `LookupILNP` | done in `resolver` (own DNS client; uses NID-reply additional records, RFC 6742 §3) |
 | C | Test DNS server and integration tests (no ILNP kernel) | done: in-process fake server, knotd zone, integration check |
-| D | Connection integration (needs an ILNP-capable kernel) | in progress: `ilnpv6` decodes the Nonce option, Locator Updates and ILNP checksums from captures (L04 userspace decoder); kernel port tracked in the [port design](docs/linux-ilnp-port.md) |
+| D | [TCP handover across four links](#tcp-handover-planned) | Stock control available, [implementation status](docs/linux-ilnp-implementation-status.md) |
+
+## Linux kernels
+
+The [port design](docs/linux-ilnp-port.md) compares the original St Andrews
+implementation with Linux 7.4. The goal is to let a Go application opt in to
+ILNP on an individual TCP socket while ordinary IPv6 applications keep working.
+
+- **Linux 4.9.52 with ILNP** — the historical kernel for reproducing the
+  original handover with patched glibc and a C client.
+  <https://github.com/ilnp/ilnp-public-1/tree/068701b8ac26164d38a82b3a5008027539722787>
+- **Linux 7.4** — the exact upstream revision for both the stock control
+  and the new port. Building both from this revision isolates the effect
+  of the ILNP patches.
+  <https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88>
+- **Linux 7.4 ILNP development fork** — the [implementation plan](docs/linux-ilnp-implementation-plan.md)
+  targets `ilnp/v7.4`. The patched branch has yet to be published.
+  <https://github.com/randomizedcoder/linux>
+
+## Integration tests
+
+### DNS resolution (available now)
+
+The [DNS integration test](resolver/integration_test.go) starts with a real
+Knot DNS server serving the [test zone](testdata/zones/ilnp.test.zone) on
+loopback. It checks that the Go resolver combines one node identifier with
+two locators to produce the expected IPv6 addresses and follows a locator
+pointer for `mobile.ilnp.test.`. Run it with `nix flake check path:. -L`.
+
+### Stock TCP control (available now)
+
+On x86_64 Linux with KVM access, run the [VM lab](nix/README.md#linux-handover-lab).
+
+```sh
+nix run path:.#test-handover-vm -- --mode smoke
+nix run path:.#test-handover-vm -- --mode ipv6
+```
+
+The first command checks namespace setup and cleanup. The second boots
+three guests and tests ordinary IPv6 on all four access links. It saves
+router captures, serial logs and a JSON verdict. The [historical experiment](nix/README.md#reference-experiment)
+is separate and currently fails during initial address configuration.
+
+### TCP handover (planned)
+
+The [four-link test](docs/ilnp-handover-test.md) will use Nix to launch three
+VMs. A Go client has four links to a stock IPv6 router, each with a different
+/64 prefix. A Go echo server stays on a fixed fifth link. The client resolves
+the server once, dials on link 0 and sends numbered frames every 100 ms.
+The server accepts once and closes its listener.
+
+For each move in **0 → 1 → 2 → 3**, the runner will do the following.
+
+1. Bring up the next link while the old one still works. Check that the
+   client's IPv6 prefix changes while its node identifier stays the same.
+2. Capture the ILNP Locator Update and its acknowledgement at the router.
+   Require a fresh, uniquely marked frame and its echo on the new link
+   **before** cutting the old one.
+3. Disable the old link at both ends and remove its return route. Only then
+   generate a second marker. Require its echo and nine more replies on the
+   new link. Buffered data from before the cut cannot satisfy this check.
+
+A pass requires unchanged socket IDs (`SO_COOKIE`) at both endpoints,
+continuous frame numbers and no second TCP handshake. Router captures
+independently verify the path, TCP sequence numbers, ILNP nonces and checksums.
+
+**Stock Linux control.** Repeat the cut with ordinary TCP bound to the
+original address. The original stream must stop echoing while a separate
+connection succeeds through the new link. This checks that the old path
+really disappeared and the new one works.
+
+The [final test suite](docs/linux-ilnp-implementation-plan.md#l11-final-integration-tests)
+also covers returning to link 0 after expiry, concurrent streams, a kernel
+built with ILNP disabled and ordinary TCP and UDP traffic during handover.
 
 ## Layout
 

@@ -1,0 +1,38 @@
+# Explicit KVM target. Never depend on it from ordinary flake checks.
+{
+  pkgs,
+  handover,
+  stock,
+  enabled,
+  disabled,
+}:
+let
+  variants = { inherit stock enabled disabled; };
+  metadata = pkgs.writeText "ilnp-build.json" (
+    builtins.toJSON {
+      inherit (builtins.fromJSON (builtins.readFile ../../upstream/pins.json)) linux;
+      nixpkgs = (builtins.fromJSON (builtins.readFile ../../flake.lock)).nodes.nixpkgs.locked.rev;
+      inherit (pkgs.stdenv.cc) version;
+      go = pkgs.go_1_27.version;
+      kernels = pkgs.lib.mapAttrs (_: toString) variants;
+    }
+  );
+in
+pkgs.runCommand "ilnp-handover-kvm"
+  {
+    requiredSystemFeatures = [ "kvm" ];
+    nativeBuildInputs = [ handover ];
+  }
+  ''
+    mkdir -p "$out"
+    cp ${metadata} "$out/build.json"
+    cp -r ${../../upstream/patches/linux} "$out/series"
+    ${pkgs.lib.concatStringsSep "\n" (
+      pkgs.lib.mapAttrsToList (name: kernel: ''
+        cp ${kernel.dev}/lib/modules/7.4.0/build/.config "$out/${name}.config"
+        sha256sum ${kernel}/bzImage >> "$out/kernels.sha256"
+      '') variants
+    )}
+    test-handover-vm --mode ipv6 --artifacts "$out/ipv6"
+    test-handover-vm --mode ilnp --artifacts "$out/ilnp"
+  ''

@@ -19,6 +19,10 @@ let
       goVendorHash
       ;
   };
-  names = [ "ilnp-lookup" ];
+  names = [
+    "ilnp-lookup"
+    "ilnp-probe"
+    "ilnp-trace"
+  ];
 in
 lib.genAttrs names (name: mkGoBinary { inherit name; })

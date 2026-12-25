@@ -11,5 +11,31 @@
     "rev": "58ee280cb858adbec19a82a7ed60523faa49953b",
     "branch": "experiment/ilnp-dns",
     "hash": "sha256-4ExAxFF8Q/kKUc05FPRBy9I6O1SgojSi5qfrXAs+aSM="
+  },
+  "linux": {
+    "version": "7.4",
+    "rev": "87b69755cfd30f028f8f8822a7f1ea88036f7d88",
+    "url": "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz",
+    "hash": "sha256-WeSkSScQEgwru7QwiiMBN9QOXDrd/aZW70QxU/AsXbY="
+  },
+  "linux-base": {
+    "version": "4.9.52",
+    "url": "https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.9.52.tar.xz",
+    "hash": "sha256-/90DTxvzL6QdGmajRziMDcTDz/b1eKHinYiyD7rhBIo="
+  },
+  "linux-reference": {
+    "rev": "068701b8ac26164d38a82b3a5008027539722787",
+    "url": "https://codeload.github.com/ilnp/ilnp-public-1/tar.gz/068701b8ac26164d38a82b3a5008027539722787",
+    "hash": "sha256-tvfjgOGSUC/f8D7APGhGZGwd15bG4l2Gk3/w+ybXaHM="
+  },
+  "glibc-reference": {
+    "rev": "c815f2d3d77146b4a33cd6178a9008f4b1a14630",
+    "url": "https://codeload.github.com/ilnp/ilnp-glibc-1/tar.gz/c815f2d3d77146b4a33cd6178a9008f4b1a14630",
+    "hash": "sha256-vVd8GSTohAdtHYPnzCvGwmQj2OaSc2HogP1l2FSC1SY="
+  },
+  "glibc-base": {
+    "version": "2.24",
+    "url": "https://ftp.gnu.org/gnu/glibc/glibc-2.24.tar.xz",
+    "hash": "sha256-mdSj6O/RRNcUiOR49iWHV4wPTh+gtO7UfuPUl16+tdM="
   }
 }

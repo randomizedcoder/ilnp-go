@@ -413,21 +413,29 @@ repository is the running code for option 1.
 | A type missing from the additional section is queried (RFC 6742 §3.1) | `resolver` | `TestLookupILNPAdditional` |
 | Locator queries run in parallel, each name and type asked once | `resolver` | `TestLookupILNPOverlap`, `TestLookupILNPQueriesEachNameOnce` |
 | The dialer treats "no NID" as "not an ILNP host" | `ilnpnet.Dialer` | `TestDialContext` |
+| With a fallback set, the dialer asks for A and AAAA beside the NID query, and their answer never decides ILNP support | `ilnpnet.Dialer` | `TestFallbackLookupIsParallel` |
 
 The whole path, from NID query to a TCP connection that survives a move,
 runs in the [KVM handover tests](linux-ilnp-implementation-status.md)
 against Knot DNS, which adds no additional records at all.
 
-### Not yet done
+### The fallback lookup
 
-**The fallback lookup is not parallel.** An `ilnpnet.Dialer` with
-`Fallback` set sends the NID query first. Only after a negative answer
-does the fallback `net.Dialer` start its own A and AAAA lookup. A name
-that is not an ILNP node therefore costs one extra round trip before the
-ordinary connection starts. Point 3 of the recommendation asks for these
-lookups to run side by side. Doing that means the dialer resolves the
-addresses itself, which changes how the fallback connects, so it is left
-for a separate change.
+Point 3 of the recommendation asks for the NID query to run beside the
+address lookup. An `ilnpnet.Dialer` with `Fallback` set does that: it
+starts resolving the host's A and AAAA records when it sends the NID
+query. If the NID answer has records it connects over ILNP and drops the
+addresses. If the answer is negative the addresses are already there, so
+a host without ILNP costs no extra round trip.
+
+Two costs follow, both stated in the package documentation:
+
+- Every dial of a name sends A and AAAA queries, including those that go
+  on to use ILNP.
+- The dialer connects to the addresses itself, because `net.Dialer`
+  cannot be handed addresses that are already resolved. It keeps the
+  resolver's order and races the two address families as `net.Dialer`
+  does (RFC 6555), held by `TestDialOrdinary`.
 
 ### Follow-up: a server that does the same
 

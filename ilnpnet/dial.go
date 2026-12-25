@@ -8,6 +8,11 @@
 // A Dialer resolves the name once with [resolver.Resolver.LookupILNP] and
 // connects to its I-LV candidates in order on strict IPv6 sockets. It
 // never downgrades to ordinary IP unless Fallback is set.
+//
+// A name is an ILNP host when an NID query for it returns records, and for
+// no other reason. With Fallback set the Dialer also resolves the name's
+// ordinary addresses, at the same time as the NID query and never in its
+// place, so a host without ILNP costs no extra round trip.
 package ilnpnet
 
 import (
@@ -74,11 +79,22 @@ type Dialer struct {
 	// server failure, never falls back, nor does a failed strict attempt.
 	// DNS is not authenticated, so an attacker who can forge a negative
 	// answer can still force the fallback.
+	//
+	// The Dialer resolves the host with Fallback.Resolver while the ILNP
+	// lookup runs, so every dial of a name sends ordinary address queries
+	// too, and drops the answer when ILNP connects. It then dials the
+	// addresses itself through Fallback, in the resolver's order and with
+	// the same race between address families as package net. Fallback's
+	// Timeout and Deadline bound those attempts but not the lookup, which
+	// the Dialer's own Timeout and the context bound.
 	Fallback *net.Dialer
 
 	// dial makes one strict attempt. Nil means dialStrict; tests replace
 	// it.
 	dial func(ctx context.Context, addr netip.AddrPort, nonceSize int) (net.Conn, Info, error)
+	// ordinary makes one fallback attempt to an "ip:port". Nil means
+	// Fallback.DialContext; tests replace it.
+	ordinary func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 // Dial connects to address on network; see DialContext.
@@ -115,14 +131,30 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 	if err != nil {
 		return fail(err)
 	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		if d.Fallback == nil {
+			return fail(fmt.Errorf("%w: %s is an IP address", ErrNotILNP, host))
+		}
+		return d.Fallback.DialContext(ctx, network, address)
+	}
+	// The ordinary addresses are looked up alongside the ILNP records, not
+	// after them, so that falling back costs no extra round trip. Their
+	// answer never decides whether the host is an ILNP node.
+	var ordinary <-chan addrLookup
+	if d.Fallback != nil {
+		lctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ordinary = d.lookupAddrs(lctx, network, host)
+	}
 	fallback := func(cause error) (net.Conn, error) {
 		if d.Fallback == nil {
 			return fail(cause)
 		}
-		return d.Fallback.DialContext(ctx, network, address)
-	}
-	if _, err := netip.ParseAddr(host); err == nil {
-		return fallback(fmt.Errorf("%w: %s is an IP address", ErrNotILNP, host))
+		found := <-ordinary
+		if found.err != nil {
+			return fail(found.err)
+		}
+		return d.dialOrdinary(ctx, network, host, found.addrs, uint16(port)) // #nosec G115 -- LookupPort returns 0..65535
 	}
 	// A non-strict lookup skips a search-list candidate whose query failed
 	// and may then report a later candidate's negative answer. Treating

@@ -16,4 +16,7 @@
   phases, prerequisites, individual test inputs and expected outcomes.
 - [Testing implementation status](linux-ilnp-testing-implementation-status.md) —
   task progress, variant results, findings and verification evidence.
+- [RFC conflict: ILNP records in AAAA replies](ilnp-dns-additional-section-conflict.md) —
+  RFC 6740 §8 against RFC 6742 §1.2, options, recommendation and a draft
+  note to the authors.
 - [rfc/](rfc/README.md) — all nine ILNP RFCs in searchable plain text.

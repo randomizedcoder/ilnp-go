@@ -13,6 +13,21 @@ multihome — without breaking connections. DNS publishes the parts as the
 > Linux. Keeping a TCP connection alive across IPv6 address changes requires
 > the [experimental ILNPv6 kernel port](#linux-kernels).
 
+> [!IMPORTANT]
+> **Where the ILNP RFCs contradict each other, this implementation follows
+> RFC 6742.**
+>
+> RFC 6740 §8 says DNS servers SHOULD add a node's ILNP records to replies
+> for ordinary AAAA queries. RFC 6742 §1.2, the DNS specification it cites,
+> allows them only in replies to NID, L64, L32 and LP queries. A client built
+> to one and a server built to the other fall back to plain IP without any
+> error.
+>
+> Here a host is an ILNP node **only if an explicit NID query returns
+> records**. The resolver never sends an AAAA query to find out, and never
+> reads ILNP records from an AAAA reply. Read the
+> [analysis, options and draft note to the RFC authors](docs/ilnp-dns-additional-section-conflict.md).
+
 ## Approach
 
 1. **External module (this repo).** Typed DNS codec for the ILNP record types on
@@ -30,9 +45,10 @@ The full engineering plan is in
 | Phase | Scope | Status |
 |---|---|---|
 | A | DNS codec: NID (104), L32 (105), L64 (106), LP (107) | done in `dnsrr` (on `UnknownResource`, no x/net fork); x/net Patch 1 in `upstream/patches/x-net/`, Go vendor integration (Patch 2) in `upstream/patches/go/` |
-| B | Native resolver API: `LookupILNP` | done in `resolver` (own DNS client; uses NID-reply additional records, RFC 6742 §3) |
+| B | Native resolver API: `LookupILNP` | done in `resolver` (own DNS client; ILNP support decided by NID query, uses NID-reply additional records, [RFC 6742 over RFC 6740](docs/ilnp-dns-additional-section-conflict.md)) |
 | C | Test DNS server and integration tests (no ILNP kernel) | done: in-process fake server, knotd zone, integration check |
 | D | [TCP handover across four links](#tcp-handover) | C and Go handovers passed under KVM, [implementation status](docs/linux-ilnp-implementation-status.md) |
+| Later | [PowerDNS patches](docs/ilnp-dns-additional-section-conflict.md#follow-up-a-server-that-does-the-same): a server that adds ILNP records to replies for ILNP queries only | not started; after phases A–D |
 
 ## Linux kernels
 

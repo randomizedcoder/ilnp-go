@@ -12,8 +12,15 @@
 // five seconds, as in the standard library, so new DNS servers are used
 // after a host moves to another network.
 //
-// Not yet implemented: reading ILNP records from the additional section of
-// AAAA replies (§5 step 4) and DNSSEC validation.
+// A name is an ILNP node when an NID query for it returns records, and for
+// no other reason. The ILNP RFCs disagree here: RFC 6740 §8 has servers add
+// ILNP records to replies for AAAA queries, while RFC 6742 §1.2 limits them
+// to replies for NID, L64, L32 and LP queries. This package follows
+// RFC 6742: it never sends an A or AAAA query, and it uses additional
+// records only from an NID reply that has NID answers. The reasons are in
+// docs/ilnp-dns-additional-section-conflict.md.
+//
+// Not yet implemented: DNSSEC validation.
 package resolver
 
 import (

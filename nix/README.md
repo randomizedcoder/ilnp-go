@@ -87,8 +87,74 @@ A separate port-9001 echo must work through each of the four prefixes.
 The runner prints its output directory. Use `--artifacts PATH` to select a
 new directory. Each run retains QEMU arguments, consoles, serial exchanges,
 router pcaps and a JSON verdict. Keep the directory outside the flake source.
-These tests establish the stock control only. The strict handover test is
-tracked in the [implementation status](../docs/linux-ilnp-implementation-status.md).
+
+### Strict handover and replay
+
+Nix builds both patched variants using the [same series](../upstream/patches/linux/README.md).
+The host needs KVM access. The explicit build also requires a Nix builder
+advertising the `kvm` system feature. No host interface or route changes
+are needed. Each scenario starts with fresh guests.
+
+```sh
+nix run path:.#test-handover-vm -- --mode ilnp
+out=$(nix build path:.#test-handover-kvm -L --keep-failed --no-link --print-out-paths)
+cat "$out/build.json" "$out/ilnp/go-handover/result.json"
+nix run path:.#ilnp-trace -- -dir "$out/ilnp/go-handover" -nonce 4
+```
+
+The KVM build runs `ipv6` followed by `ilnp`. It saves the kernel hashes,
+build manifest, effective configs and patch series alongside the results.
+The `ilnp` suite runs these modes in order. Each can also be run on its own
+with `--mode NAME` and, for strict modes, `--nonce 4` or `--nonce 12`.
+
+| Mode | Nonce bytes in suite | Required result |
+|---|---:|---|
+| `disabled` | — | Strict option refused and ordinary IPv6 TCP/UDP working |
+| `go` | 4 | One DNS resolution and ten marked echoes on link 0 |
+| `c-handover` | 12 | Linux C selftest moves from 0 to 1 |
+| `go-handover` | 4 | Same Go sockets through 0 → 1 → 2 → 3 |
+| `go-reuse` | 4 | Continue to link 0 after withdrawal and the 60-second lifetime |
+| `go-two` | 12 | Two independent streams share the locator changes |
+
+For each cut, the runner checks the complete Locator Update and reply,
+then sends a unique marker over the new link. It removes the old path,
+requests a different marker and requires nine more echoes. The probes check
+socket identity and the runner compares the reported locators with the
+router captures. Ordinary TCP and UDP probes run alongside the moving flow.
+
+The directory verifier uses `expectations.json` and all five pcaps. It
+reassembles TCP sequence ranges, checks both directions at both capture
+points and validates checksums, nonces and update contents. See
+`verification.json` and `timing.json` for the counts and timings. Use
+the nonce size in `result.json` when replaying a case. Passing just one
+pcap on stdin produces diagnostic counts only.
+
+### Additional regressions
+
+```sh
+nix run path:.#test-handover-vm -- --mode strict-errors
+nix run path:.#test-handover-vm -- --mode c-timeout
+nix run path:.#test-handover-vm -- --mode c-two
+nix run path:.#test-handover-vm -- --mode stress
+for kind in kasan kcsan; do
+  nix run "path:.#test-handover-$kind" -- --mode stress
+  nix run "path:.#test-handover-$kind" -- --mode c-handover
+done
+```
+
+`strict-errors` checks refusal of a plain peer. `c-timeout` withholds
+acknowledgements and requires five updates, a timeout and fresh echoes
+over the original path. `c-two` moves two C streams from 0 to 1.
+
+`stress` uses one patched guest. For each nonce length it establishes two
+identical TCP tuples in disjoint namespace pairs and checks distinct
+payloads. It forces retransmission, lowers the MTU from 1500 to 1280,
+exercises MSS boundaries, FIN, TIME_WAIT and early port reuse, then
+recycles interface index 42 during retries and checks reset delivery.
+The sanitizer variants include lockdep and KUnit. Inspect `client.log`
+for the TAP results and `client.jsonl` for the stress output.
+See the [status record](../docs/linux-ilnp-implementation-status.md)
+for the tested revisions and limitations.
 
 ### Reference experiment
 
@@ -129,8 +195,5 @@ runner=$(nix build --impure --no-link --print-out-paths --expr '
 "$runner/bin/test-handover-vm" --mode c --nonce 12
 ```
 
-Run `nix run path:.#ilnp-trace < "$capture"` on each run's r0.pcap
-and rs.pcap. The reader checks complete Ethernet records, validates the
-ILNP checksums and compares the handshake and directional nonces. It
-reports payload byte counts including retransmissions. It does not yet
-reassemble TCP sequence ranges or establish a handover verdict.
+Use the [directory replay command](#strict-handover-and-replay) on
+each output with its matching nonce size.

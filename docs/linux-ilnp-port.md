@@ -2,6 +2,11 @@
 
 Design proposal · 24 December 2026
 
+The [implementation status](linux-ilnp-implementation-status.md) records
+the results for this design. The [patch series and socket ABI](../upstream/patches/linux/README.md)
+and [VM instructions](../nix/README.md#linux-handover-lab) describe the
+current implementation.
+
 **First milestone.** Run a C client and server on two patched Linux guests.
 Move the client from one IPv6 /64 to another while a single TCP connection
 keeps echoing new data. Capture enough packets to verify the protocol

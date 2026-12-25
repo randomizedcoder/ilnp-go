@@ -80,7 +80,7 @@ inventory. Resolve any unexplained delta before importing code.
   readiness, monotonic deadlines, per-run artifacts, failure reporting and
   cleanup. Implement the ordinary TCP echo and separate reachability probe.
 
-**Check.** Run the proposed `--mode ipv6` command in L11. In fresh guests,
+**Check.** Run the `--mode ipv6` command in L11. In fresh guests,
 prove connectivity through all four links, then verify the bound link-0
 stream fails after the cut while a new link-1 connection succeeds.
 Interrupt setup once and check that owned guests and sockets are gone.
@@ -274,8 +274,8 @@ compare the queried mode and locators with the independent trace.
 
 **ilnp-go · needs L02, L09 and L10.** Run on a clean checkout with KVM.
 Use fresh guests per scenario and a stock router. Keep the historical
-report separate. The following commands are **proposed targets** delivered
-by the earlier phases. Run from the ilnp-go root.
+report separate. Run the [packaged targets](../nix/README.md#linux-handover-lab)
+from the ilnp-go root.
 
 ```sh
 nix flake check path:.

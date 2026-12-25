@@ -1,0 +1,165 @@
+From fb96d9b5bed41d9378eabf32a2de8786474aa0f0 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Thu, 24 Dec 2026 20:40:48 -0800
+Subject: [PATCH] ipv6: separate ILNP receive eligibility from reply path
+ selection
+
+Allow nonce-validated TCP segments to precede a Locator Update on the fixed peer as described by RFC 6744. Only move the reply path after matching an unexpired offer. Keep nonce-free delivery limited to the active peer. Exercise ordering, expiry and device constraints in KUnit.
+
+Developed with OpenAI Codex for the experimental ILNPv6 port and its KVM tests.
+---
+ net/ipv6/ilnp.c      | 51 +++++++++++++++++++++++++++++++----------
+ net/ipv6/ilnp_test.c | 54 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 93 insertions(+), 12 deletions(-)
+
+diff --git a/net/ipv6/ilnp.c b/net/ipv6/ilnp.c
+index bbc2da666a6cdd8daf58a72ebc10b863732e3fb2..7f27b7099baef8d7c1d4b6bf4d735686448c7780 100644
+--- a/net/ipv6/ilnp.c
++++ b/net/ipv6/ilnp.c
+@@ -307,6 +307,38 @@ bool ilnp_match_tx(struct ilnp_session *s, const struct ilnp_nonce *tx)
+ 	return tx->len == s->tx.len && !memcmp(tx->value, s->tx.value, tx->len);
+ }
+ 
++enum ilnp_rx_action {
++	ILNP_RX_DROP,
++	ILNP_RX_DELIVER,
++	ILNP_RX_MOVE,
++};
++
++/* ilnp_lookup() already checked the NIDs and any supplied nonce. Recheck
++ * path-dependent fields under the writer lock. RFC 6744 allows data to
++ * precede an LU. Deliver it through normal TCP checksum and sequence
++ * validation, but keep replies on the current path until the LU arrives.
++ */
++static enum ilnp_rx_action ilnp_rx_path(struct ilnp_session *s,
++					const struct ipv6hdr *hdr, int dif,
++					bool has_nonce)
++{
++	struct ilnp_path path;
++
++	lockdep_assert_held(&s->lock);
++	ilnp_read_path(s, &path);
++	if (!ipv6_addr_equal(&path.local, &hdr->daddr) ||
++	    (path.ifindex && path.ifindex != dif))
++		return ILNP_RX_DROP;
++	if (ipv6_addr_equal(&path.peer, &hdr->saddr))
++		return ILNP_RX_DELIVER;
++	if (!has_nonce || s->mobile)
++		return ILNP_RX_DROP;
++	if (s->advertised.count && time_before(jiffies, s->candidate_until) &&
++	    ipv6_addr_equal(&s->candidate.peer, &hdr->saddr))
++		return ILNP_RX_MOVE;
++	return ILNP_RX_DELIVER;
++}
++
+ struct sock *ilnp_flow_lookup(struct net *net, struct sk_buff *skb, int dif, int sdif)
+ {
+ 	const struct ipv6hdr *hdr = ipv6_hdr(skb);
+@@ -314,10 +346,9 @@ struct sock *ilnp_flow_lookup(struct net *net, struct sk_buff *skb, int dif, int
+ 	struct ilnp_nonce nonce, *rx = NULL;
+ 	u16 off = IP6CB(skb)->ilnp_nonce;
+ 	struct ilnp_session *s;
+-	struct ilnp_path path;
++	enum ilnp_rx_action action;
+ 	struct ilnp_flow *f;
+ 	struct sock *sk = NULL, *drop = NULL;
+-	bool move;
+ 
+ 	if (th->syn)
+ 		return NULL;
+@@ -332,13 +363,8 @@ struct sock *ilnp_flow_lookup(struct net *net, struct sk_buff *skb, int dif, int
+ 	if (!s)
+ 		return NULL;
+ 	spin_lock_bh(&s->lock);
+-	ilnp_read_path(s, &path);
+-	move = !ipv6_addr_equal(&path.peer, &hdr->saddr);
+-	if ((move && (!rx || s->mobile || !s->advertised.count ||
+-		      !time_before(jiffies, s->candidate_until) ||
+-		      !ipv6_addr_equal(&s->candidate.peer, &hdr->saddr))) ||
+-	    !ipv6_addr_equal(&path.local, &hdr->daddr) ||
+-	    (path.ifindex && path.ifindex != dif))
++	action = ilnp_rx_path(s, hdr, dif, !!rx);
++	if (action == ILNP_RX_DROP)
+ 		goto out;
+ 	list_for_each_entry(f, &s->flows, node) {
+ 		if (f->sport != th->dest || f->dport != th->source)
+@@ -352,9 +378,10 @@ struct sock *ilnp_flow_lookup(struct net *net, struct sk_buff *skb, int dif, int
+ 		 */
+ 		if (!sk_fullsock(sk) || sk->sk_family != AF_INET6 ||
+ 		    READ_ONCE(inet6_sk(sk)->ilnp_session) != s ||
+-		    (move && (ilnp_tcp_sum(&hdr->saddr, &hdr->daddr, skb->len,
+-					  skb_checksum(skb, 0, skb->len, 0)) ||
+-			      ilnp_publish_locked(s, &s->candidate)))) {
++		    (action == ILNP_RX_MOVE &&
++		     (ilnp_tcp_sum(&hdr->saddr, &hdr->daddr, skb->len,
++				   skb_checksum(skb, 0, skb->len, 0)) ||
++		      ilnp_publish_locked(s, &s->candidate)))) {
+ 			drop = sk;
+ 			sk = NULL;
+ 		}
+diff --git a/net/ipv6/ilnp_test.c b/net/ipv6/ilnp_test.c
+index aebf56148523e2db2f350bf674591dd7f63f5f0e..50e0d79976d2d0d5366927091872795f8616f78c 100644
+--- a/net/ipv6/ilnp_test.c
++++ b/net/ipv6/ilnp_test.c
+@@ -176,7 +176,61 @@ static void ilnp_test_ack(struct kunit *test)
+ 	KUNIT_EXPECT_FALSE(test, duplicate);
+ }
+ 
++static enum ilnp_rx_action test_rx_path(struct net *net, struct ipv6hdr *hdr,
++					const struct ilnp_nonce *nonce, int dif)
++{
++	struct ilnp_session *s = ilnp_lookup(net, &hdr->daddr, &hdr->saddr, nonce);
++	enum ilnp_rx_action action;
++
++	if (!s)
++		return ILNP_RX_DROP;
++	spin_lock_bh(&s->lock);
++	action = ilnp_rx_path(s, hdr, dif, !!nonce);
++	spin_unlock_bh(&s->lock);
++	ilnp_put(s);
++	return action;
++}
++
++static void ilnp_test_reordering(struct kunit *test)
++{
++	struct net *net = ilnp_test_net(test);
++	struct ilnp_path path = { .ifindex = 1 };
++	struct ilnp_session *s;
++	struct ipv6hdr hdr = {};
++
++	path.local.s6_addr[15] = 1;
++	path.peer.s6_addr[15] = 2;
++	hdr.daddr = path.local;
++	hdr.saddr = path.peer;
++	s = test_begin(test, net, &path);
++	KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, NULL, 1), ILNP_RX_DELIVER);
++	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, NULL, 2), ILNP_RX_DROP);
++
++	hdr.saddr.s6_addr[0] = 0x20;
++	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, NULL, 1), ILNP_RX_DROP);
++	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, &test_tx, 1), ILNP_RX_DROP);
++	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, &test_rx, 1), ILNP_RX_DELIVER);
++	ilnp_read_path(s, &path);
++	KUNIT_EXPECT_EQ(test, path.peer.s6_addr[0], 0);
++	KUNIT_EXPECT_EQ(test, path.generation, 1);
++
++	spin_lock_bh(&s->lock);
++	s->advertised.count = 1;
++	s->candidate = path;
++	s->candidate.peer = hdr.saddr;
++	s->candidate_until = jiffies + 60 * HZ;
++	spin_unlock_bh(&s->lock);
++	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, &test_rx, 1), ILNP_RX_MOVE);
++	spin_lock_bh(&s->lock);
++	s->candidate_until = jiffies;
++	spin_unlock_bh(&s->lock);
++	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, &test_rx, 1), ILNP_RX_DELIVER);
++	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, NULL, 1), ILNP_RX_DROP);
++}
++
+ static struct kunit_case ilnp_cases[] = {
++	KUNIT_CASE(ilnp_test_reordering),
+ 	KUNIT_CASE(ilnp_test_ack),
+ 	KUNIT_CASE(ilnp_test_wire),
+ 	KUNIT_CASE(ilnp_test_isolation),

@@ -1,0 +1,65 @@
+# Experimental Linux 7.4 ILNPv6 TCP port
+
+The [baseline](../../pins.json) is Linux
+[87b69755cfd3](https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88).
+The last entry in [commits](commits) identifies the source tip of the port.
+No sibling checkout is required to [run the tests](../../../nix/README.md#linux-handover-lab).
+
+Read [series](series) in order. Patches 1–2 provide namespace and session
+state, 3 adds wire helpers, 4 adds strict TCP and the C selftest, 5 maps
+flows to their original sockets, 6 adds live locator changes and 7 handles
+late segments on a previous path. Patch 8 separates delivery of early data
+from selection of the reply path. The first six patches were exported
+together. The final two are follow-ups.
+
+[series.nix](../../../nix/kernel/series.nix) checks each mail header against
+the corresponding commit and each patch against [SHA256SUMS](SHA256SUMS).
+The kernel and C selftest builders apply the series with zero fuzz and check
+all modified source files against [files.sha256](files.sha256). To compare
+with GNU Coreutils, Bash and a clean local checkout at the recorded Linux tip, run from this folder
+with `LINUX` set to the absolute path of that checkout.
+
+```sh
+sha256sum --check SHA256SUMS
+base=$(jq -r .linux.rev ../../pins.json)
+test "$(git -C "$LINUX" rev-parse HEAD)" = "$(tail -1 commits)"
+git -C "$LINUX" rev-list --reverse "$base"..HEAD | diff -u commits -
+git -C "$LINUX" diff --name-only "$base"..HEAD | diff -u <(cut -c67- files.sha256) -
+manifest=$PWD/files.sha256
+(cd "$LINUX" && sha256sum --check "$manifest")
+```
+
+To extend the series, export each new commit with
+`git format-patch -1 --full-index --no-signature --stdout <commit>` into
+the next numbered patch. Append its filename and full commit ID to the two
+lists. Refresh both manifests from the clean tip and repeat the [validation
+procedure](../../../docs/linux-ilnp-implementation-plan.md#l11-final-integration-tests).
+
+```sh
+xargs sha256sum < series > SHA256SUMS
+(cd "$LINUX" && git diff --name-only -z "$base"..HEAD | xargs -0 sha256sum) > files.sha256
+```
+
+## Socket contract
+
+This is an experimental ABI for the lab. Enable `CONFIG_IPV6_ILNP` on
+both endpoints. It defaults off. The C reference program lives at
+`tools/testing/selftests/net/ilnp_tcp.c` in the applied source.
+
+1. Create an IPv6 TCP socket and set `IPV6_V6ONLY`. Before connect or
+   listen, set `IPV6_ILNP_STRICT` (79 at level `IPPROTO_IPV6`) to an
+   `int` nonce size of 4 or 12 bytes. Both endpoints must opt in.
+2. Query `IPV6_ILNP_INFO` (80) on the connected and accepted sockets.
+   The 40-byte structure contains two native-endian unsigned 32-bit fields
+   (`negotiated`, `nonce_size`), then the current local and peer IPv6
+   addresses in network order. Require `negotiated == 1`. Nonce values
+   stay private. The application-visible addresses and socket cookies
+   stay fixed through handovers.
+3. Expect `ENOPROTOOPT` with the feature disabled, `EOPNOTSUPP` for UDP,
+   dual-stack, device-bound or reuseport sockets, `EINVAL` for an invalid
+   nonce size or short query buffer and `EALREADY` for repeated or late
+   opt-in. A plain listener cannot complete a strict connection.
+
+The [status record](../../../docs/linux-ilnp-implementation-status.md)
+defines the tested profile and remaining limits. These option numbers
+are private to the experiment.

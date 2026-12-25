@@ -1,0 +1,232 @@
+"""Exercise overlapping namespace tuples, MTU boundaries and pending close in a guest."""
+import ctypes
+import errno
+import os
+import socket
+import struct
+import subprocess
+import time
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+
+IPV6_ILNP_STRICT = 79
+IPV6_ILNP_INFO = 80
+
+
+def ip(*args):
+    subprocess.run(["ip", *args], check=True)
+
+
+@contextmanager
+def namespace(name):
+    with open("/proc/self/ns/net", "rb") as original, open("/run/netns/" + name, "rb") as target:
+        os.setns(target.fileno(), os.CLONE_NEWNET)
+        try:
+            yield
+        finally:
+            os.setns(original.fileno(), os.CLONE_NEWNET)
+
+
+def endpoint(stack, name, size, addr, port):
+    with namespace(name):
+        conn = stack.enter_context(socket.socket(socket.AF_INET6))
+        conn.settimeout(4)
+        conn.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        conn.setsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_STRICT, size)
+        conn.bind((addr, port))
+        return conn
+
+
+def pair(stack, index, size):
+    left, right = f"left{index}", f"right{index}"
+    for ns in left, right:
+        ip("netns", "add", ns)
+        stack.callback(ip, "netns", "del", ns)
+        with namespace(ns):
+            for knob in ("tcp_syncookies", "tcp_fastopen"):
+                Path("/proc/sys/net/ipv4", knob).write_text("0")
+    ip("link", "add", "name", "vleft", "netns", left, "type", "veth", "peer", "name", "vright", "netns", right)
+    for ns, dev, suffix in ((left, "vleft", "1"), (right, "vright", "2")):
+        ip("-n", ns, "link", "set", dev, "up")
+        ip("-n", ns, "-6", "addr", "add", f"2001:db8:1::{suffix}/64", "dev", dev, "nodad")
+        ip("netns", "exec", ns, "ethtool", "-K", dev, "gro", "off", "gso", "off", "tso", "off", "tx", "off")
+    with namespace(left), socket.socket(socket.AF_INET6) as bound:
+        bound.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        bound.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"vleft\0")
+        try:
+            bound.setsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_STRICT, size)
+        except OSError as err:
+            if err.errno != errno.EOPNOTSUPP:
+                raise
+        else:
+            raise RuntimeError("device-bound strict socket accepted")
+    listener = endpoint(stack, right, size, "2001:db8:1::2", 9002)
+    listener.listen(1)
+    client = endpoint(stack, left, size, "2001:db8:1::1", 40000)
+    client.connect(("2001:db8:1::2", 9002))
+    server = stack.enter_context(listener.accept()[0])
+    server.settimeout(4)
+    listener.close()
+    for conn in (client, server):
+        info = conn.getsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_INFO, 40)
+        if struct.unpack_from("=II", info) != (1, size):
+            raise RuntimeError("missing strict session")
+    return left, right, client, server
+
+
+def receive(conn, expected):
+    data = bytearray()
+    while len(data) < len(expected):
+        part = conn.recv(len(expected) - len(data))
+        if not part:
+            raise EOFError()
+        data.extend(part)
+    if data != expected:
+        raise RuntimeError("payload crossed namespaces or changed")
+
+
+def exchange(pairs, delta):
+    sent = []
+    for i, (_, _, client, _) in enumerate(pairs):
+        mss = client.getsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG)
+        if not 1000 <= mss <= 1440:
+            raise RuntimeError(f"unexpected MSS {mss}")
+        data = bytes([i + 1]) * (mss + delta)
+        client.sendall(data)
+        sent.append(data)
+    for (_, _, client, server), data in zip(pairs, sent):
+        receive(server, data)
+        server.sendall(data)
+        receive(client, data)
+
+
+def retransmit(client, server):
+    def count():
+        # Linux struct tcp_info.tcpi_total_retrans.
+        return struct.unpack_from("=I", client.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104), 100)[0]
+
+    # Drop input on this accepted socket until the first TCP retransmission.
+    # Linux sock_fprog points to a single classic BPF instruction, RET 0.
+    reject = ctypes.create_string_buffer(struct.pack("=HBBI", 6, 0, 0, 0))
+    program = struct.pack("@HP", 1, ctypes.addressof(reject))
+    before = count()
+    server.setsockopt(socket.SOL_SOCKET, 26, program)  # SO_ATTACH_FILTER
+    try:
+        client.sendall(b"retry")
+        until = time.monotonic() + 3
+        while count() == before:
+            if time.monotonic() > until:
+                raise TimeoutError("TCP did not retransmit")
+            time.sleep(.02)
+    finally:
+        server.setsockopt(socket.SOL_SOCKET, 27, 0)  # SO_DETACH_FILTER
+    receive(server, b"retry")
+    server.sendall(b"echo")
+    receive(client, b"echo")
+
+
+def lower_mtu(pair, size):
+    left, right, client, server = pair
+    before = client.getsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG)
+    for ns, dev in ((left, "vleft"), (right, "vright")):
+        ip("-n", ns, "link", "set", dev, "mtu", "1280")
+    # Invalidate both cached routes and allow TCP to resynchronise its MSS.
+    client.sendall(b"mtu")
+    receive(server, b"mtu")
+    server.sendall(b"mtu")
+    receive(client, b"mtu")
+    after = client.getsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG)
+    # IPv6, TCP, timestamps and one Destination Options header.
+    overhead = 40 + 20 + 12 + 4 + size
+    if (before, after) != (1500 - overhead, 1280 - overhead):
+        raise RuntimeError(f"unexpected MSS change: {before} -> {after}")
+    print(f"MSS {before} -> {after}", flush=True)
+    for delta in (-1, 0, 1):
+        exchange([pair], delta)
+
+
+def wait_for_retry(observer, size):
+    # Only count the two-locator offer on the original veth. Seeing it
+    # twice proves that retry is active before we recycle the interface.
+    deadline = time.monotonic() + 5
+    expected = socket.inet_pton(socket.AF_INET6, "2001:db8:2::1")[:8]
+    seen = 0
+    while seen < 2:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"only {seen} locator updates before interface reuse")
+        observer.settimeout(remaining)
+        packet = observer.recv(1500)
+        if len(packet) != 40 + 4 + size + 32 or packet[6] != 60 or packet[40] != 58:
+            continue
+        body = packet[40 + 4 + size:]
+        if body[0] == 156 and body[4:6] == bytes([2, 1]) and body[8:16] == expected:
+            seen += 1
+    print("observed two-locator offer and retry", flush=True)
+
+
+def exercise(size):
+    with ExitStack() as stack:
+        pairs = [pair(stack, i, size) for i in range(2)]
+        for delta in (-1, 0, 1):
+            exchange(pairs, delta)
+        retransmit(*pairs[0][2:])
+        lower_mtu(pairs[0], size)
+        # The first pair closes normally. Check that TCP retains its tuple.
+        left, _, client, server = pairs[0]
+        client.shutdown(socket.SHUT_WR)
+        if server.recv(1):
+            raise RuntimeError("missing FIN")
+        server.close()
+        if client.recv(1):
+            raise RuntimeError("missing return FIN")
+        client.close()
+        with namespace(left):
+            states = [row.split()[3] for row in Path("/proc/net/tcp6").read_text().splitlines()[1:]
+                      if row.split()[1].endswith(":9C40")]
+            if "06" not in states:
+                raise RuntimeError(f"TIME_WAIT absent: {states}")
+            with socket.socket(socket.AF_INET6) as retry:
+                try:
+                    retry.bind(("2001:db8:1::1", 40000))
+                except OSError as err:
+                    if err.errno != errno.EADDRINUSE:
+                        raise
+                else:
+                    raise RuntimeError("early port reuse")
+        # Suppress LU acknowledgements while retaining the original TCP path.
+        left, right, client, server = pairs[1]
+        ip("-n", right, "-6", "rule", "add", "priority", "10", "ipproto", "58", "blackhole")
+        ip("-n", left, "-6", "rule", "add", "from", "2001:db8:2::/64", "table", "102")
+        for attempt in range(2):
+            with namespace(right):
+                observer = stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM,
+                                                             socket.htons(0x86DD)))
+                observer.bind(("vright", 0x86DD))
+            ip("-n", left, "link", "add", "name", "moving", "index", "42", "type", "veth",
+               "peer", "name", "peer", "netns", right)
+            ip("-n", left, "link", "set", "moving", "up")
+            ip("-n", right, "link", "set", "peer", "up")
+            ip("-n", left, "-6", "addr", "add", "2001:db8:2::1/64", "dev", "moving", "nodad")
+            ip("-n", left, "-6", "route", "add", "2001:db8:1::2/128", "dev", "moving", "metric", "2048", "table", "102")
+            wait_for_retry(observer, size)
+            observer.close()
+            exchange(pairs[1:], 0)
+            if attempt == 0:
+                ip("-n", left, "link", "del", "moving")
+        # Close the second pair with the replacement interface still pending.
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        server.close()
+        try:
+            client.recv(1)
+        except ConnectionResetError:
+            pass
+        else:
+            raise RuntimeError("reset did not reach client")
+    if subprocess.check_output(["ip", "netns", "list"]).strip():
+        raise RuntimeError("namespace leak")
+
+
+for nonce in (4, 12):
+    exercise(nonce)
+    print(f"namespace stress passed for nonce length {nonce}", flush=True)

@@ -88,3 +88,18 @@ new directory. Each run retains QEMU arguments, consoles, serial exchanges,
 router pcaps and a JSON verdict. Keep the directory outside the flake source.
 These tests establish the stock control only. The strict handover test is
 tracked in the [implementation status](../docs/linux-ilnp-implementation-status.md).
+
+### Reference experiment
+
+`nix run path:.#test-handover-vm -- --mode reference` runs the ping
+and TCP attempts in fresh guests. It extracts the project's amd64 Debian
+packages from the pinned archives without running package scripts. The
+Nix compiler builds a C client against the shipped glibc 2.24-ilnp-1.3
+startup objects and headers. Only the client probe loads that libc.
+Both guests use the reference kernel and the router stays on v7.4.
+
+The 2026-12-25 run failed in both experiments. The original client guest
+reported a kernel panic while awaiting its first preferred address on c0.
+Neither probe reached its first exchange. The available captures cover
+setup only, so there is no wire compatibility verdict. This experiment
+uses the shipped binaries and does not establish a source rebuild.

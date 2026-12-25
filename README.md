@@ -11,7 +11,7 @@ multihome — without breaking connections. DNS publishes the parts as the
 
 > **Experimental.** The DNS resolver and its integration tests run on stock
 > Linux. Keeping a TCP connection alive across IPv6 address changes requires
-> the [planned ILNPv6 kernel port](#linux-kernels).
+> the [experimental ILNPv6 kernel port](#linux-kernels).
 
 ## Approach
 
@@ -32,7 +32,7 @@ The full engineering plan is in
 | A | DNS codec: NID (104), L32 (105), L64 (106), LP (107) | done in `dnsrr` (on `UnknownResource`, no x/net fork); x/net Patch 1 in `upstream/patches/x-net/`, Go vendor integration (Patch 2) in `upstream/patches/go/` |
 | B | Native resolver API: `LookupILNP` | done in `resolver` (own DNS client; uses NID-reply additional records, RFC 6742 §3) |
 | C | Test DNS server and integration tests (no ILNP kernel) | done: in-process fake server, knotd zone, integration check |
-| D | [TCP handover across four links](#tcp-handover-planned) | Design complete, [implementation status](docs/linux-ilnp-implementation-status.md) |
+| D | [TCP handover across four links](#tcp-handover-planned) | Stock control available, [implementation status](docs/linux-ilnp-implementation-status.md) |
 
 ## Linux kernels
 
@@ -60,6 +60,20 @@ Knot DNS server serving the [test zone](testdata/zones/ilnp.test.zone) on
 loopback. It checks that the Go resolver combines one node identifier with
 two locators to produce the expected IPv6 addresses and follows a locator
 pointer for `mobile.ilnp.test.`. Run it with `nix flake check path:. -L`.
+
+### Stock TCP control (available now)
+
+On x86_64 Linux with KVM access, run the [VM lab](nix/README.md#linux-handover-lab).
+
+```sh
+nix run path:.#test-handover-vm -- --mode smoke
+nix run path:.#test-handover-vm -- --mode ipv6
+```
+
+The first command checks namespace setup and cleanup. The second boots
+three guests and tests ordinary IPv6 on all four access links. It saves
+router captures, serial logs and a JSON verdict. The [historical experiment](nix/README.md#reference-experiment)
+is separate and currently fails during initial address configuration.
 
 ### TCP handover (planned)
 

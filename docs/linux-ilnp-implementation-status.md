@@ -1,6 +1,6 @@
 # Linux ILNPv6 implementation status
 
-**6 of 43 tasks complete · 2 of 12 phases complete · final integration not run**
+**15 of 43 tasks complete · 5 of 12 phases complete · final integration not run**
 
 Start with [L00](linux-ilnp-implementation-plan.md#l00-baselines). The
 [implementation plan](linux-ilnp-implementation-plan.md) defines the work and
@@ -15,10 +15,10 @@ Those are design inputs. The stock kernel builds. Final acceptance is pending.
 |---|---:|---|
 | [L00 Baselines](linux-ilnp-implementation-plan.md#l00-baselines) | 3/3 | Complete |
 | [L01 Stock test lab](linux-ilnp-implementation-plan.md#l01-stock-test-lab) | 3/3 | Complete |
-| [L02 Historical experiment](linux-ilnp-implementation-plan.md#l02-historical-experiment) | 0/3 | Not started |
-| [L03 Namespace and session state](linux-ilnp-implementation-plan.md#l03-namespace-and-session-state) | 0/3 | Ready for verification |
-| [L04 Wire helpers and independent fixtures](linux-ilnp-implementation-plan.md#l04-wire-helpers-and-independent-fixtures) | 0/3 | Not started |
-| [L05 Strict sockets and one-link TCP](linux-ilnp-implementation-plan.md#l05-strict-sockets-and-one-link-tcp) | 0/3 | Not started |
+| [L02 Historical experiment](linux-ilnp-implementation-plan.md#l02-historical-experiment) | 3/3 | Complete |
+| [L03 Namespace and session state](linux-ilnp-implementation-plan.md#l03-namespace-and-session-state) | 3/3 | Complete |
+| [L04 Wire helpers and independent fixtures](linux-ilnp-implementation-plan.md#l04-wire-helpers-and-independent-fixtures) | 3/3 | Complete |
+| [L05 Strict sockets and one-link TCP](linux-ilnp-implementation-plan.md#l05-strict-sockets-and-one-link-tcp) | 0/3 | In progress |
 | [L06 Stable flow identity and routing](linux-ilnp-implementation-plan.md#l06-stable-flow-identity-and-routing) | 0/3 | Not started |
 | [L07 Live C handover](linux-ilnp-implementation-plan.md#l07-live-c-handover) | 0/3 | Not started |
 | [L08 Concurrency and regression tests](linux-ilnp-implementation-plan.md#l08-concurrency-and-regression-tests) | 0/3 | Not started |
@@ -56,41 +56,41 @@ Those are design inputs. The stock kernel builds. Final acceptance is pending.
 
 | Task | Deliverable | State | Commit / PR | Verification | Notes |
 |---|---|---|---|---|---|
-| L01-T01 | Build stock kernel and namespace smoke test | Complete | — | S01–S03 | [Stock lab](../nix/README.md#linux-handover-lab) |
-| L01-T02 | Boot three guests and verify routing | Complete | — | S01–S03 | [Stock lab](../nix/README.md#linux-handover-lab) |
-| L01-T03 | Package the runner and stock control | Complete | — | S01–S03 | [Stock lab](../nix/README.md#linux-handover-lab) |
+| L01-T01 | Build stock kernel and namespace smoke test | Complete | d615ab1 | S01–S03 | [Stock lab](../nix/README.md#linux-handover-lab) |
+| L01-T02 | Boot three guests and verify routing | Complete | d615ab1 | S01–S03 | [Stock lab](../nix/README.md#linux-handover-lab) |
+| L01-T03 | Package the runner and stock control | Complete | d615ab1 | S01–S03 | [Stock lab](../nix/README.md#linux-handover-lab) |
 
 ### L02 Historical experiment
 
 | Task | Deliverable | State | Commit / PR | Verification | Notes |
 |---|---|---|---|---|---|
-| L02-T01 | Build isolated historical guests | Not started | — | — | — |
-| L02-T02 | Capture ping and C TCP handover | Not started | — | — | — |
-| L02-T03 | Report observed wire differences or reproduction failure | Not started | — | — | — |
+| L02-T01 | Build isolated historical guests | Complete | — | H01–H03 | [Investigation complete, reproduction failed](../nix/README.md#reference-experiment) |
+| L02-T02 | Capture ping and C TCP handover | Complete | — | H01–H03 | [Investigation complete, reproduction failed](../nix/README.md#reference-experiment) |
+| L02-T03 | Report observed wire differences or reproduction failure | Complete | — | H01–H03 | [Investigation complete, reproduction failed](../nix/README.md#reference-experiment) |
 
 ### L03 Namespace and session state
 
 | Task | Deliverable | State | Commit / PR | Verification | Notes |
 |---|---|---|---|---|---|
-| L03-T01 | Add default-off configuration and per-net lifecycle | Ready for verification | aab3345eb28b | — | Cache and path snapshot tests pending |
-| L03-T02 | Implement session lookup, ownership and expiry | Ready for verification | 472becedc450 | — | Cache and path snapshot tests pending |
-| L03-T03 | Test snapshot publication and teardown | Ready for verification | 472becedc450 | — | Cache and path snapshot tests pending |
+| L03-T01 | Add default-off configuration and per-net lifecycle | Complete | aab3345eb28b | K01 | Bounded cache and generation checks |
+| L03-T02 | Implement session lookup, ownership and expiry | Complete | 472becedc450 | K01 | Bounded cache and generation checks |
+| L03-T03 | Test snapshot publication and teardown | Complete | 472becedc450 | K01 | Bounded cache and generation checks |
 
 ### L04 Wire helpers and independent fixtures
 
 | Task | Deliverable | State | Commit / PR | Verification | Notes |
 |---|---|---|---|---|---|
-| L04-T01 | Parse and emit both Nonce sizes | Not started | — | — | — |
-| L04-T02 | Encode and validate Locator Updates | Not started | — | — | — |
-| L04-T03 | Check both checksum rules with independent fixtures | Not started | — | — | — |
+| L04-T01 | Parse and emit both Nonce sizes | Complete | b354d4aedf51 / bfb2a73 | K01 | Kernel and Go fixtures |
+| L04-T02 | Encode and validate Locator Updates | Complete | b354d4aedf51 / bfb2a73 | K01 | Kernel and Go fixtures |
+| L04-T03 | Check both checksum rules with independent fixtures | Complete | b354d4aedf51 / bfb2a73 | K01 | Kernel and Go fixtures |
 
 ### L05 Strict sockets and one-link TCP
 
 | Task | Deliverable | State | Commit / PR | Verification | Notes |
 |---|---|---|---|---|---|
-| L05-T01 | Implement and document strict socket options | Not started | — | — | — |
-| L05-T02 | Negotiate TCP and transfer session ownership | Not started | — | — | — |
-| L05-T03 | Pass C echo, strict errors and ordinary IPv6 tests | Not started | — | — | — |
+| L05-T01 | Implement and document strict socket options | In progress | — | — | — |
+| L05-T02 | Negotiate TCP and transfer session ownership | In progress | — | — | — |
+| L05-T03 | Pass C echo, strict errors and ordinary IPv6 tests | In progress | — | — | — |
 
 ### L06 Stable flow identity and routing
 
@@ -184,6 +184,11 @@ echo gap and the failing transition if applicable.
 | S01 / 2026-12-25 | stock v7.4 | L01 smoke | Pass | Partial and full namespace cleanup | Local `/tmp/ilnp-a-smoke` |
 | S02 / 2026-12-25 | stock v7.4 | L01 ipv6 | Pass | Bound stream timed out after cut, fresh echoes on all four links | Local `/tmp/ilnp-a-ipv6` |
 | S03 / 2026-12-25 | stock v7.4 | L01 interruption | Pass | Expected failed run on SIGTERM. All three children and socket directory removed. | Local `/tmp/ilnp-interrupted` |
+| H01 / 2026-12-25 | reference | L02 linker | Fail | Shipped library names contain -ilnp-1.3. Corrected in H02. | Local `/tmp/ilnp-ref.log` |
+| H02 / 2026-12-25 | reference | L02 setup | Fail | Old kernel rejected gateway before address setup. Moved route installation after DAD. | Local `/tmp/ilnp-b-reference` |
+| S04 / 2026-12-25 | stock v7.4 | L01 route ordering | Pass | All four links | Local `/tmp/ilnp-c-ipv6` |
+| H03 / 2026-12-25 | reference | L02 ping and TCP | Fail | Client panic before first address ready in both fresh guests. No updates or TCP data to compare. | Local `/tmp/ilnp-c-reference` |
+| K01 / 2026-12-25 | b354d4aedf51 | L03–L04 | Pass | KUnit 3/3, Go decoder tests passed. Enabled and disabled builds at 472becedc450. | Local `/tmp/ilnp-kunit.log`, `/tmp/ilnp-cache.log` |
 
 ## Blockers and decisions
 
@@ -212,3 +217,4 @@ and keep cross-version results separate from port-to-port acceptance.
 | 2026-12-24 | Port and handover designs merged. Implementation baseline established. | [PR #7](https://github.com/randomizedcoder/ilnp-go/pull/7) |
 | 2026-12-25 | Created local Linux branch `ilnp/v7.4` at `87b69755cfd30f028f8f8822a7f1ea88036f7d88`. Verified inputs and historical differences. | B01 |
 | 2026-12-25 | Stock kernel `aci40a6gmqi1gwj2fxqzh8s55pqhc459-linux-7.4` booted under KVM. Router captures taken with QEMU filter-dump. | S01–S03 |
+| 2026-12-25 | Investigated reference reproduction separately. Tested namespace isolation, expiry, path publication and independent wire fixtures. | H01–H03, K01 |

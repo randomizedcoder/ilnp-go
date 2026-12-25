@@ -64,6 +64,7 @@ in
     binaries
     // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
       handover-stock = stock;
+      handover-reference = import ./kernel/reference.nix { inherit pkgs; };
       test-handover-vm = handover;
     }
     // {

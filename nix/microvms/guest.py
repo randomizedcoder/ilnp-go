@@ -83,6 +83,20 @@ def command(op, *args):
     if op == "smoke":
         smoke(2)
         smoke()
+    elif op == "reference":
+        action, = args
+        if action in ("ping", "tcp"):
+            streams["ref"] = subprocess.Popen(
+                ["/reference/ld-2.24-ilnp-1.3.so", "--library-path", "/reference",
+                 "/reference/probe", action],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        else:
+            streams["ref"].stdin.write(action + "\n")
+            streams["ref"].stdin.flush()
+        reply_line = streams["ref"].stdout.readline()
+        if not reply_line:
+            raise RuntimeError("reference probe exited")
+        return reply_line.strip()
     elif op == "setup":
         Path("/proc/sys/net/ipv6/conf/all/forwarding").write_text(str(int(role == "router")))
         for name, mac in args:
@@ -90,6 +104,13 @@ def command(op, *args):
                     if p.read_text().strip() == mac]
             ip("link", "set", dev, "name", name)
             run("ethtool", "-K", name, "gro", "off", "gso", "off", "tso", "off", "tx", "off")
+            if Path("/reference").exists():
+                Path(f"/proc/sys/net/ipv6/conf/{name}/use_tempaddr").write_text("0")
+                run("ethtool", "-K", name, "rx", "off", "sg", "off")
+                print(run("ethtool", "-k", name))
+        if Path("/reference").exists():
+            for knob in Path("/proc/sys/net/ilnp6").iterdir():
+                print(knob, knob.read_text())
     elif op == "ip":
         return ip(*args)
     elif op == "advertise":

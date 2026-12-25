@@ -84,7 +84,7 @@ class Guest:
         self.ip("link", "set", dev, "up")
 
 
-def control(router, client, server, out):
+def control(router, client, server, out, reference=None):
     for guest in (router, client, server):
         guest.call("setup", *[(dev, mac) for dev, _, mac in interfaces(guest.role)])
     for dev, _, _ in LINKS:
@@ -105,34 +105,50 @@ def control(router, client, server, out):
         if result != marker:
             raise RuntimeError(result)
 
+    def reference_echo():
+        marker = secrets.token_hex(16)
+        if client.call("reference", marker) != marker:
+            raise RuntimeError("historical marker mismatch")
+
     for i, (r, c, prefix) in enumerate(LINKS[:-1]):
         address = prefix[:-2] + ":" + TOKEN[2:]
         client.ip("token", "set", TOKEN, "dev", c)
         client.up(c)
         router.up(r)
         router.ip("-6", "addr", "add", prefix + "1/64", "dev", r, "nodad")
-        client.ip("-6", "rule", "add", "from", prefix + "/64", "table", str(100 + i))
-        client.ip("-6", "route", "add", "table", str(100 + i), "default",
-                  "via", prefix + "1", "dev", c, "onlink")
         router.call("advertise", r, prefix)
         client.call("ready", c, address)
+        client.ip("-6", "route", "add", "table", str(100 + i), prefix + "/64", "dev", c)
+        client.ip("-6", "rule", "add", "from", prefix + "/64", "table", str(100 + i))
+        client.ip("-6", "route", "add", "table", str(100 + i), "default",
+                  "via", prefix + "1", "dev", c)
         if f"dev {c} " not in client.ip("-6", "route", "get", SERVER, "from", address):
             raise RuntimeError("wrong client path")
         if f"dev {r} " not in router.ip("-6", "route", "get", address):
             raise RuntimeError("wrong return path")
+        if reference:
+            if i == 0:
+                if client.call("reference", reference) != "ready":
+                    raise RuntimeError("probe startup")
+                reference_echo()
+                continue
+            reference_echo()
         if i == 0:
             client.call("dial", address, SERVER, 9000)
             for _ in range(10):
                 echo(9000)
         else:
             old_r, old_c, old_prefix = LINKS[i-1]
-            if i == 1:
+            if not reference and i == 1:
                 echo(9000)
             client.ip("link", "set", old_c, "down")
             router.ip("-6", "addr", "del", old_prefix + "1/64", "dev", old_r)
             router.ip("link", "set", old_r, "down")
             if router.ip("-6", "route", "show", "exact", old_prefix + "/64").strip():
                 raise RuntimeError("old route survived")
+        if reference:
+            reference_echo()
+            return
         client.call("dial", address, SERVER, 9001)
         if i == 1:
             result = client.call("echo", 9000, secrets.token_hex(16))
@@ -142,24 +158,16 @@ def control(router, client, server, out):
         print(f"link {i} verified", flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("kernel")
-    parser.add_argument("images", nargs=3)
-    parser.add_argument("--mode", choices=["ipv6", "smoke"], required=True)
-    parser.add_argument("--artifacts", type=Path)
-    args = parser.parse_args()
-    out = (args.artifacts or Path(tempfile.mkdtemp(prefix="handover-"))).resolve()
-    if args.artifacts:
-        out.mkdir(parents=True)
+def scenario(args, out, reference):
     print(f"Artifacts in {out}", flush=True)
-    result = {"mode": args.mode, "kernel": args.kernel, "pass": False}
+    result = {"mode": args.mode, "kernel": args.old_kernel if reference else args.kernel,
+              "experiment": reference, "pass": False}
     try:
         with ExitStack() as stack:
             tmp = stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
-            guests = [Guest(stack, role, args.kernel, image, tmp, out)
-                      for role, image in zip(ROLES, args.images)
-                      if args.mode == "ipv6" or role == "router"]
+            guests = [Guest(stack, role, args.kernel if not reference or role == "router" else args.old_kernel, image, tmp, out)
+                      for role, image in zip(ROLES, [args.images[0], *args.old_images] if reference else args.images)
+                      if args.mode != "smoke" or role == "router"]
             for guest in guests:
                 if guest.call() != guest.role:
                     raise RuntimeError("guest role mismatch")
@@ -169,7 +177,7 @@ def main():
             if args.mode == "smoke":
                 guests[0].call("smoke")
             else:
-                control(*guests, out)
+                control(*guests, out, reference)
         for guest in guests:
             log = (out / f"{guest.role}.log").read_text(errors="replace")
             if any(word in log for word in ("Kernel panic", "BUG:", "WARNING:")):
@@ -186,6 +194,32 @@ def main():
         raise
     finally:
         (out / "result.json").write_text(json.dumps(result) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("kernel")
+    parser.add_argument("images", nargs=3)
+    parser.add_argument("old_kernel")
+    parser.add_argument("old_images", nargs=2)
+    parser.add_argument("--mode", choices=["ipv6", "smoke", "reference"], required=True)
+    parser.add_argument("--artifacts", type=Path)
+    args = parser.parse_args()
+    out = (args.artifacts or Path(tempfile.mkdtemp(prefix="handover-"))).resolve()
+    if args.artifacts:
+        out.mkdir(parents=True)
+    if args.mode != "reference":
+        scenario(args, out, None)
+        return
+    failures = []
+    for kind in ("ping", "tcp"):
+        (out / kind).mkdir()
+        try:
+            scenario(args, out / kind, kind)
+        except Exception as error:
+            failures.append((kind, str(error)))
+    if failures:
+        raise RuntimeError(failures)
 
 
 if __name__ == "__main__":

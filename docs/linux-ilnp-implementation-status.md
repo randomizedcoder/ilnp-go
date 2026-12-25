@@ -1,6 +1,6 @@
 # Linux ILNPv6 implementation status
 
-**3 of 43 tasks complete · 1 of 12 phases complete · final integration not run**
+**6 of 43 tasks complete · 2 of 12 phases complete · final integration not run**
 
 Start with [L00](linux-ilnp-implementation-plan.md#l00-baselines). The
 [implementation plan](linux-ilnp-implementation-plan.md) defines the work and
@@ -14,9 +14,9 @@ Those are design inputs. The stock kernel builds. Final acceptance is pending.
 | Phase and plan | Complete | State |
 |---|---:|---|
 | [L00 Baselines](linux-ilnp-implementation-plan.md#l00-baselines) | 3/3 | Complete |
-| [L01 Stock test lab](linux-ilnp-implementation-plan.md#l01-stock-test-lab) | 0/3 | Not started |
+| [L01 Stock test lab](linux-ilnp-implementation-plan.md#l01-stock-test-lab) | 3/3 | Complete |
 | [L02 Historical experiment](linux-ilnp-implementation-plan.md#l02-historical-experiment) | 0/3 | Not started |
-| [L03 Namespace and session state](linux-ilnp-implementation-plan.md#l03-namespace-and-session-state) | 0/3 | Not started |
+| [L03 Namespace and session state](linux-ilnp-implementation-plan.md#l03-namespace-and-session-state) | 0/3 | Ready for verification |
 | [L04 Wire helpers and independent fixtures](linux-ilnp-implementation-plan.md#l04-wire-helpers-and-independent-fixtures) | 0/3 | Not started |
 | [L05 Strict sockets and one-link TCP](linux-ilnp-implementation-plan.md#l05-strict-sockets-and-one-link-tcp) | 0/3 | Not started |
 | [L06 Stable flow identity and routing](linux-ilnp-implementation-plan.md#l06-stable-flow-identity-and-routing) | 0/3 | Not started |
@@ -56,9 +56,9 @@ Those are design inputs. The stock kernel builds. Final acceptance is pending.
 
 | Task | Deliverable | State | Commit / PR | Verification | Notes |
 |---|---|---|---|---|---|
-| L01-T01 | Build stock kernel and namespace smoke test | Not started | — | — | — |
-| L01-T02 | Boot three guests and verify routing | Not started | — | — | — |
-| L01-T03 | Package the runner and stock control | Not started | — | — | — |
+| L01-T01 | Build stock kernel and namespace smoke test | Complete | — | S01–S03 | [Stock lab](../nix/README.md#linux-handover-lab) |
+| L01-T02 | Boot three guests and verify routing | Complete | — | S01–S03 | [Stock lab](../nix/README.md#linux-handover-lab) |
+| L01-T03 | Package the runner and stock control | Complete | — | S01–S03 | [Stock lab](../nix/README.md#linux-handover-lab) |
 
 ### L02 Historical experiment
 
@@ -72,9 +72,9 @@ Those are design inputs. The stock kernel builds. Final acceptance is pending.
 
 | Task | Deliverable | State | Commit / PR | Verification | Notes |
 |---|---|---|---|---|---|
-| L03-T01 | Add default-off configuration and per-net lifecycle | Not started | — | — | — |
-| L03-T02 | Implement session lookup, ownership and expiry | Not started | — | — | — |
-| L03-T03 | Test snapshot publication and teardown | Not started | — | — | — |
+| L03-T01 | Add default-off configuration and per-net lifecycle | Ready for verification | aab3345eb28b | — | Cache and path snapshot tests pending |
+| L03-T02 | Implement session lookup, ownership and expiry | Ready for verification | 472becedc450 | — | Cache and path snapshot tests pending |
+| L03-T03 | Test snapshot publication and teardown | Ready for verification | 472becedc450 | — | Cache and path snapshot tests pending |
 
 ### L04 Wire helpers and independent fixtures
 
@@ -181,6 +181,9 @@ echo gap and the failing transition if applicable.
 | Run / date (UTC) | Candidate | Tasks / scenario | Result | Timing or failure | Evidence |
 |---|---|---|---|---|---|
 | B01 / 2026-12-25 | v7.4 | L00 | Pass | 28 files, +2851 / −68 | `nix build path:.#handover-baselines` → `7cb8ghlpnbrizdfk6p8n1djaxsr6ly0g-ilnp-baselines` |
+| S01 / 2026-12-25 | stock v7.4 | L01 smoke | Pass | Partial and full namespace cleanup | Local `/tmp/ilnp-a-smoke` |
+| S02 / 2026-12-25 | stock v7.4 | L01 ipv6 | Pass | Bound stream timed out after cut, fresh echoes on all four links | Local `/tmp/ilnp-a-ipv6` |
+| S03 / 2026-12-25 | stock v7.4 | L01 interruption | Pass | Expected failed run on SIGTERM. All three children and socket directory removed. | Local `/tmp/ilnp-interrupted` |
 
 ## Blockers and decisions
 
@@ -208,3 +211,4 @@ and keep cross-version results separate from port-to-port acceptance.
 |---|---|---|
 | 2026-12-24 | Port and handover designs merged. Implementation baseline established. | [PR #7](https://github.com/randomizedcoder/ilnp-go/pull/7) |
 | 2026-12-25 | Created local Linux branch `ilnp/v7.4` at `87b69755cfd30f028f8f8822a7f1ea88036f7d88`. Verified inputs and historical differences. | B01 |
+| 2026-12-25 | Stock kernel `aci40a6gmqi1gwj2fxqzh8s55pqhc459-linux-7.4` booted under KVM. Router captures taken with QEMU filter-dump. | S01–S03 |

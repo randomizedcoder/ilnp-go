@@ -10,6 +10,11 @@
 
 let
   versions = import ./versions.nix { inherit pkgs; };
+  stock = import ./kernel/ilnp.nix { inherit pkgs; };
+  handover = import ./microvms/handover.nix {
+    inherit pkgs;
+    kernel = stock;
+  };
 
   # The tree less the files no Go build reads, so a docs- or Nix-only change
   # leaves the Go checks cached. Repo-wide checks (nix-fmt, statix, deadnix)
@@ -54,15 +59,23 @@ let
   };
 in
 {
-  packages = binaries // {
-    default = binaries.ilnp-lookup;
-    inherit (goModules) vendoredSource;
-    fuzz-all = fuzzAll.script;
-    dns-test-server = dnsTestServer;
-    upstream-checkout = upstreamCheckout;
-    x-net-patched = upstream.xnetPatched;
-    go-patched = upstream.goPatched;
-  };
+  # The handover guests use the x86_64 serial console and PCI topology.
+  packages =
+    binaries
+    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
+      handover-stock = stock;
+      test-handover-vm = handover;
+    }
+    // {
+      default = binaries.ilnp-lookup;
+      handover-baselines = import ./kernel/baselines.nix { inherit pkgs; };
+      inherit (goModules) vendoredSource;
+      fuzz-all = fuzzAll.script;
+      dns-test-server = dnsTestServer;
+      upstream-checkout = upstreamCheckout;
+      x-net-patched = upstream.xnetPatched;
+      go-patched = upstream.goPatched;
+    };
 
   devShells.default = import ./devshell.nix {
     inherit pkgs;
@@ -76,13 +89,15 @@ in
 
   inherit checks;
 
-  apps = {
-    default = mkApp binaries.ilnp-lookup;
-    ilnp-lookup = mkApp binaries.ilnp-lookup;
-    fuzz-all = mkApp fuzzAll.script;
-    dns-test-server = mkApp dnsTestServer;
-    upstream-checkout = mkApp upstreamCheckout;
-  };
+  apps =
+    lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 { test-handover-vm = mkApp handover; }
+    // {
+      default = mkApp binaries.ilnp-lookup;
+      ilnp-lookup = mkApp binaries.ilnp-lookup;
+      fuzz-all = mkApp fuzzAll.script;
+      dns-test-server = mkApp dnsTestServer;
+      upstream-checkout = mkApp upstreamCheckout;
+    };
 
   formatter = versions.nixfmt;
 }

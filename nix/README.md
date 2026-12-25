@@ -64,3 +64,27 @@ Edit `ref` and `rev` in `upstream/pins.json`, set `hash` to `""`, run
 `nix build path:.#x-net-patched`, and paste the `got:` hash. The go pin
 has no hash: the toolchain is the nixpkgs Go with the series appended,
 and evaluation fails unless the go `ref` is that Go's release tag.
+
+### Linux handover lab
+
+On x86_64 Linux with read/write KVM access, run from the repository root.
+
+```sh
+nix build path:.#handover-baselines --no-link --print-out-paths
+nix build path:.#handover-stock --no-link --print-out-paths
+nix run path:.#test-handover-vm -- --mode smoke
+nix run path:.#test-handover-vm -- --mode ipv6
+```
+
+The smoke test exercises setup, partial teardown and full teardown of five
+veth pairs in three namespaces inside a stock guest. The IPv6 control uses
+three fresh stock guests and private QEMU Unix datagram links. Router-side
+QEMU filters capture each link before guest configuration. A client bound
+to the first prefix must lose its port-9000 stream when that link goes down.
+A separate port-9001 echo must work through each of the four prefixes.
+
+The runner prints its output directory. Use `--artifacts PATH` to select a
+new directory. Each run retains QEMU arguments, consoles, serial exchanges,
+router pcaps and a JSON verdict. Keep the directory outside the flake source.
+These tests establish the stock control only. The strict handover test is
+tracked in the [implementation status](../docs/linux-ilnp-implementation-status.md).

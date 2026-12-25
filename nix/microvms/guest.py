@@ -85,6 +85,8 @@ def command(op, *args):
     if op == "smoke":
         smoke(2)
         smoke()
+    elif op == "stress":
+        return run(sys.executable, "-u", "/stress.py")
     elif op == "strict":
         dest, size, probe, port = args
         for knob in ("tcp_syncookies", "tcp_fastopen"):

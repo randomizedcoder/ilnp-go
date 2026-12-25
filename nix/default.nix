@@ -30,6 +30,7 @@ let
       development = {
         inherit binaries disabled;
         kernel = endpoint;
+        expectKunit = endpoint != enabled;
         probe = import ./kernel/selftest.nix { inherit pkgs; };
       };
     };

@@ -46,6 +46,7 @@ let
           ]
         )
         ''
+          ln -s ${./stress.py} /stress.py
           ln -s ${development.probe} /ilnp_tcp
           ln -s ${pkgs.lib.getExe development.binaries.ilnp-probe} /ilnp-probe
           ${pkgs.lib.optionalString (role == "client") ''
@@ -79,6 +80,7 @@ pkgs.writeShellApplication {
       ${pkgs.lib.optionalString (development ? disabled) ''
         export ILNP_DISABLED_KERNEL=${development.disabled}/bzImage
       ''}
+      export ILNP_EXPECT_KUNIT=${if development.expectKunit or false then "1" else "0"}
       export ILNP_TRACE=${pkgs.lib.getExe development.binaries.ilnp-trace}
       export ILNP_DEV_KERNEL=${development.kernel}/bzImage
     ''}

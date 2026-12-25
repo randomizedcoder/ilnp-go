@@ -62,7 +62,8 @@ class Guest:
         if args:
             self.proc.stdin.write((json.dumps(args) + "\n").encode())
             self.proc.stdin.flush()
-        limit = min(self.deadline, time.monotonic() + (16 if args else 90))
+        budget = 16 if args and args[0] != "stress" else 90
+        limit = min(self.deadline, time.monotonic() + budget)
         buf = bytearray()
         with selectors.DefaultSelector() as poll:
             poll.register(self.proc.stdout, selectors.EVENT_READ)
@@ -313,7 +314,7 @@ def scenario(args, out, reference):
     strict = args.nonce if args.mode in STRICT else None
     if args.mode == "disabled":
         endpoint = os.environ["ILNP_DISABLED_KERNEL"]
-    if strict:
+    if strict or args.mode == "stress":
         endpoint = os.environ["ILNP_DEV_KERNEL"]
     result = {"mode": args.mode, "kernel": endpoint, "nonce_size": strict,
               "experiment": reference, "pass": False}
@@ -322,21 +323,29 @@ def scenario(args, out, reference):
             tmp = stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
             guests = [Guest(stack, role, args.kernel if role == "router" else endpoint, image, tmp, out)
                       for role, image in zip(ROLES, [args.images[0], *args.old_images] if reference else args.images)
-                      if args.mode != "smoke" or role == "router"]
+                      if (args.mode != "smoke" or role == "router")
+                      and (args.mode != "stress" or role == "client")]
             for guest in guests:
                 if guest.call() != guest.role:
                     raise RuntimeError("guest role mismatch")
             deadline = time.monotonic() + 180
             for guest in guests:
                 guest.deadline = deadline
-            if args.mode == "smoke":
+            if args.mode == "stress":
+                guests[0].call("stress")
+            elif args.mode == "smoke":
                 guests[0].call("smoke")
             else:
                 control(*guests, out, reference, strict, args.mode)
         for guest in guests:
             log = (out / f"{guest.role}.log").read_text(errors="replace")
-            if any(word in log for word in ("Kernel panic", "BUG:", "WARNING:")):
+            if any(word in log for word in ("Kernel panic", "BUG:", "WARNING:", "possible circular locking",
+                                           "inconsistent lock state", "suspicious RCU usage")):
                 raise RuntimeError(f"kernel fault on {guest.role}")
+            if (guest.role != "router" and endpoint == os.environ.get("ILNP_DEV_KERNEL")
+                    and os.environ.get("ILNP_EXPECT_KUNIT") == "1"
+                    and "# ilnp-cache: pass:5 fail:0 skip:0 total:5" not in log):
+                raise RuntimeError(f"missing successful ILNP KUnit results on {guest.role}")
         if args.mode == "ipv6":
             for dev, _, _ in LINKS:
                 path = out / f"{dev}.pcap"
@@ -362,6 +371,7 @@ def main():
     modes = ["ipv6", "smoke", "reference"]
     if "ILNP_DEV_KERNEL" in os.environ:
         modes.extend(STRICT)
+        modes.append("stress")
     if "ILNP_DISABLED_KERNEL" in os.environ:
         modes.extend(["disabled", "ilnp"])
     parser.add_argument("--mode", choices=modes, required=True)

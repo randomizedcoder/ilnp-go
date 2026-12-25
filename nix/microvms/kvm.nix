@@ -33,6 +33,11 @@ pkgs.runCommand "ilnp-handover-kvm"
         sha256sum ${kernel}/bzImage >> "$out/kernels.sha256"
       '') variants
     )}
+    grep -qx '# CONFIG_IPV6_ILNP is not set' "$out/disabled.config"
+    grep -qx 'CONFIG_IPV6_ILNP=y' "$out/enabled.config"
+    for variant in disabled enabled; do
+      sed '/CONFIG_IPV6_ILNP/d' "$out/$variant.config" | diff -u "$out/stock.config" -
+    done
     test-handover-vm --mode ipv6 --artifacts "$out/ipv6"
     test-handover-vm --mode ilnp --artifacts "$out/ilnp"
   ''

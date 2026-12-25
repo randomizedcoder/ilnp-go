@@ -3,6 +3,7 @@ package ilnpnet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"testing"
@@ -103,6 +104,18 @@ func TestStockKernel(t *testing.T) {
 			}
 			return err
 		}, func(err error) bool { return err == nil }},
+		{"strict listener reports the missing kernel support", func() error {
+			l, err := (&ListenConfig{}).Listen(context.Background(), "tcp6", "[::1]:0")
+			if l != nil {
+				_ = l.Close()
+				return errors.New("strict listener opened on a stock kernel")
+			}
+			var op *net.OpError
+			if !errors.As(err, &op) {
+				return fmt.Errorf("not a *net.OpError: %w", err)
+			}
+			return err
+		}, func(err error) bool { return errors.Is(err, errors.ErrUnsupported) }},
 		// With conntrack, netfilter answers option 80 for this socket.
 		{"ConnInfo on ordinary TCP", func() error {
 			_, err := ConnInfo(plain)

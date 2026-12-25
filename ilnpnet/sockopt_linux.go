@@ -13,7 +13,7 @@ import (
 
 // Private to the experimental Linux 7.4 ABI in upstream/patches/linux.
 const (
-	optStrict = 79 // IPV6_ILNP_STRICT: int nonce size, before connect
+	optStrict = 79 // IPV6_ILNP_STRICT: int nonce size, before connect or listen
 	// IPV6_ILNP_INFO: struct info. 80 is also netfilter's
 	// IP6T_SO_ORIGINAL_DST. Without ILNP, a conntracked socket answers it
 	// with a sockaddr_in6, whose leading family and port never read as 0
@@ -65,7 +65,15 @@ func dialStrict(ctx context.Context, addr netip.AddrPort, size int) (net.Conn, I
 	return c, i, nil
 }
 
-// ConnInfo reports the ILNP state of a connection from a Dialer. It
+func listenStrict(ctx context.Context, addr netip.AddrPort, size int) (net.Listener, error) {
+	lc := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
+		return setStrict(raw, size)
+	}}
+	lc.SetMultipathTCP(false)
+	return lc.Listen(ctx, "tcp6", addr.String())
+}
+
+// ConnInfo reports the ILNP state of a connection from a Dialer or Listener. It
 // returns ErrNotNegotiated for an ordinary connection on an ILNP kernel
 // and ErrUnsupported without one.
 func ConnInfo(c net.Conn) (Info, error) {

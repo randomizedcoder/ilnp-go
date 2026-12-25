@@ -8,9 +8,12 @@
 // library's resolv.conf search and ndots rules, retries over TCP on a
 // truncated UDP reply, and maps failures to *net.DNSError.
 //
+// Without a Config, /etc/resolv.conf is checked for changes at most every
+// five seconds, as in the standard library, so new DNS servers are used
+// after a host moves to another network.
+//
 // Not yet implemented: reading ILNP records from the additional section of
-// AAAA replies (§5 step 4), DNSSEC validation, and re-reading resolv.conf
-// after the first lookup.
+// AAAA replies (§5 step 4) and DNSSEC validation.
 package resolver
 
 import (
@@ -166,7 +169,7 @@ func (s RecordSet) hasLocator() bool {
 }
 
 // Resolver looks up ILNP records. The zero value reads /etc/resolv.conf
-// on first use.
+// on first use and again when it changes.
 type Resolver struct {
 	// Config, when set, replaces /etc/resolv.conf.
 	Config *Config

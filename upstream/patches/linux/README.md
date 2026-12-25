@@ -10,8 +10,14 @@ state, 3 adds wire helpers, 4 adds strict TCP and the C selftest, 5 maps
 flows to their original sockets, 6 adds live locator changes and 7 handles
 late segments on a previous path. Patch 8 separates delivery of early data
 from selection of the reply path. Patch 9 moves the info query off
-netfilter's option 80 and reports the peer's nonce size. The first six
-patches were exported together. The final three are follow-ups.
+netfilter's option 80 and reports the peer's nonce size. Patch 10 adds
+34 parameterized wire and identity checks to the KUnit suite. It changes
+only `net/ipv6/ilnp_test.c`. Run the [T02 check](../../../nix/README.md#wire-and-identity-tests)
+to exercise the suite on both endpoints of a C handover.
+Patch 11 adds 28 socket cases to the C selftest and checks the exact
+negotiated flag during migration. The [T03 check](../../../nix/README.md#socket-contract-tests)
+runs each case in a fresh pair of namespaces and verifies the controls
+on stock, disabled and enabled kernels.
 
 [series.nix](../../../nix/kernel/series.nix) checks each mail header against
 the corresponding commit and each patch against [SHA256SUMS](SHA256SUMS).

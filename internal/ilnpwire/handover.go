@@ -84,9 +84,10 @@ type exchange struct {
 
 type proof struct {
 	Evidence
-	nonces    [2][]byte
-	flows     map[uint16]*flow
-	exchanges []exchange
+	initialLink int
+	nonces      [2][]byte
+	flows       map[uint16]*flow
+	exchanges   []exchange
 }
 
 const basePrefix uint64 = 0x20010db800100000
@@ -142,7 +143,7 @@ func (v *proof) observe(p Packet, side, link int) error {
 	}
 	f := v.flows[port]
 	if f == nil {
-		if side != 0 || tcp[13]&18 != 2 || link != 0 {
+		if side != 0 || tcp[13]&18 != 2 || link != v.initialLink {
 			return fmt.Errorf("missing client SYN")
 		}
 		f = &flow{client: client}
@@ -152,7 +153,7 @@ func (v *proof) observe(p Packet, side, link int) error {
 	if client != f.client {
 		return fmt.Errorf("changed client port")
 	}
-	if tcp[13]&2 != 0 && (link != 0 || (tcp[13]&16 != 0) != (side == 1) ||
+	if tcp[13]&2 != 0 && (link != v.initialLink || (tcp[13]&16 != 0) != (side == 1) ||
 		(side == 1 && binary.BigEndian.Uint32(tcp[8:]) != f.sides[0].isn+1)) {
 		return fmt.Errorf("unexpected handshake")
 	}
@@ -225,20 +226,39 @@ func (v *proof) match(want []Expectation) error {
 // Verify compares complete Ethernet captures. Only the hop limit changes
 // during forwarding. Packet multiplicity includes retransmissions.
 func Verify(fixed io.Reader, access [4]io.Reader, want []Expectation, nonceSize int) (Evidence, error) {
-	v := proof{flows: make(map[uint16]*flow)}
+	return VerifyFrom(fixed, access, want, nonceSize, 0)
+}
+
+// VerifyFrom requires both directions of every handshake on the declared
+// initial link. The input schedule supplies it independently of the captures.
+func VerifyFrom(fixed io.Reader, access [4]io.Reader, want []Expectation, nonceSize, initialLink int) (Evidence, error) {
+	v := proof{initialLink: initialLink, flows: make(map[uint16]*flow)}
+	err := v.verify(fixed, access, want, nonceSize, nil)
+	return v.Evidence, err
+}
+
+func (v *proof) verify(fixed io.Reader, access [4]io.Reader, want []Expectation, nonceSize int, journal *dropJournal) error {
+	if v.initialLink < 0 || v.initialLink >= len(access) {
+		return fmt.Errorf("invalid initial link %d", v.initialLink)
+	}
 	counts := make(map[string]int)
 	for i, r := range access {
 		err := walk(r, func(p Packet, ip []byte) error {
-			_, link, err := directionOf(p)
+			side, link, err := directionOf(p)
 			if err != nil || link != i {
 				return fmt.Errorf("unexpected path on r%d", i)
+			}
+			if journal != nil && side == 0 {
+				if dropped, err := journal.consume(i, ip); err != nil || dropped {
+					return err
+				}
 			}
 			ip[7] = 0
 			counts[string(ip)]++
 			return nil
 		})
 		if err != nil {
-			return v.Evidence, err
+			return err
 		}
 	}
 	err := walk(fixed, func(p Packet, ip []byte) error {
@@ -249,6 +269,11 @@ func Verify(fixed io.Reader, access [4]io.Reader, want []Expectation, nonceSize 
 		if len(p.Nonce) != nonceSize {
 			return fmt.Errorf("unexpected nonce size")
 		}
+		if journal != nil && side == 1 {
+			if dropped, err := journal.consume(len(access), ip); err != nil || dropped {
+				return err
+			}
+		}
 		ip[7] = 0
 		if counts[string(ip)] == 0 {
 			return fmt.Errorf("missing access packet")
@@ -257,13 +282,19 @@ func Verify(fixed io.Reader, access [4]io.Reader, want []Expectation, nonceSize 
 		return v.observe(p, side, link)
 	})
 	if err != nil {
-		return v.Evidence, err
+		return err
+	}
+	if journal != nil {
+		for _, pending := range journal.pending {
+			if len(pending) != 0 {
+				return fmt.Errorf("unused event %q", pending[0].ID)
+			}
+		}
 	}
 	for _, count := range counts {
 		if count != 0 {
-			return v.Evidence, fmt.Errorf("missing fixed packet")
+			return fmt.Errorf("missing fixed packet")
 		}
 	}
-	err = v.match(want)
-	return v.Evidence, err
+	return v.match(want)
 }

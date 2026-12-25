@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -108,8 +109,6 @@ func handler() dnstest.Handler {
 	}
 }
 
-// outcome is a fake strict attempt's result. size, when set, is the nonce
-// size the kernel reports instead of the one requested.
 // outcome is how a candidate answers. Zero sizes mean the size dialled.
 type outcome struct {
 	err            error
@@ -119,10 +118,6 @@ type outcome struct {
 func TestDialContext(t *testing.T) {
 	dns := dnstest.NewServer(t, handler())
 	r := &resolver.Resolver{Config: &resolver.Config{Servers: []string{dns.Addr}, Search: []string{"ilnp.test."}, Ndots: 1, Timeout: 2 * time.Second, Attempts: 1}}
-	viaDNS := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, network, dns.Addr)
-	}}
 
 	// The fallback's connections land here.
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -142,6 +137,14 @@ func TestDialContext(t *testing.T) {
 	port := l.Addr().(*net.TCPAddr).Port
 
 	refused := errors.New("connection refused")
+	bothRefused := func(err error) bool {
+		var joined interface{ Unwrap() []error }
+		if !errors.As(err, &joined) || len(joined.Unwrap()) != 2 {
+			return false
+		}
+		causes := joined.Unwrap()
+		return errors.Is(causes[0], refused) && errors.Is(causes[1], refused)
+	}
 	is := func(target error) func(error) bool {
 		return func(err error) bool { return errors.Is(err, target) }
 	}
@@ -156,7 +159,8 @@ func TestDialContext(t *testing.T) {
 	// A lookup failure that is not a negative answer must not fall back.
 	serverFailure := func(err error) bool {
 		var d *net.DNSError
-		return errors.As(err, &d) && !d.IsNotFound && !errors.Is(err, ErrNotILNP)
+		return errors.As(err, &d) && d.Name == "broken.ilnp.test" && d.IsTemporary &&
+			!d.IsTimeout && !d.IsNotFound && !errors.Is(err, ErrNotILNP)
 	}
 	// An IP literal is rejected before any lookup.
 	literal := func(err error) bool {
@@ -169,17 +173,17 @@ func TestDialContext(t *testing.T) {
 	anyErr := func(err error) bool { return err != nil }
 
 	for _, tc := range []struct {
-		description string
-		network     string
-		host        string
-		service     string
-		nonceSize   int
-		peerSize    int
-		timeout     time.Duration
-		fallback    bool
-		outcomes    map[string]outcome
-		attempts    []string
-		port        int
+		id, class, description string
+		network                string
+		host                   string
+		service                string
+		nonceSize              int
+		peerSize               int
+		timeout                time.Duration
+		fallback               bool
+		outcomes               map[string]outcome
+		attempts               []string
+		port                   int
 		// expected is nil when the dial must succeed.
 		expected    func(error) bool
 		viaFallback bool
@@ -188,14 +192,14 @@ func TestDialContext(t *testing.T) {
 		{description: "4-byte nonce", host: "node.ilnp.test", nonceSize: 4, attempts: []string{n10 + "/4"}},
 		{description: "tcp6 network", network: "tcp6", host: "node.ilnp.test", attempts: []string{n10 + "/12"}},
 		{description: "trailing dot", host: "node.ilnp.test.", attempts: []string{n10 + "/12"}},
-		{description: "next candidate after a refusal", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {err: refused}},
+		{id: "GO-001/nid", class: "positive", description: "next candidate after a refusal", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {err: refused}},
 			attempts: []string{n10 + "/12", n20 + "/12"}},
-		{description: "all refused never falls back", host: "node.ilnp.test", fallback: true,
+		{id: "GO-002/refused", class: "negative", description: "all refused never falls back", host: "node.ilnp.test", fallback: true,
 			outcomes: map[string]outcome{n10: {err: refused}, n20: {err: refused}},
-			attempts: []string{n10 + "/12", n20 + "/12"}, expected: is(refused)},
+			attempts: []string{n10 + "/12", n20 + "/12"}, expected: bothRefused},
 		{description: "wrong nonce size moves on", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {size: 4}},
 			attempts: []string{n10 + "/12", n20 + "/12"}},
-		{description: "wrong nonce size everywhere", host: "node.ilnp.test",
+		{id: "GO-002/size", class: "negative", description: "wrong nonce size everywhere", host: "node.ilnp.test",
 			outcomes: map[string]outcome{n10: {size: 4}, n20: {size: 4}},
 			attempts: []string{n10 + "/12", n20 + "/12"}, expected: is(ErrNotNegotiated)},
 		{description: "peer nonce of the other length accepted by default", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {peerSize: 4}},
@@ -208,22 +212,28 @@ func TestDialContext(t *testing.T) {
 			attempts: []string{n10 + "/12", n20 + "/12"}, expected: is(ErrNotNegotiated)},
 		{description: "not negotiated", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {err: ErrNotNegotiated}, n20: {err: ErrNotNegotiated}},
 			attempts: []string{n10 + "/12", n20 + "/12"}, expected: is(ErrNotNegotiated)},
-		{description: "kernel without ILNP stops", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {err: ErrUnsupported}},
-			attempts: []string{n10 + "/12"}, expected: is(errors.ErrUnsupported)},
-		{description: "kernel without ILNP falls back", host: "node.ilnp.test", fallback: true,
+		{id: "GO-003/unsupported-default", class: "negative", description: "kernel without ILNP stops", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {err: ErrUnsupported}},
+			attempts: []string{n10 + "/12"}, expected: func(err error) bool {
+				return errors.Is(err, ErrUnsupported) && errors.Is(err, errors.ErrUnsupported)
+			}},
+		{id: "GO-003/unsupported-fallback", class: "corner", description: "kernel without ILNP falls back", host: "node.ilnp.test", fallback: true,
 			outcomes: map[string]outcome{n10: {err: ErrUnsupported}}, attempts: []string{n10 + "/12"}, viaFallback: true},
-		{description: "LP targets in preference order", host: "mobile.ilnp.test", outcomes: map[string]outcome{m10: {err: refused}},
+		{id: "GO-001/lp", class: "positive", description: "LP targets in preference order", host: "mobile.ilnp.test", outcomes: map[string]outcome{m10: {err: refused}},
 			attempts: []string{m10 + "/12", m20 + "/12"}},
 		{description: "named port", host: "node.ilnp.test", service: "https", port: 443, attempts: []string{n10 + "/12"}},
 		{description: "IPv4 literal", host: "127.0.0.1", expected: literal},
 		{description: "IPv6 literal", host: n10, expected: literal},
 		{description: "IP literal falls back", host: "127.0.0.1", fallback: true, viaFallback: true},
+		{id: "GO-003/negative-DNS-default", class: "negative", description: "NODATA without fallback",
+			host: "web.ilnp.test", expected: is(ErrNotILNP)},
+		{id: "GO-003/negative-DNS-fallback", class: "corner", description: "NODATA with explicit fallback",
+			host: "web.ilnp.test", fallback: true, viaFallback: true},
 		{description: "AAAA only", host: "plain.ilnp.test", expected: is(ErrNotILNP)},
 		{description: "AAAA only falls back with the name", host: "plain.ilnp.test", fallback: true, viaFallback: true},
 		{description: "no such host", host: "absent.ilnp.test", expected: is(ErrNotILNP)},
 		{description: "L32 only", host: "v4.ilnp.test", expected: is(ErrNotILNP)},
 		{description: "NID without locators", host: "noloc.ilnp.test", expected: is(ErrNotILNP)},
-		{description: "server failure never falls back", host: "broken.ilnp.test", fallback: true, expected: serverFailure},
+		{id: "GO-004", class: "negative", description: "server failure never falls back", host: "broken.ilnp.test", fallback: true, expected: serverFailure},
 		{description: "server failure is not hidden by a NODATA search name", host: "broken.ilnp.test", expected: serverFailure},
 		{description: "lookup out of time", host: "node.ilnp.test", fallback: true, timeout: time.Nanosecond, expected: timeout},
 		{description: "nonce size 8", host: "node.ilnp.test", nonceSize: 8, expected: anyErr},
@@ -235,21 +245,47 @@ func TestDialContext(t *testing.T) {
 		{description: "missing port", host: "node.ilnp.test", service: "-", expected: addrError},
 		{description: "port out of range", host: "node.ilnp.test", service: "65536", expected: anyErr},
 	} {
-		t.Run(tc.description, func(t *testing.T) {
+		name := tc.id
+		if name == "" {
+			name = tc.description
+		}
+		t.Run(name, func(t *testing.T) {
+			if tc.id != "" {
+				t.Logf("%s (%s), expected attempts %v, fallback %t", tc.description, tc.class, tc.attempts, tc.viaFallback)
+			}
 			var (
-				mu       sync.Mutex
-				attempts []string
+				mu        sync.Mutex
+				attempts  []string
+				deadlines []time.Time
+				ordinary  []string
 			)
 			d := &Dialer{Resolver: r, NonceSize: tc.nonceSize, PeerNonceSize: tc.peerSize, Timeout: tc.timeout}
+			var fallbackDNS *dnstest.Server
 			if tc.fallback {
-				d.Fallback = &net.Dialer{Resolver: viaDNS}
+				fallbackDNS = dns
+				if tc.id != "" {
+					// Only the original hostname resolves on the ordinary path.
+					fallbackDNS = dnstest.NewServer(t, dnstest.Zone([]dnsmessage.Resource{loopbackRR(tc.host + ".")}))
+				}
+				viaDNS := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+					var nd net.Dialer
+					return nd.DialContext(ctx, network, fallbackDNS.Addr)
+				}}
+				d.Fallback = &net.Dialer{Resolver: viaDNS, ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
+					mu.Lock()
+					defer mu.Unlock()
+					ordinary = append(ordinary, address)
+					return nil
+				}}
 			}
 			want := tc.port
 			if want == 0 {
 				want = port
 			}
-			d.dial = func(_ context.Context, addr netip.AddrPort, size int) (net.Conn, Info, error) {
+			d.dial = func(ctx context.Context, addr netip.AddrPort, size int) (net.Conn, Info, error) {
 				mu.Lock()
+				deadline, _ := ctx.Deadline()
+				deadlines = append(deadlines, deadline)
 				attempts = append(attempts, fmt.Sprintf("%v/%d", addr.Addr(), size))
 				mu.Unlock()
 				if int(addr.Port()) != want {
@@ -282,9 +318,32 @@ func TestDialContext(t *testing.T) {
 			default:
 				address = net.JoinHostPort(tc.host, tc.service)
 			}
-			c, err := d.DialContext(context.Background(), network, address)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			c, err := d.DialContext(ctx, network, address)
 			if c != nil {
 				t.Cleanup(func() { _ = c.Close() })
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if tc.id != "" {
+				t.Logf("strict attempts %v, ordinary attempts %v, error %v", attempts, ordinary, err)
+				var wantOrdinary []string
+				if tc.viaFallback {
+					wantOrdinary = []string{l.Addr().String()}
+				}
+				if !slices.Equal(ordinary, wantOrdinary) {
+					t.Errorf("ordinary dials %v, expected %v", ordinary, wantOrdinary)
+				}
+				if fallbackDNS != nil && (fallbackDNS.Queries() > 0) != tc.viaFallback {
+					t.Errorf("ordinary DNS queries %d, expected fallback %t", fallbackDNS.Queries(), tc.viaFallback)
+				}
+				if len(tc.attempts) == 2 {
+					end, _ := ctx.Deadline()
+					if len(deadlines) != 2 || deadlines[0].IsZero() || !deadlines[0].Before(end) || !deadlines[1].Equal(end) {
+						t.Fatalf("attempt deadlines %v, expected first share then parent deadline %v", deadlines, end)
+					}
+				}
 			}
 			if tc.expected == nil && err != nil {
 				t.Fatalf("DialContext: %v", err)

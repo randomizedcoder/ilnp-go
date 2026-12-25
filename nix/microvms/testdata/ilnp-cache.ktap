@@ -1,0 +1,17 @@
+[    5.580026] KTAP version 1
+[    5.580027] 1..1
+[    5.580408]     KTAP version 1
+[    5.580410]     # Subtest: ilnp-cache
+[    5.580412]     # module: ipv6
+[    5.580426]     1..5
+[    5.580867] faux_driver regulatory: Direct firmware load for regulatory.db failed with error -2
+[    5.580903] cfg80211: failed to load regulatory.db
+[    5.595107] kunit_try_catch (59) used greatest stack depth: 27192 bytes left
+[    5.597697]     ok 1 ilnp_test_reordering
+[    5.609023]     ok 2 ilnp_test_ack
+[    5.610467]     ok 3 ilnp_test_wire
+[    5.624032]     ok 4 ilnp_test_isolation
+[    5.635469]     ok 5 ilnp_test_limit
+[    5.635486] # ilnp-cache: pass:5 fail:0 skip:0 total:5
+[    5.635497] # Totals: pass:5 fail:0 skip:0 total:5
+[    5.635519] ok 1 ilnp-cache

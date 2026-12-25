@@ -5,6 +5,7 @@
   stock,
   enabled,
   disabled,
+  contract ? false,
 }:
 let
   variants = { inherit stock enabled disabled; };
@@ -18,7 +19,7 @@ let
     }
   );
 in
-pkgs.runCommand "ilnp-handover-kvm"
+pkgs.runCommand (if contract then "ilnp-contract-kvm" else "ilnp-handover-kvm")
   {
     requiredSystemFeatures = [ "kvm" ];
     nativeBuildInputs = [ handover ];
@@ -39,5 +40,18 @@ pkgs.runCommand "ilnp-handover-kvm"
       sed '/CONFIG_IPV6_ILNP/d' "$out/$variant.config" | diff -u "$out/stock.config" -
     done
     test-handover-vm --mode ipv6 --artifacts "$out/ipv6"
-    test-handover-vm --mode ilnp --artifacts "$out/ilnp"
+    ${
+      if contract then
+        ''
+          cp ${../../docs/linux-ilnp-testing-implementation-plan.md} "$out/plan.md"
+          for mode in abi disabled strict-errors c-handover; do
+            test-handover-vm --mode "$mode" --nonce 12 --artifacts "$out/$mode"
+          done
+          ${pkgs.python3}/bin/python3 ${./.}/contract.py "$out"
+        ''
+      else
+        ''
+          test-handover-vm --mode ilnp --artifacts "$out/ilnp"
+        ''
+    }
   ''

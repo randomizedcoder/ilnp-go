@@ -1,6 +1,7 @@
 package ilnpv6
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -126,4 +127,32 @@ func ExampleChecksum() {
 	// Output:
 	// ipv6: same on both links: false
 	// ilnp: same on both links: true
+}
+
+func TestLocatorChangeChecksums(t *testing.T) {
+	for _, tt := range []struct {
+		id, description, fixture string
+		src, dst                 netip.Addr
+	}{
+		{"NID-001/local", "change local locator", "lu-local", addrC0, addrS},
+		{"NID-001/peer", "change peer locator", "lu-peer", addrC1, netip.MustParseAddr("2001:db8:1140:1001:14:4fff:ff20:ee64")},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			t.Logf("positive: %s, %v -> %v, expect stable SYN checksum and new LU checksum", tt.description, tt.src, tt.dst)
+			syn := ilnpSYN(t, "link1")
+			for _, pair := range [][2]netip.Addr{{addrC1, addrS}, {tt.src, tt.dst}} {
+				if err := VerifyChecksum(ChecksumILNP, pair[0], pair[1], ProtoTCP, syn); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old := advMsg(t)
+			if err := VerifyChecksum(ChecksumIPv6, tt.src, tt.dst, ProtoICMPv6, old); !errors.Is(err, ErrChecksum) {
+				t.Fatalf("old LU checksum after move: got %v, want ErrChecksum", err)
+			}
+			got, err := advOne.Marshal(tt.src, tt.dst)
+			if want := payloadAt(t, tt.fixture, 0); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("changed LU=%x, %v, want %x", got, err, want)
+			}
+		})
+	}
 }

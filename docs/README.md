@@ -10,4 +10,10 @@
   build revisions, blockers and test evidence.
 - [ilnp-handover-test.md](ilnp-handover-test.md) — Phase D test design for
   one TCP connection across four links, using Nix VMs.
+- [ILNPv6 testing design](linux-ilnp-testing-design.md) — table-driven kernel,
+  Go and socket tests, mobility scenarios, evidence and endurance runs.
+- [Testing implementation plan](linux-ilnp-testing-implementation-plan.md) —
+  phases, prerequisites, individual test inputs and expected outcomes.
+- [Testing implementation status](linux-ilnp-testing-implementation-status.md) —
+  task progress, variant results, findings and verification evidence.
 - [rfc/](rfc/README.md) — all nine ILNP RFCs in searchable plain text.

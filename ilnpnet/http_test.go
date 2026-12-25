@@ -35,13 +35,19 @@ func certFor(t *testing.T, names ...string) (tls.Certificate, *x509.CertPool) {
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: names[0]},
-		DNSNames:              names,
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		IsCA:                  true,
+	}
+	for _, name := range names {
+		if ip := net.ParseIP(name); ip != nil {
+			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+		} else {
+			tmpl.DNSNames = append(tmpl.DNSNames, name)
+		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -73,8 +79,8 @@ func TestHTTPTransport(t *testing.T) {
 		sniNames []string
 	)
 	for _, tc := range []struct {
-		description string
-		host        string
+		id, class, description string
+		host                   string
 		// certNames are the names the server's certificate covers.
 		certNames []string
 		fallback  bool
@@ -83,13 +89,13 @@ func TestHTTPTransport(t *testing.T) {
 		expected func(error) bool
 	}{
 		{
-			description: "ILNP connection verifies the hostname, not the I-LV",
-			host:        "node.ilnp.test", certNames: []string{"node.ilnp.test"},
+			id: "GO-005/correct", class: "positive", description: "ILNP connection verifies the hostname, not the I-LV",
+			host: "node.ilnp.test", certNames: []string{"node.ilnp.test"},
 			attempts: []string{n10},
 		},
 		{
-			description: "ILNP connection rejects a certificate for another name",
-			host:        "node.ilnp.test", certNames: []string{"other.ilnp.test"},
+			id: "GO-005/wrong-name", class: "negative", description: "ILNP connection rejects a certificate for another name",
+			host: "node.ilnp.test", certNames: []string{"other.ilnp.test"},
 			attempts: []string{n10},
 			expected: func(err error) bool {
 				var h x509.HostnameError
@@ -97,8 +103,8 @@ func TestHTTPTransport(t *testing.T) {
 			},
 		},
 		{
-			description: "certificate for the I-LV address alone is rejected",
-			host:        "node.ilnp.test", certNames: []string{n10},
+			id: "GO-005/address-only", class: "negative", description: "certificate for the I-LV address alone is rejected",
+			host: "node.ilnp.test", certNames: []string{n10},
 			attempts: []string{n10},
 			expected: func(err error) bool {
 				var h x509.HostnameError
@@ -125,7 +131,14 @@ func TestHTTPTransport(t *testing.T) {
 			expected: func(err error) bool { return errors.Is(err, ErrNotILNP) },
 		},
 	} {
-		t.Run(tc.description, func(t *testing.T) {
+		name := tc.id
+		if name == "" {
+			name = tc.description
+		}
+		t.Run(name, func(t *testing.T) {
+			if tc.id != "" {
+				t.Logf("%s (%s), expected SNI %q, HTTP success %t", tc.description, tc.class, tc.host, tc.expected == nil)
+			}
 			mu.Lock()
 			hosts, sniNames = nil, nil
 			mu.Unlock()
@@ -199,6 +212,12 @@ func TestHTTPTransport(t *testing.T) {
 				if n != tc.host {
 					t.Fatalf("SNI %q, expected %q", n, tc.host)
 				}
+			}
+			if tc.id != "" && len(sniNames) != 1 {
+				t.Fatalf("expected one handshake, got SNI %v", sniNames)
+			}
+			if tc.expected != nil && len(hosts) != 0 {
+				t.Fatalf("HTTP reached handler after a rejected connection: %v", hosts)
 			}
 			if tc.expected == nil {
 				if len(sniNames) == 0 {

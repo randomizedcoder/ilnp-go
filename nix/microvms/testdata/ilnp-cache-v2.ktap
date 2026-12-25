@@ -1,0 +1,102 @@
+[    1.993199] KTAP version 1
+[    1.993200] 1..1
+[    1.993307]     KTAP version 1
+[    1.993308]     # Subtest: ilnp-cache
+[    1.993309]     # module: ipv6
+[    1.993310]     1..9
+[    1.993325] faux_driver regulatory: Direct firmware load for regulatory.db failed with error -2
+[    1.993327] cfg80211: failed to load regulatory.db
+[    2.009661] kunit_try_catch (61) used greatest stack depth: 13760 bytes left
+[    2.011445]     ok 1 ilnp_test_reordering
+[    2.012068] kunit_try_catch (63) used greatest stack depth: 13680 bytes left
+[    2.015286]     ok 2 ilnp_test_ack
+[    2.015319]     ok 3 ilnp_test_wire
+[    2.017346]     ok 4 ilnp_test_isolation
+[    2.018832]     ok 5 ilnp_test_limit
+[    2.018835]         KTAP version 1
+[    2.018835]         # Subtest: ilnp_test_nonce
+[    2.018844]     # ilnp_test_nonce: WIRE-001/4 Short TCP nonce
+[    2.018856]         ok 1 WIRE-001/4
+[    2.018864]     # ilnp_test_nonce: WIRE-001/12 Long TCP nonce
+[    2.018881]         ok 2 WIRE-001/12
+[    2.018882]     # ilnp_test_nonce: pass:2 fail:0 skip:0 total:2
+[    2.018884]     ok 6 ilnp_test_nonce
+[    2.018886]         KTAP version 1
+[    2.018886]         # Subtest: ilnp_test_update
+[    2.018897]     # ilnp_test_update: WIRE-003/0 Empty list
+[    2.018909]         ok 1 WIRE-003/0
+[    2.018917]     # ilnp_test_update: WIRE-003/1 Minimum list
+[    2.018931]         ok 2 WIRE-003/1
+[    2.018978]     # ilnp_test_update: WIRE-003/2 Two locators
+[    2.019019]         ok 3 WIRE-003/2
+[    2.019036]     # ilnp_test_update: WIRE-004/3 One below limit
+[    2.019051]         ok 4 WIRE-004/3
+[    2.019061]     # ilnp_test_update: WIRE-004/4 Full list
+[    2.019081]         ok 5 WIRE-004/4
+[    2.019089]     # ilnp_test_update: WIRE-004/5 Over limit
+[    2.019103]         ok 6 WIRE-004/5
+[    2.019136]     # ilnp_test_update: WIRE-006/55 One byte short
+[    2.019160]         ok 7 WIRE-006/55
+[    2.019183]     # ilnp_test_update: WIRE-006/56 Exact fit
+[    2.019202]         ok 8 WIRE-006/56
+[    2.019213]     # ilnp_test_update: WIRE-006/57 One spare byte
+[    2.019225]         ok 9 WIRE-006/57
+[    2.019232]     # ilnp_test_update: WIRE-007/preference-0 Minimum preference
+[    2.019261]         ok 10 WIRE-007/preference-0
+[    2.019288]     # ilnp_test_update: WIRE-007/preference-1 Low preference
+[    2.019309]         ok 11 WIRE-007/preference-1
+[    2.019320]     # ilnp_test_update: WIRE-007/preference-65534 High preference
+[    2.019336]         ok 12 WIRE-007/preference-65534
+[    2.019376]     # ilnp_test_update: WIRE-007/preference-65535 Maximum preference
+[    2.019393]         ok 13 WIRE-007/preference-65535
+[    2.019401]     # ilnp_test_update: WIRE-007/lifetime-0 Withdrawal
+[    2.019412]         ok 14 WIRE-007/lifetime-0
+[    2.019424]     # ilnp_test_update: WIRE-007/lifetime-1 One second
+[    2.019435]         ok 15 WIRE-007/lifetime-1
+[    2.019446]     # ilnp_test_update: WIRE-007/lifetime-65534 High lifetime
+[    2.019458]         ok 16 WIRE-007/lifetime-65534
+[    2.019494]     # ilnp_test_update: WIRE-007/lifetime-65535 Maximum lifetime
+[    2.069443]         ok 17 WIRE-007/lifetime-65535
+[    2.069471]     # ilnp_test_update: WIRE-008/0 Missing operation
+[    2.069487]         ok 18 WIRE-008/0
+[    2.069494]     # ilnp_test_update: WIRE-008/1 Advertisement
+[    2.074594]         ok 19 WIRE-008/1
+[    2.074604]     # ilnp_test_update: WIRE-008/2 Acknowledgment
+[    2.074616]         ok 20 WIRE-008/2
+[    2.074623]     # ilnp_test_update: WIRE-008/3 Unknown operation
+[    2.074635]         ok 21 WIRE-008/3
+[    2.074642]     # ilnp_test_update: WIRE-008/255 Last operation
+[    2.074667]         ok 22 WIRE-008/255
+[    2.074675]     # ilnp_test_update: WIRE-009/valid Valid body
+[    2.074686]         ok 23 WIRE-009/valid
+[    2.074693]     # ilnp_test_update: WIRE-009/short Truncated body
+[    2.074709]         ok 24 WIRE-009/short
+[    2.074716]     # ilnp_test_update: WIRE-009/sum Incorrect sum
+[    2.074728]         ok 25 WIRE-009/sum
+[    2.074735]     # ilnp_test_update: WIRE-010/write Clear reserved bits
+[    2.074746]         ok 26 WIRE-010/write
+[    2.074753]     # ilnp_test_update: WIRE-010/read Ignore reserved bits
+[    2.074765]         ok 27 WIRE-010/read
+[    2.074766]     # ilnp_test_update: pass:27 fail:0 skip:0 total:27
+[    2.074768]     ok 7 ilnp_test_update
+[    2.074769]         KTAP version 1
+[    2.074770]         # Subtest: ilnp_test_locator_sum
+[    2.074776]     # ilnp_test_locator_sum: NID-001/local Change source locator
+[    2.074801]         ok 1 NID-001/local
+[    2.074812]     # ilnp_test_locator_sum: NID-001/peer Change destination locator
+[    2.074825]         ok 2 NID-001/peer
+[    2.074826]     # ilnp_test_locator_sum: pass:2 fail:0 skip:0 total:2
+[    2.074827]     ok 8 ilnp_test_locator_sum
+[    2.074828]         KTAP version 1
+[    2.074829]         # Subtest: ilnp_test_path_change
+[    2.075123]     # ilnp_test_path_change: NID-002/local Reject local identifier change
+[    2.075219]         ok 1 NID-002/local
+[    2.075430]     # ilnp_test_path_change: NID-002/peer Reject peer identifier change
+[    2.075454]         ok 2 NID-002/peer
+[    2.075671]     # ilnp_test_path_change: NID-003 Publish peer locator
+[    2.113062]         ok 3 NID-003
+[    2.113068]     # ilnp_test_path_change: pass:3 fail:0 skip:0 total:3
+[    2.113070]     ok 9 ilnp_test_path_change
+[    2.113072] # ilnp-cache: pass:9 fail:0 skip:0 total:9
+[    2.113074] # Totals: pass:39 fail:0 skip:0 total:39
+[    2.113076] ok 1 ilnp-cache

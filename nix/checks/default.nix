@@ -21,6 +21,10 @@ let
     '';
 in
 {
+  handover-runner = mkRepoCheck "handover-runner" [ pkgs.python3 ] ''
+    python3 -B -m unittest discover -s nix/microvms -v
+  '';
+
   gofmt = mkGoCheck {
     name = "gofmt";
     script = ''

@@ -44,10 +44,10 @@ def nonce_opts(nonce, nh=None):
     return IPv6ExtHdrDestOpt(nh=nh, options=[opt])
 
 
-def locator_update(operation, entries):
+def locator_update(operation, entries, reserved=0):
     """RFC 6743 section 2 body after the checksum: count, operation, reserved,
     then a 64-bit locator, 16-bit preference and 16-bit lifetime per entry."""
-    body = bytes([len(entries), operation, 0, 0])
+    body = bytes([len(entries), operation]) + reserved.to_bytes(2, "big")
     for locator, pref, lifetime in entries:
         body += bytes.fromhex(locator) + pref.to_bytes(2, "big") + lifetime.to_bytes(2, "big")
     return ICMPv6Unknown(type=156, code=0, msgbody=body)
@@ -81,6 +81,26 @@ FIXTURES = [
     ("pkt-tcp-syn-ipv6-link0", "The same SYN as plain IPv6, full-address checksum",
      IPv6(src=C0, dst=S) / syn()),
 ]
+
+# Use the same C1 -> S pseudo-header even for reserved operations. This
+# isolates the parser's structural decision from checksum verification.
+entry = ("20010db800100001", 10, 60)
+for count in (0, 1, 2, 3, 4, 5, 254, 255):
+    entries = [(f"20010db80010{i:04x}", 10, 60) for i in range(1, count + 1)]
+    FIXTURES.append((f"lu-count-{count}", f"LU with {count} distinct prefixes",
+                     IPv6(src=C1, dst=S) / locator_update(1, entries)))
+for value in (0, 1, 65534, 65535):
+    for field, pref, lifetime in (("preference", value, 60), ("lifetime", 10, value)):
+        FIXTURES.append((f"lu-{field}-{value}", f"LU {field} = {value}",
+                         IPv6(src=C1, dst=S) / locator_update(1, [(entry[0], pref, lifetime)])))
+for op in (0, 1, 2, 3, 255):
+    FIXTURES.append((f"lu-op-{op}", f"LU operation {op}",
+                     IPv6(src=C1, dst=S) / locator_update(op, [entry])))
+FIXTURES.append(("lu-reserved", "LU with nonzero reserved bits",
+                 IPv6(src=C1, dst=S) / locator_update(1, [entry], 0x1234)))
+for side, src, dst in (("local", C0, S), ("peer", C1, "2001:db8:1140:1001:14:4fff:ff20:ee64")):
+    FIXTURES.append((f"lu-{side}", f"LU after changing the {side} locator",
+                     IPv6(src=src, dst=dst) / locator_update(1, [entry])))
 
 
 def render():

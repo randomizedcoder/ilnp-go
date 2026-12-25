@@ -1,4 +1,8 @@
-{ pkgs, kernel }:
+{
+  pkgs,
+  kernel,
+  development ? null,
+}:
 let
   reference = import ../kernel/reference.nix { inherit pkgs; };
   init =
@@ -27,6 +31,9 @@ let
         echo 'hosts: files' > /etc/nsswitch.conf
         echo '2001-db8-1140-1000.14+4fff+ff20+ee64 ilnp-server' > /etc/hosts
       ''}
+      ${pkgs.lib.optionalString (development != null && role != "router") ''
+        ln -s ${development.probe} /ilnp_tcp
+      ''}
       ip link set lo up
       exec ${pkgs.python3}/bin/python3 -u ${./guest.py} ${pkgs.lib.removePrefix "reference-" role}
     '';
@@ -50,6 +57,9 @@ pkgs.writeShellApplication {
     pkgs.tcpdump
   ];
   text = ''
+    ${pkgs.lib.optionalString (development != null) ''
+      export ILNP_DEV_KERNEL=${development.kernel}/bzImage
+    ''}
     exec python3 ${./runner.py} ${kernel}/bzImage ${image "router"}/initrd ${image "client"}/initrd ${image "server"}/initrd \
       ${reference}/bzImage ${image "reference-client"}/initrd ${image "reference-server"}/initrd "$@"
   '';

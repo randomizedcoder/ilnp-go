@@ -103,3 +103,33 @@ reported a kernel panic while awaiting its first preferred address on c0.
 Neither probe reached its first exchange. The available captures cover
 setup only, so there is no wire compatibility verdict. This experiment
 uses the shipped binaries and does not establish a source rebuild.
+
+### Development kernel and C probe
+
+For a local Linux worktree with the ILNP changes committed, set
+`LINUX` to its absolute path and run from the ilnp-go root. This builds a
+temporary diff from v7.4, compiles the C network selftest with the same
+tree's experimental socket options, and boots the patched endpoints
+against the stock router. Use a clean worktree to keep the probe and kernel
+on the same revision.
+
+```sh
+export LINUX
+base=$(jq -r .linux.rev upstream/pins.json)
+git -C "$LINUX" diff "$base" HEAD > /tmp/ilnp-development.patch
+runner=$(nix build --impure --no-link --print-out-paths --expr '
+  let f = builtins.getFlake ("path:" + toString ./.);
+  in import ./nix/kernel/development.nix {
+    pkgs = f.inputs.nixpkgs.legacyPackages.x86_64-linux;
+    linux = /. + (builtins.getEnv "LINUX");
+    patch = /tmp/ilnp-development.patch;
+  }')
+"$runner/bin/test-handover-vm" --mode c --nonce 4
+"$runner/bin/test-handover-vm" --mode c --nonce 12
+```
+
+Run `nix run path:.#ilnp-trace < "$capture"` on each run's r0.pcap
+and rs.pcap. The reader checks complete Ethernet records, validates the
+ILNP checksums and compares the handshake and directional nonces. It
+reports payload byte counts including retransmissions. It does not yet
+reassemble TCP sequence ranges or establish a handover verdict.

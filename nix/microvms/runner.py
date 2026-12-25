@@ -84,7 +84,7 @@ class Guest:
         self.ip("link", "set", dev, "up")
 
 
-def control(router, client, server, out, reference=None):
+def control(router, client, server, out, reference=None, strict=None):
     for guest in (router, client, server):
         guest.call("setup", *[(dev, mac) for dev, _, mac in interfaces(guest.role)])
     for dev, _, _ in LINKS:
@@ -126,6 +126,18 @@ def control(router, client, server, out, reference=None):
             raise RuntimeError("wrong client path")
         if f"dev {r} " not in router.ip("-6", "route", "get", address):
             raise RuntimeError("wrong return path")
+        if strict:
+            if server.call("strict", SERVER, strict) != "listening":
+                raise RuntimeError("strict listener failed")
+            if client.call("strict", SERVER, strict) != "connected":
+                raise RuntimeError("strict handshake failed")
+            for _ in range(10):
+                marker = secrets.token_hex(16)
+                if client.call("marker", marker) != marker:
+                    raise RuntimeError("strict echo mismatch")
+            client.call("dial", address, SERVER, 9001)
+            echo(9001)
+            return
         if reference:
             if i == 0:
                 if client.call("reference", reference) != "ready":
@@ -160,12 +172,16 @@ def control(router, client, server, out, reference=None):
 
 def scenario(args, out, reference):
     print(f"Artifacts in {out}", flush=True)
-    result = {"mode": args.mode, "kernel": args.old_kernel if reference else args.kernel,
+    endpoint = args.old_kernel if reference else args.kernel
+    strict = args.nonce if args.mode == "c" else None
+    if strict:
+        endpoint = os.environ["ILNP_DEV_KERNEL"]
+    result = {"mode": args.mode, "kernel": endpoint, "nonce_size": strict,
               "experiment": reference, "pass": False}
     try:
         with ExitStack() as stack:
             tmp = stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
-            guests = [Guest(stack, role, args.kernel if not reference or role == "router" else args.old_kernel, image, tmp, out)
+            guests = [Guest(stack, role, args.kernel if role == "router" else endpoint, image, tmp, out)
                       for role, image in zip(ROLES, [args.images[0], *args.old_images] if reference else args.images)
                       if args.mode != "smoke" or role == "router"]
             for guest in guests:
@@ -177,7 +193,7 @@ def scenario(args, out, reference):
             if args.mode == "smoke":
                 guests[0].call("smoke")
             else:
-                control(*guests, out, reference)
+                control(*guests, out, reference, strict)
         for guest in guests:
             log = (out / f"{guest.role}.log").read_text(errors="replace")
             if any(word in log for word in ("Kernel panic", "BUG:", "WARNING:")):
@@ -202,7 +218,11 @@ def main():
     parser.add_argument("images", nargs=3)
     parser.add_argument("old_kernel")
     parser.add_argument("old_images", nargs=2)
-    parser.add_argument("--mode", choices=["ipv6", "smoke", "reference"], required=True)
+    modes = ["ipv6", "smoke", "reference"]
+    if "ILNP_DEV_KERNEL" in os.environ:
+        modes.append("c")
+    parser.add_argument("--mode", choices=modes, required=True)
+    parser.add_argument("--nonce", choices=["4", "12"], default="4")
     parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
     out = (args.artifacts or Path(tempfile.mkdtemp(prefix="handover-"))).resolve()

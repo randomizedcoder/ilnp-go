@@ -21,23 +21,23 @@ type Packet struct {
 	Locators            []Locator
 }
 
-var invalid = errors.New("invalid ILNPv6 packet")
+var errInvalid = errors.New("invalid ILNPv6 packet")
 
 // Decode accepts the lab's TCP or Locator Update profile. Check the nonce
 // against session state separately, after verifying the packet checksum.
 func Decode(b []byte) (Packet, error) {
 	if len(b) < 40 || b[0]>>4 != 6 || int(binary.BigEndian.Uint16(b[4:])) != len(b)-40 {
-		return Packet{}, invalid
+		return Packet{}, errInvalid
 	}
 	p := Packet{Source: [16]byte(b[8:24]), Destination: [16]byte(b[24:40])}
 	proto, b := b[6], b[40:]
 	for proto == 60 {
 		if len(b) < 2 {
-			return Packet{}, invalid
+			return Packet{}, errInvalid
 		}
 		n := 8 * (1 + int(b[1]))
 		if n > len(b) {
-			return Packet{}, invalid
+			return Packet{}, errInvalid
 		}
 		for opts := b[2:n]; len(opts) > 0; {
 			if opts[0] == 0 {
@@ -45,23 +45,23 @@ func Decode(b []byte) (Packet, error) {
 				continue
 			}
 			if len(opts) < 2 || int(opts[1])+2 > len(opts) {
-				return Packet{}, invalid
+				return Packet{}, errInvalid
 			}
 			size := int(opts[1]) + 2
 			switch opts[0] {
 			case 1:
 				for _, v := range opts[2:size] {
 					if v != 0 {
-						return Packet{}, invalid
+						return Packet{}, errInvalid
 					}
 				}
 			case 0x8b:
 				if p.Nonce != nil || (size != 6 && size != 14) {
-					return Packet{}, invalid
+					return Packet{}, errInvalid
 				}
 				p.Nonce = opts[2:size]
 			default:
-				return Packet{}, invalid
+				return Packet{}, errInvalid
 			}
 			opts = opts[size:]
 		}
@@ -70,20 +70,20 @@ func Decode(b []byte) (Packet, error) {
 	switch proto {
 	case 6:
 		if len(b) < 20 || b[12]>>4 < 5 || int(b[12]>>4)*4 > len(b) {
-			return Packet{}, invalid
+			return Packet{}, errInvalid
 		}
 		p.TCP = b
 	case 58:
 		if p.Nonce == nil || len(b) < 8 || b[0] != 156 || b[1] != 0 || b[4] == 0 ||
 			len(b) != 8+12*int(b[4]) || (b[5] != 1 && b[5] != 2) {
-			return Packet{}, invalid
+			return Packet{}, errInvalid
 		}
 		p.Operation = b[5]
 		for loc := b[8:]; len(loc) > 0; loc = loc[12:] {
 			p.Locators = append(p.Locators, Locator{binary.BigEndian.Uint64(loc), binary.BigEndian.Uint16(loc[8:]), binary.BigEndian.Uint16(loc[10:])})
 		}
 	default:
-		return Packet{}, invalid
+		return Packet{}, errInvalid
 	}
 	// The payload length was checked against a 16-bit field above.
 	sum := uint64(len(b)) + uint64(proto)
@@ -104,7 +104,7 @@ func Decode(b []byte) (Packet, error) {
 		sum = sum>>16 + sum&65535
 	}
 	if sum != 65535 {
-		return Packet{}, invalid
+		return Packet{}, errInvalid
 	}
 	return p, nil
 }

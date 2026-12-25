@@ -83,6 +83,19 @@ def command(op, *args):
     if op == "smoke":
         smoke(2)
         smoke()
+    elif op == "strict":
+        dest, size = args
+        for knob in ("tcp_syncookies", "tcp_fastopen"):
+            Path("/proc/sys/net/ipv4", knob).write_text("0")
+        streams["strict"] = subprocess.Popen(
+            ["/ilnp_tcp", role, dest, size], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, text=True)
+        return streams["strict"].stdout.readline().strip()
+    elif op == "marker":
+        probe = streams["strict"]
+        probe.stdin.write(args[0] + "\n")
+        probe.stdin.flush()
+        return probe.stdout.readline().strip()
     elif op == "reference":
         action, = args
         if action in ("ping", "tcp"):

@@ -2,10 +2,10 @@
 
 **43 of 43 tasks complete · 12 of 12 phases complete · all nine KVM cases passed**
 
-One Go TCP stream crossed four IPv6 prefixes without reconnecting. The
-same sockets also survived the return to the first prefix, and two streams
-shared one session. See [final acceptance](#final-acceptance) for the exact
-candidate and [measurements](#handover-measurements) for every switch.
+One Go TCP stream crossed four IPv6 prefixes without reconnecting. Separate
+runs verified return to the first prefix and two streams sharing a session.
+See the [project status](status.md) for a summary, [final acceptance](#final-acceptance)
+for the exact candidate and [measurements](#handover-measurements) for every switch.
 The [implementation plan](linux-ilnp-implementation-plan.md) defines the
 criteria. [PR #7](https://github.com/randomizedcoder/ilnp-go/pull/7) contains
 the original designs and [RFC archive](rfc/README.md).
@@ -164,13 +164,16 @@ profile. Both endpoints ran the same Linux 7.4 port. This result covers
 port-to-port operation. Interoperability with Linux 4.9.52 remains unknown.
 
 - Linux base [87b69755cfd3](https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88)
-  through `fb96d9b5bed41d9378eabf32a2de8786474aa0f0` on the local `ilnp/v7.4` branch.
+  through [`fb96d9b5bed41d9378eabf32a2de8786474aa0f0`](https://github.com/randomizedcoder/linux/tree/fb96d9b5bed41d9378eabf32a2de8786474aa0f0)
+  on the [`ilnp/v7.4` branch](https://github.com/randomizedcoder/linux/tree/ilnp/v7.4).
 - ilnp-go `44f412408bd839f1c2bd3982896f16cf36e9dfb37aa751d05f1f5f7ab98affa1`
   includes the [original implementation](https://github.com/randomizedcoder/ilnp-go/pull/12),
   [trace rejection tests](https://github.com/randomizedcoder/ilnp-go/pull/13),
-  [probe tests](https://github.com/randomizedcoder/ilnp-go/pull/14) and local
-  follow-up 6069246. Patch 8 has been checked locally. Independent
-  review and upstream sign-off are outstanding.
+  [probe tests](https://github.com/randomizedcoder/ilnp-go/pull/14) and
+  follow-up `6069246`. [PR #15](https://github.com/randomizedcoder/ilnp-go/pull/15)
+  merged the complete series and validation suite into `main` at `b44b68a`.
+  Only Markdown files changed between V02 and the merge. Independent kernel
+  review and upstream sign-off remain outstanding.
 - KVM output `/nix/store/6mkpwwg3c16irmw9m4baxjrkg0j4b80p-ilnp-handover-kvm`.
   Inspect `build.json`, `kernels.sha256`, `*.config`, `series/`, then
   `ipv6/result.json` and `ilnp/<mode>/result.json`. Strict runs also have
@@ -311,3 +314,4 @@ and keep cross-version results separate from port-to-port acceptance.
 | 2026-12-25 | Packaged strict C and Go sockets, verified the stock control, handovers, locator reuse and two-flow captures. | [PR #12](https://github.com/randomizedcoder/ilnp-go/pull/12), A01 |
 | 2026-12-25 | Exercised namespace isolation, MTU, retransmission and close. Reopened integration after changing early data handling. | R01, P01 |
 | 2026-12-25 | Replayed all eight patches and compared every changed file at each commit. Verified the packaged builds and the final Go probe under KVM. | P01, F01, V01, V02, R02, K03 |
+| 2026-12-25 | Merged the eighth patch, stress tests and final validation results into ilnp-go at `b44b68a`. | [PR #15](https://github.com/randomizedcoder/ilnp-go/pull/15), V02 |

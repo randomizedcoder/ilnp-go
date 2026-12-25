@@ -9,9 +9,18 @@ sessions bind to the identifier, so a node can change locators — move networks
 multihome — without breaking connections. DNS publishes the parts as the
 `NID`, `L64`, `L32` and `LP` resource records (RFC 6742).
 
-> **Experimental.** The DNS resolver and its integration tests run on stock
-> Linux. Keeping a TCP connection alive across IPv6 address changes requires
-> the [experimental ILNPv6 kernel port](#linux-kernels).
+## Current status
+
+**One Go TCP connection survived three IPv6 prefix changes without
+reconnecting.** In the [four-link test](#tcp-handover), the client received
+all 43 marked echoes. The longest gap between replies was 300 ms. All nine
+KVM acceptance checks passed on the experimental Linux 7.4 port.
+
+DNS resolution works on stock Linux. TCP handover requires the
+[patched kernel](#linux-kernels) and explicit opt-in at both endpoints.
+The test covers one moving client and a fixed server. See the
+[project status](docs/status.md) for the tested revisions, limitations
+and how to repeat the checks.
 
 ## Approach
 
@@ -41,19 +50,18 @@ implementation with Linux 7.4. The [experimental socket options](upstream/patche
 let a Go application opt in on individual IPv6 TCP sockets. The port is
 disabled by default and tested with one moving client and a fixed server.
 
-- **Linux 4.9.52 with ILNP** — the historical kernel for reproducing the
-  original handover with patched glibc and a C client.
+- **Linux 4.9.52 with ILNP** — the historical kernel. The client panicked
+  during address setup, so interoperability remains unverified.
   <https://github.com/ilnp/ilnp-public-1/tree/068701b8ac26164d38a82b3a5008027539722787>
 - **Linux 7.4** — the exact upstream revision for both the stock control
   and the new port. Building both from this revision isolates the effect
   of the ILNP patches.
   <https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88>
-- **Linux 7.4 with ILNP** — the [eight patches](upstream/patches/linux/README.md)
-  from the local `ilnp/v7.4` branch through `fb96d9b5bed4` apply to that
-  same upstream revision. The first seven patches were published in PR #12.
-  The [eighth patch](upstream/patches/linux/0008.patch) adds support for
-  data arriving before a Locator Update.
-  <https://github.com/randomizedcoder/ilnp-go/tree/main/upstream/patches/linux>
+- **Linux 7.4 with ILNP** — the tested revision on the
+  [`ilnp/v7.4` branch](https://github.com/randomizedcoder/linux/tree/ilnp/v7.4).
+  Nix applies the same [eight patches](upstream/patches/linux/README.md)
+  to the upstream revision above. No separate Linux checkout is needed.
+  <https://github.com/randomizedcoder/linux/tree/fb96d9b5bed41d9378eabf32a2de8786474aa0f0>
 
 ## Integration tests
 
@@ -121,11 +129,8 @@ really disappeared and the new one works.
 The [final test suite](docs/linux-ilnp-implementation-plan.md#l11-final-integration-tests)
 also covers returning to link 0 after expiry, concurrent streams, a kernel
 built with ILNP disabled and ordinary TCP and UDP traffic during handover.
-See the [lab instructions](nix/README.md#linux-handover-lab) to replay
-the captures and the [run history](docs/linux-ilnp-implementation-status.md#run-history)
-for timings and limitations. In the [verified run](docs/linux-ilnp-implementation-status.md#final-acceptance),
-the four-link Go stream returned all 43 marked frames with a maximum echo
-gap of 300 ms.
+See the [replay instructions](nix/README.md#strict-handover-and-replay)
+and [measurements for each run](docs/linux-ilnp-implementation-status.md#handover-measurements).
 
 ## Layout
 
@@ -141,7 +146,7 @@ gap of 300 ms.
 | `testdata/zones/` | Test zone (`ilnp.test.`) |
 | `upstream/` | Pinned Go, x/net and Linux sources and patches |
 | `nix/` | Flake modules: dev shell, checks, tests, apps |
-| `docs/` | Plans and design notes |
+| `docs/` | [Project status](docs/status.md), designs, implementation plan and test results |
 
 ## Quick start
 

@@ -309,82 +309,117 @@ func run(cfg config) error {
 	if err = verify(0); err != nil {
 		return err
 	}
-	var markers chan string
+	markers := make(chan string)
+	go func() {
+		defer close(markers)
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			markers <- scanner.Text()
+		}
+	}()
 	if role == "client" {
-		markers = make(chan string)
-		go func() {
-			defer close(markers)
-			scanner := bufio.NewScanner(os.Stdin)
-			for scanner.Scan() {
-				markers <- scanner.Text()
-			}
-		}()
 		fmt.Println("connected")
 	}
 	return exchange(c, role, markers, os.Stdout, 100*time.Millisecond, verify)
 }
 
-// exchange runs the frame loop on c. The client sends a numbered 64-byte
-// frame each tick, or at once carrying a 32-byte marker from markers, and
-// requires its exact echo; "pause" stops it until the next line. The
-// server echoes frames in sequence. verify runs after every frame, and
-// out gets "paused" and each confirmed marker.
+// exchange normally waits for each echo before writing the next frame.
+// Only an explicit pair command sends two records before the first read.
 func exchange(c net.Conn, role string, markers <-chan string, out io.Writer, tick time.Duration, verify func(uint64) error) error {
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
 	last := time.Now()
-	for seq := uint64(1); ; seq++ {
-		var frame, echo [64]byte
-		var marker string
+	var resume string
+	var seq uint64
+	for {
+		var command string
+		var frames []probeFrame
 		if role == "client" {
-			select {
-			case <-ticker.C:
-			case m, ok := <-markers:
-				if !ok {
-					return io.ErrUnexpectedEOF
+			if resume != "" {
+				command, resume = resume, ""
+			} else {
+				select {
+				case <-ticker.C:
+					frames = make([]probeFrame, 1)
+					binary.BigEndian.PutUint64(frames[0][:], seq+1)
+				case m, ok := <-markers:
+					if !ok {
+						return io.ErrUnexpectedEOF
+					}
+					if m == "pause" {
+						fmt.Fprintln(out, "paused")
+						<-markers
+						return io.EOF
+					}
+					command = m
 				}
-				if m == "pause" {
-					fmt.Fprintln(out, "paused")
-					<-markers
-					return io.EOF
-				}
-				if len(m) != 32 {
-					return fmt.Errorf("invalid marker")
-				}
-				marker = m
 			}
-			binary.BigEndian.PutUint64(frame[:], seq)
-			copy(frame[8:], marker)
+			if frames == nil {
+				var err error
+				frames, err = commandFrames(command, seq+1)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		if err := c.SetDeadline(last.Add(5 * time.Second)); err != nil {
 			return err
 		}
 		if role == "server" {
-			if _, err := io.ReadFull(c, frame[:]); err != nil {
+			frames = make([]probeFrame, 1)
+			if _, err := io.ReadFull(c, frames[0][:]); err != nil {
 				return err
 			}
-			if binary.BigEndian.Uint64(frame[:]) != seq {
+			if binary.BigEndian.Uint64(frames[0][:]) != seq+1 {
 				return fmt.Errorf("frame sequence mismatch")
 			}
 		}
-		if _, err := c.Write(frame[:]); err != nil {
-			return err
-		}
-		if role == "client" {
-			if _, err := io.ReadFull(c, echo[:]); err != nil {
+		for i := range frames {
+			if _, err := c.Write(frames[i][:]); err != nil {
 				return err
 			}
-			if echo != frame {
-				return fmt.Errorf("echo mismatch")
+		}
+		for _, frame := range frames {
+			if role == "client" {
+				var echo probeFrame
+				if _, err := io.ReadFull(c, echo[:]); err != nil {
+					return err
+				}
+				if echo != frame {
+					return fmt.Errorf("echo mismatch")
+				}
+				log.Printf("gap_us=%d", time.Since(last).Microseconds())
 			}
-			log.Printf("gap_us=%d", time.Since(last).Microseconds())
+			last = time.Now()
+			seq++
+			if err := verify(seq); err != nil {
+				return err
+			}
 		}
-		last = time.Now()
-		if err := verify(seq); err != nil {
-			return err
-		}
-		if marker != "" {
-			fmt.Fprintln(out, marker)
+		switch frames[0][63] {
+		case idleRecord:
+			ticker.Stop()
+			var err error
+			resume, err = waitIdle(c, role, markers, out, seq, verify)
+			if err != nil {
+				return err
+			}
+			last = time.Now()
+			ticker.Reset(tick)
+		case closeRecord:
+			if err := finishStream(c, role); err != nil {
+				return err
+			}
+			if role == "client" {
+				fmt.Fprintf(out, "closed %d\n", seq)
+			}
+			return nil
+		case 0:
+			if command != "" {
+				fmt.Fprintln(out, command)
+			}
+		default:
+			return fmt.Errorf("unknown frame command")
 		}
 	}
 }

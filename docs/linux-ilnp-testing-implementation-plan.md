@@ -35,7 +35,7 @@ infrastructure or verifies other rows.
 | [T13 Acceptance and follow-up](#t13-acceptance-and-follow-up) | T12 | ilnp-go and Linux | 3 | 6 |
 
 Linux owns KUnit and the C networking selftest on the
-[7.4 port](../upstream/patches/linux/commits) through `4828221becb5` (patch 13).
+[7.4 port](../upstream/patches/linux/commits) through `ba03671836b1` (patch 14).
 ilnp-go owns Go, [patch exports](../upstream/patches/linux/README.md),
 Nix builds, guests, orchestration and evidence. Review the Linux changes
 as buildable commits and reference them from the packaging PR. Use the
@@ -628,8 +628,20 @@ nix run path:.#test-handover-vm -- --mode stress
 **Exit check** — Reject invalid schedules before boot. Replay V02 evidence using the original rules, compare counts, then run the unchanged L11 suite with the new defaults.
 
 ```sh
-go test -count=1 ./internal/ilnpwire ./cmd/ilnp-probe
+go test -count=1 ./internal/ilnpwire ./cmd/ilnp-probe ./cmd/ilnp-trace
+for nonce in 4 12; do
+  nix run path:.#test-handover-vm -- --mode go-controls --nonce "$nonce"
+  nix run path:.#test-handover-vm -- --mode c-two --nonce "$nonce"
+done
 ```
+
+Run the [stream controls](../nix/README.md#stream-controls-and-replay)
+on a clean link first. Check the idle sequence on both endpoints, the
+next sequence on resume and both FINs on the closing port. Require two
+distinct client segments for the pipeline. For C, compare every running
+digest across the endpoints and the final count and digest against
+reassembled bytes on each port. Keep the clean calibration separate
+from the mobility and reordering cases in T06 and T09.
 
 ### T07-T03 Verify lossless and recorded runs
 

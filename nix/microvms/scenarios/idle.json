@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "case": "MULTI-003",
+  "seed": 17,
+  "probe": "go",
+  "nonce_bytes": 12,
+  "ports": [
+    9002,
+    9003
+  ],
+  "initial_link": 0,
+  "events": [
+    {
+      "action": "move",
+      "to": 1,
+      "idle_until_overlap": 9003
+    }
+  ],
+  "expect": {
+    "moves": 1,
+    "markers_per_flow": [
+      21,
+      22
+    ],
+    "handshakes_per_flow": 1
+  },
+  "budgets_s": {
+    "move": 30,
+    "echo_gap": 5,
+    "run": 180
+  }
+}

@@ -344,3 +344,48 @@ func TestScheduledPorts(t *testing.T) {
 		})
 	}
 }
+
+func TestCStreamSummary(t *testing.T) {
+	const marker = "11112222333344445555666677778888"
+	// C probe vectors for one marked record and a following unmarked tick.
+	record := func(n uint64, payload string) string {
+		var b [64]byte
+		binary.BigEndian.PutUint64(b[:], n)
+		copy(b[8:], payload)
+		return string(b[:])
+	}
+	first := record(1, marker+"\n")
+	both := first + record(2, "")
+	for _, tc := range []struct {
+		class, description string
+		data               string
+		summary            StreamSummary
+		expected           string
+	}{
+		{"lower boundary", "one marked record", first, StreamSummary{40567, 1, "7ece7e98c6ba3058"}, ""},
+		{"positive", "tick after last marker", both, StreamSummary{40567, 2, "96be580e5e6f60fe"}, ""},
+		{"corner", "repeated sequence", first + record(1, ""), StreamSummary{40567, 2, ""}, "port 9002: record sequence 1, expected 2"},
+		{"negative", "skipped sequence", first + record(3, ""), StreamSummary{40567, 2, ""}, "port 9002: record sequence 3, expected 2"},
+		{"upper boundary", "one byte over", first + "x", StreamSummary{40567, 1, ""}, "port 9002: got 65 bytes, expected 1 complete records"},
+		{"negative", "wrong count", both, StreamSummary{40567, 1, ""}, "port 9002: got 128 bytes, expected 1 complete records"},
+		{"negative", "wrong tuple", first, StreamSummary{40568, 1, ""}, "port 9002: client port 40567, expected 40568"},
+		{"negative", "wrong digest", first, StreamSummary{40567, 1, "0000000000000000"}, "port 9002: stream digest 7ece7e98c6ba3058, expected 0000000000000000"},
+	} {
+		t.Run(tc.class+"/"+tc.description, func(t *testing.T) {
+			// Split through the marker and replay one TCP segment twice.
+			part := segment(false, 1, 24, tc.data[:16])
+			data := capture(segment(false, 0, 2, ""), segment(true, 0, 18, ""), part, part,
+				segment(false, 17, 24, tc.data[16:]), segment(true, 1, 24, tc.data))
+			access := [4]io.Reader{bytes.NewReader(data), bytes.NewReader(capture()), bytes.NewReader(capture()), bytes.NewReader(capture())}
+			want := []Expectation{{Port: 9002, Marker: marker, Stream: &tc.summary}}
+			got, err := Verify(bytes.NewReader(data), access, want, 4)
+			if tc.expected != "" {
+				if err == nil || err.Error() != tc.expected {
+					t.Fatalf("got %v, want %q", err, tc.expected)
+				}
+			} else if err != nil || got != (Evidence{Flows: 1, Packets: 6, Markers: 1}) {
+				t.Fatalf("got %+v, %v", got, err)
+			}
+		})
+	}
+}

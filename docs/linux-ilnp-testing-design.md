@@ -435,8 +435,10 @@ and truncated TAP fixtures before accepting a larger suite.
 ### Scenario input and replay
 
 Use the [runner](../nix/README.md#scheduled-handovers) with
-`--scenario FILE` for MOVE-001 through MOVE-005 and
-[MULTI-001](../nix/microvms/scenarios/two.json). Other recipes are planned. A scenario selects
+`--scenario FILE` for MOVE-001 through MOVE-005,
+[MULTI-001](../nix/microvms/scenarios/two.json),
+[MULTI-002](../nix/microvms/scenarios/close.json) and
+[MULTI-003](../nix/microvms/scenarios/idle.json). Other recipes are planned. A scenario selects
 a catalogue recipe with a finite set of parameters. Resolve defaults and
 write the concrete scenario before guest startup. This reverse traversal
 starts on link 3.

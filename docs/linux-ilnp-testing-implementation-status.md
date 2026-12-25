@@ -1,6 +1,12 @@
 # Linux ILNPv6 testing implementation status
 
-**23 of 39 tasks complete · 6 of 14 phases complete · 226 of 336 variants verified**
+**24 of 39 tasks complete · 8 of 14 phases complete · 229 of 336 variants verified**
+
+The [close and idle handover tests](#shared-session-evidence) passed
+with both nonce sizes. One stream closed after the first handover and the survivor
+moved again on its original socket. In a separate run the idle stream
+resumed on link 1 before link 0 went down. Both endpoints kept their
+original cookies and agreed on the next sequence number.
 
 The [scenario runner](#scheduled-listener-evidence) verified two Go
 flows across three moves with 43 marked echoes each. Both the original
@@ -8,13 +14,13 @@ port pair and a pair including port 65535 passed. The reverse traversal
 passed on port 1 and the C probe passed on port 9003.
 
 All [22 session and isolation variants](#session-and-routing-evidence)
-passed on the thirteen-patch Linux 7.4 build. Both readers saw all 100
+passed again on the fourteen-patch Linux 7.4 build. Both readers saw all 100
 path changes. With B unreachable, the original TCP connection stayed
 on A. It moved to B after route restoration with both nonce sizes.
 The controller also restored the lab inventory on both interruptions.
 
 All [73 locator and timing variants](#locator-and-time-evidence) passed
-on D07 and again on D12. After a successful move the kernel
+on D07, D12 and D16. After a successful move the kernel
 reported only the new locator and no pending update. After five
 unanswered offers the original socket delivered ten more echoes on
 the original link. The old route disappeared in both successful C
@@ -26,12 +32,12 @@ recreated with the original names and tuple. Both pairs completed
 ten distinct echoes each after recreation.
 
 All [31 socket contract variants](#socket-contract-evidence) and all
-nine L11 regression checks passed again on the thirteen-patch series.
+nine L11 regression checks passed again on the fourteen-patch series.
 The [17 ordinary IPv6 and Go variants](#go-and-ordinary-ipv6-evidence)
-passed on D06.
+passed on D06 and D16.
 
 All **51 wire and identity variants** passed on the [KUnit build](#wire-and-identity-evidence).
-Both endpoints passed all 125 kernel cases on D12.
+Both endpoints passed all 125 kernel cases on D16.
 The C stream moved to link 1 with its original application tuple. All 20 trace
 variants passed, including [offline replay of recorded drops](#trace-replay-evidence).
 
@@ -52,10 +58,10 @@ is historical evidence. See the [testing design](linux-ilnp-testing-design.md) a
 | P0 / P1 / P2 templates | 66 / 35 / 4 |
 | P0 / P1 / P2 variants | 185 / 101 / 50 |
 | Exploratory questions / runs | 5 / 6 |
-| Variant implementation verified / passed / failed / inconclusive / skipped | 226 / 226 / 0 / 0 / 0 |
-| Required P0 and P1 variants awaiting results | 60 |
+| Variant implementation verified / passed / failed / inconclusive / skipped | 229 / 229 / 0 / 0 / 0 |
+| Required P0 and P1 variants awaiting results | 57 |
 | Scheduled P2 variants awaiting results | 50 |
-| Open findings | 0 |
+| Open findings | 1 lab timing issue under concurrent load (F008) |
 
 ### Coverage by test class
 
@@ -64,19 +70,18 @@ the original rows so they retain their boundary or behavior classification.
 
 | Class | Planned | Implemented | Passed | Failed |
 |---|---:|---:|---:|---:|
-| Positive | 43 | 39 | 39 | 0 |
+| Positive | 43 | 40 | 40 | 0 |
 | Negative | 68 | 62 | 62 | 0 |
 | Lower boundary | 36 | 27 | 27 | 0 |
 | Upper boundary | 65 | 45 | 45 | 0 |
-| Corner | 124 | 53 | 53 | 0 |
-| Total | 336 | 226 | 226 | 0 |
+| Corner | 124 | 55 | 55 | 0 |
+| Total | 336 | 229 | 229 | 0 |
 
 ### Phase progress
 
 Phase links open the plan. Counts link to the local task and variant
 registers. The six optional observations are listed under T13.
-T10 passed its own checks early. Keep it open until its T07 prerequisite
-is complete.
+T07 and T10 passed their exit checks on D16.
 
 | Phase and plan | Tasks complete | Variants passed | State |
 |---|---|---|---|
@@ -86,11 +91,11 @@ is complete.
 | [T03 Socket contract](linux-ilnp-testing-implementation-plan.md#t03-socket-contract) | [3/3](#t03-register) | 31/31 | Complete |
 | [T04 Locators and time](linux-ilnp-testing-implementation-plan.md#t04-locators-and-time) | [3/3](#t04-register) | 73/73 | Complete |
 | [T05 Session ownership and isolation](linux-ilnp-testing-implementation-plan.md#t05-session-ownership-and-isolation) | [3/3](#t05-register) | 22/22 | Complete |
-| [T06 TCP and MTU](linux-ilnp-testing-implementation-plan.md#t06-tcp-and-mtu) | [0/3](#t06-register) | 0/36 | Not started |
-| [T07 Scenario runner and trace proof](linux-ilnp-testing-implementation-plan.md#t07-scenario-runner-and-trace-proof) | [2/3](#t07-register) | 20/20 | In progress |
+| [T06 TCP and MTU](linux-ilnp-testing-implementation-plan.md#t06-tcp-and-mtu) | [0/3](#t06-register) | 3/36 | In progress |
+| [T07 Scenario runner and trace proof](linux-ilnp-testing-implementation-plan.md#t07-scenario-runner-and-trace-proof) | [3/3](#t07-register) | 20/20 | Complete |
 | [T08 Repeated and overlapping moves](linux-ilnp-testing-implementation-plan.md#t08-repeated-and-overlapping-moves) | [1/2](#t08-register) | 12/16 | In progress |
 | [T09 Controlled changes and recovery](linux-ilnp-testing-implementation-plan.md#t09-controlled-changes-and-recovery) | [0/3](#t09-register) | 0/20 | Not started |
-| [T10 Ordinary IPv6 and Go clients](linux-ilnp-testing-implementation-plan.md#t10-ordinary-ipv6-and-go-clients) | [2/2](#t10-register) | 17/17 | In progress |
+| [T10 Ordinary IPv6 and Go clients](linux-ilnp-testing-implementation-plan.md#t10-ordinary-ipv6-and-go-clients) | [2/2](#t10-register) | 17/17 | Complete |
 | [T11 Endurance and debug kernels](linux-ilnp-testing-implementation-plan.md#t11-endurance-and-debug-kernels) | [0/3](#t11-register) | 0/50 | Not started |
 | [T12 Nix packaging](linux-ilnp-testing-implementation-plan.md#t12-nix-packaging) | [0/2](#t12-register) | — | Not started |
 | [T13 Acceptance and follow-up](linux-ilnp-testing-implementation-plan.md#t13-acceptance-and-follow-up) | [0/3](#t13-register) | — | Not started |
@@ -140,6 +145,9 @@ is complete.
 | D11 | D10 plus explicit source rule priorities | Same as D09 | Same as D09 | Same toolchain as B01 | Record rule order and verify both lookups before removing the unreachable rule |
 | D12 | D11 with consistent timeout accounting | Same as D09 | Same as D09 | Same toolchain as B01 | Count offers and replies after QEMU closes the capture |
 | D13 | D12 with scheduled listener ports | Same as D09 | Same as D09 | Same toolchain as B01 | Read the declared port set in the probes and trace verifier |
+| D14 | `ad32e1e67e5b` plus T07 stream controls | `ba03671836b10f4ee41abfedc8a08a247b950c77` | Same as D09 | Same toolchain as B01 | [Patch 14](../upstream/patches/linux/0014.patch) changes the C selftest only |
+| D15 | D14 with serialized guest diagnostics and shared-session scenarios | Same as D14 | Same as D09 | Same toolchain as B01 | Use the original cookie for each listener when resuming or closing a stream |
+| D16 | D15 plus per-probe C output pipes | Same as D14 | Same as D09 | Same toolchain as B01 | Forward complete diagnostic lines under a shared lock |
 
 The ordered patch hashes for B01 through D02 (first nine entries of the
 [current manifest](../upstream/patches/linux/SHA256SUMS)) have
@@ -188,8 +196,8 @@ with L11 on the same revisions.
 | Target | Required result | State | Run ID |
 |---|---|---|---|
 | `test-ilnp-unit` | All selected Go rows and TAP names pass with no skips | Not run | — |
-| `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Pass on development build | S08 |
-| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K06 |
+| `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Pass on development build | S11 |
+| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K09 |
 | `test-ilnp-extended` | Every required flow and scheduled event accounted for, clean teardown | Not run | — |
 | `test-ilnp-soak` | 100 continuous moves, 32 schedules, 100 clean cycles within four hours | Not run | — |
 | `test-ilnp-debug` | All required KUnit, stress, C handover and SOAK-004 cases pass without diagnostics | Not run | — |
@@ -207,6 +215,9 @@ original run even after resolution. Reopen on recurrence.
 | F003 | Low, harness, fixed | D09 ROUTE-002 | Lookup reports unreachable | Guest iproute2 rejected the protocol name without a protocols database | S03, first B lookup | [Use the TCP protocol number](../nix/microvms/guest.py) | S04 reached the routing table |
 | F004 | Medium, harness, fixed | D10 ROUTE-002 | Explicitly unreachable B | The automatic priority put table 101 ahead of the temporary rule | S04 and S05, first B lookup | [Set source rule priorities explicitly](../nix/microvms/runner.py) | S06 and S07, recorded rules and two failed lookups before successful restoration |
 | F005 | Low, harness, fixed | D11 LU-005 | Same packet total in timeout and final reports | 307 and 308 after a delayed TCP ACK | S06, compare timeout.json with verification.json | [Read the closed capture](../nix/microvms/runner.py) and [require equal counts](../nix/microvms/locators.py) | [Regression test](../nix/microvms/test_locators.py) rejects 307 vs 308. S08 replay counted 313 in both |
+| F006 | Medium, harness, fixed | D14 LU-005 and strict C handover | Unbroken C sequence reports | A guest command prefix split the line before records 34, 20 and 38. Both peers logged identical digest histories | S09, compare client and server logs | [Write each diagnostic in one call](../nix/microvms/guest.py) | [GuestLogTest and StreamTest](../nix/microvms/test_streams.py) enforce single writes and reject interrupted records. S10 passed both repeats |
+| F007 | Medium, harness, fixed | D15 c-two, 4 B | Separate C records per listener | A digest line interrupted a socket query after byte 128 | P05, port 9002 record 28 | [Read each C probe through its own pipe](../nix/microvms/guest.py) before writing to the console | [Split query test](../nix/microvms/test_streams.py) and P06, six two-stream runs |
+| F008 | Medium, lab timing, open | D16 concurrent LU-005 | Active echo gap at most five seconds | Record 61 took 5.258 s between router interfaces. The C server stopped after record 60 | U02, simultaneous KVM targets and direct runs | [Isolate the repeat](../nix/README.md#linux-handover-lab) with unchanged budgets | S11, identical locator derivation with one build job. Cause of the forwarding delay remains uncertain |
 
 ## Execution history
 
@@ -258,6 +269,23 @@ Record actual results per layer in the linked artifact.
 | H08 · 2026-12-25 | D13 | Runner and verifier tests | Host unittest discovery, Nix Go unit, gofmt, vet and golangci-lint | 35 runner tests passed. Lint flagged a test fixture append. All checks passed after using slices.Concat | [Runner cases](../nix/microvms/test_runner.py), [listener cases](../internal/ilnpwire/handover_test.go), [directory cases](../cmd/ilnp-trace/main_test.go) |
 | P03 · 2026-12-25 | D13 | T07-T01 and T07-T02 | Seed 17, four scheduled handovers and independent replay | Four passed. All five archived V02 and twelve P02 traces also matched twice | [Scheduled listeners](#scheduled-listener-evidence) |
 | K06 · 2026-12-25 | D13 | L11 with scheduled port support | `nix build path:.#test-handover-kvm --no-link --print-out-paths -L` | All nine passed, including replay of five strict runs without a scenario file | [L11 evidence](#scheduled-listener-evidence) |
+| H09 · 2026-12-25 | D14 | T07 and T10 | Race tests for the Go probe, trace tool, wire verifier, ilnpnet and resolver, plus host unittest discovery | Corrected a fixture that sent resume before the idle echo. All five packages, 12 named Go rows and 37 runner tests passed | [Control proof](../internal/ilnpwire/controls_test.go), [probe tests](../cmd/ilnp-probe/controls_linux_test.go) |
+| P04 · 2026-12-25 | D14 | Initial calibration | Go controls at both nonce sizes, C at 4 B and two C streams at 12 B | All four passed and replayed twice | [Stream controls](#stream-control-evidence) |
+| S09 · 2026-12-25 | D14 | T02–T05 | S08 targets plus Go formatting, vet and lint | Wire and session checks passed. F006 stopped the contract and locator checks during C log reconciliation | [Failed runs](#stream-control-evidence) |
+| K07 · 2026-12-25 | D14 | L11 | Same target as K06 | All nine checks and five strict replays passed. Replayed the 21 archived V02, P02 and P03 traces twice | [Stream controls](#stream-control-evidence) |
+| H10 · 2026-12-25 | D15 | Host and Nix checks | Runner, Go unit, format, vet, lint, Nix format, Statix and deadnix | 41 runner tests and all checks passed | [Stream tests](../nix/microvms/test_streams.py) |
+| S10 · 2026-12-25 | D15 | Repeat S09 after F006 | Same targets and independent replay | All 177 T02–T05 variants passed. Both C runs that exposed F006 produced contiguous transcripts | [Stream controls](#stream-control-evidence) |
+| K08 · 2026-12-25 | D15 | L11 | Archived V02, P02 and P03 replay and unchanged L11 | All 21 previous traces matched twice, nine L11 checks passed and all five strict captures replayed | [Stream controls](#stream-control-evidence) |
+| P05 · 2026-12-25 | D15 | T07-T02 | Go controls, one and two C flows, both nonce sizes | Five passed. Two C streams at 4 B exposed F007 | [Stream controls](#stream-control-evidence) |
+| V04 · 2026-12-25 | D15 | T10 | go-ilnpnet and go-ordinary with nonce 4, K08 controls and H09 Go rows | Both guest runs passed and replayed twice | [Stream controls](#stream-control-evidence) |
+| M01 · 2026-12-25 | D15 | T06-T03 | Seed 17, two.json at 12 B, close.json and idle.json at both sizes | All five passed and replayed twice | [Shared flows](#stream-control-evidence) |
+| U02 · 2026-12-25 | D16 | LU-005 under concurrent load | S10 targets with four Nix jobs alongside direct KVM tests | Failed after the five-second echo budget expired. Preserved both router captures and endpoint logs | F008, `/tmp/ilnp-t07-d16-timeout-fail/` |
+| H11 · 2026-12-25 | D16 | Host and Nix checks | Runner, Go unit, format, vet, lint, Nix format, Statix and deadnix | 42 runner tests and all checks passed | [Stream tests](../nix/microvms/test_streams.py) |
+| S11 · 2026-12-25 | D16 | Repeat S10 after F007 | Rebuilt LU-005 in isolation after U02. Replayed all four reports | All 177 T02–T05 variants passed | [Stream controls](#stream-control-evidence) |
+| K09 · 2026-12-25 | D16 | T07 exit | Archived V02, P02 and P03 replay and unchanged L11 | All 21 previous traces matched twice, nine L11 checks passed and all five strict captures replayed | [Stream controls](#stream-control-evidence) |
+| P06 · 2026-12-25 | D16 | T07-T02 | Go controls, one and two C flows, both nonce sizes | All six passed, plus four additional c-two runs. The C digests matched both peers and packet replay | [Direct runs](#shared-session-evidence) |
+| V05 · 2026-12-25 | D16 | T10 exit | go-ilnpnet and go-ordinary with nonce 4, K09 controls and H09 Go rows | Both live runs and both replays passed | [Direct runs](#shared-session-evidence) |
+| M02 · 2026-12-25 | D16 | T06-T03 | Seed 17, two.json at 12 B, close.json and idle.json at both sizes | All five passed with two initial connections, shared updates and original cookies | [Shared flows](#shared-session-evidence) |
 
 K02 output is `/nix/store/vj4mav02pya1k4a311bgcwccxcrpm2bf-ilnp-handover-kvm`.
 The kernel and config hashes matched B01. The same manifest procedure
@@ -386,8 +414,8 @@ and the original final deadline. Only the two explicit fallback rows
 made an ordinary connection. TLS sent the requested hostname and the
 wrong-name and IP-only certificates stopped before HTTP. The race
 test log was `/tmp/ilnp-t10-final-race.jsonl`. The 12 named Go results
-matched the plan. T10 has live evidence for every row. Its final
-acceptance depends on the remaining T07 runner work.
+matched the plan. H09 repeated the named cases. K09 and V05 repeated
+the live controls with the completed T07 runner.
 
 ### Timeout evidence
 
@@ -648,8 +676,8 @@ Both probe journals used the declared listeners. Each endpoint retained
 the original cookies through seven query barriers. All 43 markers per
 listener were distinct. The verifier checked every stream against the
 recorded port set. Each saved trace reproduced twice and the artifact
-hashes matched. These runs cover T07 infrastructure. T06 credit awaits
-the remaining flow controls and the T07 exit check.
+hashes matched. P03 covers T07 infrastructure. M02 supplies the T06
+shared-session results.
 
 The [archived V02 evidence](linux-ilnp-implementation-status.md#final-acceptance)
 matched its recorded archive hash. Its five strict captures replayed
@@ -668,17 +696,121 @@ matched both recorded reports and the ordinary controls passed.
 | K06 output | `/nix/store/axf24f3855n3d8vqmraxcnn07ixls3x2-ilnp-handover-kvm` |
 | K06 capture manifest | `6139efc7ea230cf1e1de7858bbd1cb487f89b10ad87cd50578ed182a55fdbd0a` |
 
+### Stream control evidence
+
+The [calibration procedure](../nix/README.md#stream-controls-and-replay)
+runs two streams on link 0 before introducing mobility. P04 recorded 45
+marked echoes with each nonce size. Both endpoints reported sequence 12
+while port 9003 was idle for 5.260 s. Record 13 echoed after 7.930 ms
+with 4-byte nonces and 8.049 ms with 12-byte nonces. Port 9002 closed
+at sequence 77. The survivor returned ten more markers. The two C
+streams moved together and the peers agreed on 59 and 60 records.
+All four directories are under `/tmp/ilnp-t07-control/`.
+
+S09 retained the failed runs in `/tmp/ilnp-t07-final/failed-timeout`
+and `failed-contract`. Unbuffered Python wrote each part of an
+`ip -6 -o addr show` diagnostic separately. The client logged
+`+stream cookie=1 records=34` during timeout. Two similar interruptions
+occurred during handover. Inspection found all 102 and 55 records
+respectively with identical running digests at both ends. Those runs
+remain failed. The new guest writes each line in one call and the
+parser still requires complete records.
+
+K07 produced `/nix/store/aa8a3g0waf9h6bk2f2y6savbp3y7cjvz-ilnp-handover-kvm`.
+Its capture manifest SHA-256 was
+`c3e43601435b5a1e92f5ee3f4ed10365ca2eff826106aee6a71863fcc3904389`.
+
+D15 used `/tmp/ilnp-t07-d15/` for direct runs. S10 passed both cases
+affected by F006. K08 produced
+`/nix/store/xmkpdx0whfi8bwcvwgfs71myfyz1wx68-ilnp-handover-kvm`.
+Its capture manifest SHA-256 was
+`02b73a56b9d2ae0fe51fe7408d2f139d80a9356d905da8b7a3551d74f5aeb71b`.
+In M01 the idle stream resumed on link 1 before link 0 went down.
+The first echo took 13.902 ms with 4-byte nonces and 10.310 ms with
+12-byte nonces. In P05 the `c-two-4/client.log` transcript showed
+a second race. One probe wrote its digest between two parts of
+another probe's query. D16 gives each C probe its own pipe and
+serializes complete lines on the console.
+
+U02 failed at the ten-marker check after timeout. Both endpoints
+agreed on the first 60 records. All 197 ILNP packets matched across
+r0 and rs after normalizing the hop limit. The first transmission of
+record 61 entered the router at 1798239457.495081 and left it at
+1798239462.752770 in the same QEMU process. The 5.257689 s forwarding
+delay alone exceeded the active budget. The normalized IPv6 packet
+SHA-256 was `a704c7d1b3aefcce1ca7b125e773d9e17986ddf42ced7987e7851c68e79d75d4`.
+For S11, Nix reused the other 13 outputs and rebuilt the same locator
+derivation in isolation with `--max-jobs 1`. The maximum forward delay
+fell to 1.397 ms and the longest echo gap was 105.544 ms. Both captures
+had 385 ILNP packets. The original connection delivered ten more
+markers after five unanswered offers. The five-second limit was unchanged.
+
+### Shared session evidence
+
+D16 used fresh guests under `/tmp/ilnp-t07-d16/`. Every directory passed
+its artifact hash check and two independent replays. Packet totals include
+timer ticks. The active echo gap excludes planned idle time.
+P06 also repeated each c-two nonce size twice with fresh guests
+in the directories ending in `-1` and `-2`. Across all six runs the
+endpoints agreed on all 701 records and their running digests. The
+final digests matched the reassembled TCP bytes.
+
+| Directory | Nonce | ILNP packets | Markers | Exchanges | Longest active gap | Observation |
+|---|---|---:|---:|---:|---:|---|
+| c-two-4-1 | 4 B | 347 | 42 | 2 | 3305.268 ms | 59 and 52 records |
+| c-two-4-2 | 4 B | 411 | 42 | 2 | 592.486 ms | 67 and 67 records |
+| c-two-12-1 | 12 B | 326 | 42 | 2 | 518.381 ms | 57 and 55 records |
+| c-two-12-2 | 12 B | 310 | 42 | 2 | 176.945 ms | 55 and 55 records |
+| go-controls-4 | 4 B | 305 | 45 | 0 | 152.958 ms | Idle 5.301 s, first echo 42.433 ms, FIN after record 81 |
+| go-controls-12 | 12 B | 309 | 45 | 0 | 113.367 ms | Idle 5.296 s, first echo 28.783 ms, FIN after record 82 |
+| c-two-4 | 4 B | 346 | 42 | 2 | 124.189 ms | 61 and 61 records |
+| c-two-12 | 12 B | 328 | 42 | 2 | 123.667 ms | 56 and 56 records |
+| c-4 | 4 B | 26 | 10 | 0 | 8.159 ms | 10 records |
+| c-12 | 12 B | 26 | 10 | 0 | 9.701 ms | 10 records |
+| two | 12 B | 1320 | 86 | 6 | 109.853 ms | 43 echoes per listener, seven query barriers |
+| close-4 | 4 B | 601 | 54 | 4 | 161.995 ms | FIN after record 76 |
+| close-12 | 12 B | 677 | 54 | 4 | 114.605 ms | FIN after record 76 |
+| idle-4 | 4 B | 314 | 43 | 2 | 209.597 ms | Idle 4.156 s, first echo 26.779 ms |
+| idle-12 | 12 B | 381 | 43 | 2 | 112.314 ms | Idle 6.236 s, first echo 34.227 ms |
+| go-ilnpnet | 4 B | 173 | 21 | 2 | 100.387 ms | One dial and accept, ConnInfo at both ends |
+| go-ordinary | 4 B | 611 | 43 | 6 | 105.561 ms | Seven plain echoes on one fixed tuple |
+
+In [close.json](../nix/microvms/scenarios/close.json) the first stream
+closed after its 22nd marked echo. Both FINs preceded the second move.
+The survivor delivered 32 markers in total. In
+[idle.json](../nix/microvms/scenarios/idle.json) the active stream
+echoed on link 1 while the second stream was still idle. Both endpoints
+reported the original idle cookie and new locator at sequence 16.
+Record 17 echoed before withdrawal. The two streams delivered 21
+and 22 markers. All five M02 captures showed one
+handshake per port, one nonce per direction and one LU and ACK per
+expected exchange.
+
+| Evidence | Location or SHA-256 |
+|---|---|
+| Direct runner | `/nix/store/rzl497iidqbmyf670wx67wl8wfx4ldag-test-handover-vm/bin/test-handover-vm` |
+| Replay | `/nix/store/7fls8zc6pll69imc5xyx8csdfzch2dr1-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+| Fourteen-patch SHA256SUMS | `a817b180ea7442eb7fb53ae0ddf13bac03ac0ce39b7e462b80934cce03ab8827` |
+| Sorted GNU SHA-256 manifest of the 17 relative result.json paths above | `12cd97dcebd03c25f29f2e6d4b52de3ae7eb32513d0888506ae0d42ed1baf37b` |
+| S11 contract | `/nix/store/0sa8y5mcvjkq87b9y08rak9cyjfzvp6h-ilnp-contract-kvm` |
+| S11 locators | `/nix/store/nq6xcj07f0ywngmy0d902kz5k6kbsdfg-ilnp-locators-kvm` |
+| S11 sessions | `/nix/store/yzdk9dkqlfbll13ihi8nqjck23ys6qp2-ilnp-sessions-kvm` |
+| K09 output | `/nix/store/y3rgw8jlbpwj656yvljf2cad5ff60p04-ilnp-handover-kvm` |
+| K09 capture manifest | `99e7dd40a77bcfaaf91b4532c905ac7047d10f69fa73f3477fe25d78bdb37b3c` |
+
 ### Blockers and decisions
 
 | Task or finding | Blocker or decision | Owner and next action | Resolution and evidence |
 |---|---|---|---|
+| F008 | Concurrent labs exceeded the echo budget once | Compare r0 and rs timestamps on recurrence and record host scheduling data | Isolated S11 passed. The source of the forwarding delay is open |
 
 ### Limitations
 
-The release profile covers a moving client and fixed server. D13
-supports one or two scheduled flows. Per-flow idle and close commands,
-two-frame pipelining, C record counts and digests, controlled disruptions,
-sustained runs and debug acceptance are pending.
+The release profile covers a moving client and fixed server. D16
+supports one or two scheduled flows. MULTI-004 still needs a direct
+session count with 4, 8 and 16 flows. The single-flow C runs pause
+before teardown. TCP-001 still needs evidence of an orderly close.
+MTU, controlled disruption, endurance and debug acceptance remain open.
 
 ### Implementation log
 
@@ -695,6 +827,7 @@ sustained runs and debug acceptance are pending.
 | 2026-12-25 | T05, T01-T02 | Added session and snapshot cases, enforced KTAP version 4, exercised route recovery and measured interrupted cleanup | S01–S08, F002–F004 |
 | 2026-12-25 | T04 | Aligned timeout diagnostics with the closed capture and verified the regression | S06, F005, S08 |
 | 2026-12-25 | T07 | Validated scheduled ports, verified two simultaneous flows and replayed V02 and P02 before closing the decoder task | H08, P03, K06 |
+| 2026-12-25 | T07, T10, T06 | Verified stream controls and C digests, fixed interleaved diagnostics and exercised closure and idle across moves | H09–H11, S09–S11, F006–F008, U02, K07–K09, P04–P06, V05, M02 |
 
 ## Task and variant registers
 
@@ -993,8 +1126,8 @@ will retain its original classification and link to a finding.
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
 | T05-T01 | Session lifecycle and capacity | Complete | `4828221becb5` | S01, S06 | 13 session rows, counters and list empty after cleanup |
-| T05-T02 | Snapshots and routing | Complete | `4828221becb5` and working tree | S01, S06, S07 | All generations observed, stale writes rejected and same flow moved after route restoration |
-| T05-T03 | Namespace teardown | Complete | Working tree | NS01, S03, S06 | Isolated payloads, namespace recreation and two controller interruptions verified |
+| T05-T02 | Snapshots and routing | Complete | `4828221becb5` and [#28](https://github.com/randomizedcoder/ilnp-go/pull/28) | S01, S06, S07 | All generations observed, stale writes rejected and same flow moved after route restoration |
+| T05-T03 | Namespace teardown | Complete | [#28](https://github.com/randomizedcoder/ilnp-go/pull/28) | NS01, S03, S06 | Isolated payloads, namespace recreation and two controller interruptions verified |
 
 ### [T05-T01 Session lifecycle and capacity](linux-ilnp-testing-implementation-plan.md#t05-t01-session-lifecycle-and-capacity)
 
@@ -1039,9 +1172,9 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T06-T01 | Stream behavior | Not started | — | — | — |
+| T06-T01 | Stream behavior | In progress | Working tree | P06 | Ten C echoes at both sizes. Orderly close and the other stream cases remain open |
 | T06-T02 | Path MTU | Not started | — | — | — |
-| T06-T03 | Shared sessions | Not started | — | — | — |
+| T06-T03 | Shared sessions | In progress | Working tree | M02 | Both flows, survivor and idle resume verified. Larger groups pending |
 
 ### [T06-T01 Stream behavior](linux-ilnp-testing-implementation-plan.md#t06-t01-stream-behavior)
 
@@ -1087,9 +1220,9 @@ will retain its original classification and link to a finding.
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| MULTI-001 | Positive | Share updates across ports | Both move with distinct cookies and payloads, one shared update sequence and nonce per direction, 86 marked echoes | Existing | Not started | Not run | — |
-| MULTI-002 | Corner | Detach one stream | Closed flow ends at planned barrier, surviving flow retains its cookie and moves without reconnect | New | Not started | Not run | — |
-| MULTI-003 | Corner | Resume idle stream | Active stream moves, idle stream resumes on B with next sequence and original cookie before cut | New | Not started | Not run | — |
+| MULTI-001 | Positive | Share updates across ports | Both move with distinct cookies and payloads, one shared update sequence and nonce per direction, 86 marked echoes | Existing | Complete | Pass | M02, 86 echoes, six shared exchanges |
+| MULTI-002 | Corner | Detach one stream | Closed flow ends at planned barrier, surviving flow retains its cookie and moves without reconnect | New | Complete | Pass | M02, 22 and 32 markers, two FINs before second move |
+| MULTI-003 | Corner | Resume idle stream | Active stream moves, idle stream resumes on B with next sequence and original cookie before cut | New | Complete | Pass | M02, 21 and 22 markers, next record on B before cut |
 | MULTI-004/4 | Upper boundary | Scale one session | 4 distinct streams each echo 21 markers, one session | New | Not started | Not run | — |
 | MULTI-004/8 | Upper boundary | Scale one session | 8 distinct streams each echo 21 markers, one session | New | Not started | Not run | — |
 | MULTI-004/16 | Upper boundary | Scale one session | 16 distinct streams each echo 21 markers, one session | New | Not started | Not run | — |
@@ -1100,8 +1233,8 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T07-T01 | Decode scenarios | Complete | Working tree | H01, H08, P03 | Version 1 validates MOVE-001 through MOVE-005 and MULTI-001 and records resolved inputs before boot |
-| T07-T02 | Generalize the lab | In progress | Working tree | G01, H08, P03, K06 | Declared links, listeners, both SYN directions and per-flow markers verified. C counts and digest, idle, close and pipeline pending |
+| T07-T01 | Decode scenarios | Complete | [#28](https://github.com/randomizedcoder/ilnp-go/pull/28) | H01, H08, P03 | Version 1 validates MOVE-001 through MOVE-005 and MULTI-001 and records resolved inputs before boot |
+| T07-T02 | Generalize the lab | Complete | Working tree | H11, K09, P03–P06 | C counts and digests match replay, original cookies, idle, resume, close and pipeline verified |
 | T07-T03 | Verify lossless and recorded runs | Complete | — | G01, G02 | All 20 rows passed, including synthetic drops and deterministic replay |
 
 ### [T07-T03 Verify lossless and recorded runs](linux-ilnp-testing-implementation-plan.md#t07-t03-verify-lossless-and-recorded-runs)
@@ -1210,8 +1343,8 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T10-T01 | Ordinary reachability | Complete | — | K03, V03 | Stock loss, disabled and enabled controls and fixed-stream continuity verified |
-| T10-T02 | Go resolver and dialer | Complete | — | G03, V03 | 12 named Go tests plus the real public API connection |
+| T10-T01 | Ordinary reachability | Complete | — | K03, V03, K09, V05 | Stock loss, disabled and enabled controls and fixed-stream continuity verified |
+| T10-T02 | Go resolver and dialer | Complete | — | G03, V03, H09, V05 | 12 named Go tests plus the real public API connection |
 
 ### [T10-T01 Ordinary reachability](linux-ilnp-testing-implementation-plan.md#t10-t01-ordinary-reachability)
 

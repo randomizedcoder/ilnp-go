@@ -12,8 +12,10 @@ import (
 // DefaultNonceSize. A strict listener completes only ILNP handshakes;
 // serve ordinary clients from a separate listener on another port.
 type ListenConfig struct {
-	// NonceSize is the Nonce option size in bytes, 4 or 12; zero means
-	// DefaultNonceSize. Every accepted connection must have negotiated it.
+	// NonceSize is the length in bytes, 4 or 12, of the nonce the
+	// listener's connections send; zero means DefaultNonceSize. A client
+	// may still send a nonce of the other length: the experimental kernel
+	// neither rejects nor reports it (see Info.NonceSize).
 	NonceSize int
 	// OnReject, when set, is told about each accepted connection that
 	// failed the ILNP check and was closed. Accept then waits for the next
@@ -74,7 +76,8 @@ func (lc *ListenConfig) Listen(ctx context.Context, network, address string) (*L
 }
 
 // A Listener is a strict ILNPv6 TCP listener. Accept returns only
-// connections that negotiated ILNP with the configured nonce size.
+// connections on which the kernel reports ILNP negotiated, with this end
+// sending a nonce of the configured size.
 type Listener struct {
 	net.Listener
 	size     int

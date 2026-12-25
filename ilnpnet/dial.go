@@ -39,7 +39,9 @@ const DefaultNonceSize = 12
 
 // Info is the ILNP state of a strict connection.
 type Info struct {
-	// NonceSize is the negotiated nonce length in bytes.
+	// NonceSize is the length in bytes of the nonce this end sends. The
+	// experimental kernel accepts a peer nonce of either length and does
+	// not report it, so nothing here bounds the peer's choice.
 	NonceSize int
 	// Local and Peer are the current I-LVs. They change when a locator
 	// moves; the socket's own addresses and cookie do not.
@@ -54,8 +56,9 @@ type Dialer struct {
 	// Dialer always looks up strictly, so a failed query is never
 	// mistaken for a host without ILNP records.
 	Resolver *resolver.Resolver
-	// NonceSize is the nonce length in bytes, 4 or 12. Zero means
-	// DefaultNonceSize.
+	// NonceSize is the length in bytes, 4 or 12, of the nonce this end
+	// sends. Zero means DefaultNonceSize. The peer picks its own; see
+	// Info.NonceSize.
 	NonceSize int
 	// Timeout bounds the whole dial: the lookup and every attempt. Each
 	// candidate gets a share of what is left, as with net.Dialer. Zero

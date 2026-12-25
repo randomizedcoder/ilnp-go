@@ -1,19 +1,19 @@
 # Linux ILNPv6 implementation status
 
-**0 of 43 tasks complete · 0 of 12 phases complete · final integration not run**
+**3 of 43 tasks complete · 1 of 12 phases complete · final integration not run**
 
 Start with [L00](linux-ilnp-implementation-plan.md#l00-baselines). The
 [implementation plan](linux-ilnp-implementation-plan.md) defines the work and
 pass criteria. This tracker starts at [ilnp-go PR #7](https://github.com/randomizedcoder/ilnp-go/pull/7),
 which delivered the [port design](linux-ilnp-port.md), historical source
 inspection, [handover design](ilnp-handover-test.md) and [RFC archive](rfc/README.md).
-Those are design inputs. No kernel build or handover result is recorded yet.
+Those are design inputs. The stock kernel builds. Final acceptance is pending.
 
 ## Progress
 
 | Phase and plan | Complete | State |
 |---|---:|---|
-| [L00 Baselines](linux-ilnp-implementation-plan.md#l00-baselines) | 0/3 | Not started |
+| [L00 Baselines](linux-ilnp-implementation-plan.md#l00-baselines) | 3/3 | Complete |
 | [L01 Stock test lab](linux-ilnp-implementation-plan.md#l01-stock-test-lab) | 0/3 | Not started |
 | [L02 Historical experiment](linux-ilnp-implementation-plan.md#l02-historical-experiment) | 0/3 | Not started |
 | [L03 Namespace and session state](linux-ilnp-implementation-plan.md#l03-namespace-and-session-state) | 0/3 | Not started |
@@ -48,9 +48,9 @@ Those are design inputs. No kernel build or handover result is recorded yet.
 
 | Task | Deliverable | State | Commit / PR | Verification | Notes |
 |---|---|---|---|---|---|
-| L00-T01 | Confirm upstream status and branch at v7.4 | Not started | — | — | — |
-| L00-T02 | Pin and verify kernel and libc inputs | Not started | — | — | — |
-| L00-T03 | Reproduce and classify the historical delta | Not started | — | — | — |
+| L00-T01 | Confirm upstream status and branch at v7.4 | Complete | — | B01 | [Baseline report](linux-ilnp-port.md#baseline-verification-l00) |
+| L00-T02 | Pin and verify kernel and libc inputs | Complete | 73c6a2e | B01 | [Baseline report](linux-ilnp-port.md#baseline-verification-l00) |
+| L00-T03 | Reproduce and classify the historical delta | Complete | — | B01 | [Baseline report](linux-ilnp-port.md#baseline-verification-l00) |
 
 ### L01 Stock test lab
 
@@ -180,7 +180,7 @@ echo gap and the failing transition if applicable.
 
 | Run / date (UTC) | Candidate | Tasks / scenario | Result | Timing or failure | Evidence |
 |---|---|---|---|---|---|
-| — | — | — | — | — | — |
+| B01 / 2026-12-25 | v7.4 | L00 | Pass | 28 files, +2851 / −68 | `nix build path:.#handover-baselines` → `7cb8ghlpnbrizdfk6p8n1djaxsr6ly0g-ilnp-baselines` |
 
 ## Blockers and decisions
 
@@ -207,3 +207,4 @@ and keep cross-version results separate from port-to-port acceptance.
 | Date (UTC) | Milestone | Evidence |
 |---|---|---|
 | 2026-12-24 | Port and handover designs merged. Implementation baseline established. | [PR #7](https://github.com/randomizedcoder/ilnp-go/pull/7) |
+| 2026-12-25 | Created local Linux branch `ilnp/v7.4` at `87b69755cfd30f028f8f8822a7f1ea88036f7d88`. Verified inputs and historical differences. | B01 |

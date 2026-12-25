@@ -289,3 +289,27 @@ Keep the first working release available for comparison.
 [addr]: https://github.com/torvalds/linux/blob/87b69755cfd30f028f8f8822a7f1ea88036f7d88/net/ipv6/addrconf.c#L2937-L2956
 [notify]: https://github.com/torvalds/linux/blob/87b69755cfd30f028f8f8822a7f1ea88036f7d88/net/ipv6/addrconf.c#L1209
 [dad]: https://github.com/torvalds/linux/blob/87b69755cfd30f028f8f8822a7f1ea88036f7d88/net/ipv6/addrconf.c#L4371-L4384
+
+## Baseline verification (L00)
+
+On 2026-12-25 UTC the [public ILNP repositories](https://github.com/ilnp)
+listed the Linux and libc projects above and a FreeBSD port. The Linux
+master still pointed to the reference revision. Its separate
+[Locator Update fix](https://github.com/ilnp/ilnp-public-1/commit/96efc6506e84b46d41a2998c14c9041470f6d800)
+diverges by one commit each way and changes the two ILNP-specific files.
+Keep master for reproduction and use the RFCs for the new wire format.
+This check covers public sources only.
+
+Run `nix build path:.#handover-baselines --no-link --print-out-paths`
+to verify the five [pinned archives](../upstream/pins.json), repeat both
+archive comparisons and check the exact [per-file counts](../upstream/linux-4.9.52.numstat)
+against the classification above. The output includes the normalized
+libc patch. GNU libc 2.24 already has the sixth hosts hunk's NO_DATA
+result. The builder verifies that line before omitting that hunk and
+applies the rest with zero fuzz.
+
+The original ILNP kernel files credit Saleem Bhatti, Ryo Yanagida, Khawar
+Shehzad and Ditchaphong Phoomikiattisak (2019, dual BSD/GPLv2). Retain
+their notices on any adapted code. The libc patch README credits Ryo
+Yanagida and Saleem N. Bhatti (2019). The archive comparison imports
+no reference implementation into the modern kernel.

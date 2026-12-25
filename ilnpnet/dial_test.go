@@ -81,6 +81,7 @@ var zone = []dnsmessage.Resource{
 	nidRR("noloc.ilnp.test.", nid),
 	loopbackRR("plain.ilnp.test."),
 	aaaaRR("plain.ilnp.test.", "2001:db8::1"),
+	loopbackRR("web.ilnp.test."),
 	loopbackRR("broken.ilnp.test."),
 	// The search list turns broken.ilnp.test into this NODATA name after
 	// the as-is query fails.

@@ -40,7 +40,7 @@ def stop(proc):
 class Guest:
     def __init__(self, stack, role, kernel, image, tmp, out):
         self.role = role
-        args = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "1024",
+        args = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "2048",
                 "-nodefaults", "-no-reboot", "-display", "none", "-kernel", kernel,
                 "-initrd", image, "-append", "console=ttyS0 panic=1",
                 "-serial", f"file:{out}/{role}.log", "-serial", "stdio"]

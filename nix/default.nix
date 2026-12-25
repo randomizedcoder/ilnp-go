@@ -22,15 +22,26 @@ let
     );
   enabled = variant { enabled = true; };
   disabled = variant { };
-  handover = import ./microvms/handover.nix {
-    inherit pkgs;
-    kernel = stock;
-    development = {
-      inherit binaries disabled;
-      kernel = enabled;
-      probe = import ./kernel/selftest.nix { inherit pkgs; };
+  lab =
+    endpoint:
+    import ./microvms/handover.nix {
+      inherit pkgs;
+      kernel = stock;
+      development = {
+        inherit binaries disabled;
+        kernel = endpoint;
+        probe = import ./kernel/selftest.nix { inherit pkgs; };
+      };
     };
-  };
+
+  handover = lab enabled;
+  sanitizer =
+    debug:
+    variant {
+      inherit debug;
+      enabled = true;
+      kunit = true;
+    };
 
   # The tree less the files no Go build reads, so a docs- or Nix-only change
   # leaves the Go checks cached. Repo-wide checks (nix-fmt, statix, deadnix)
@@ -87,16 +98,10 @@ in
         enabled = true;
         kunit = true;
       };
-      handover-kasan = variant {
-        enabled = true;
-        kunit = true;
-        debug = "kasan";
-      };
-      handover-kcsan = variant {
-        enabled = true;
-        kunit = true;
-        debug = "kcsan";
-      };
+      handover-kasan = sanitizer "kasan";
+      handover-kcsan = sanitizer "kcsan";
+      test-handover-kasan = lab (sanitizer "kasan");
+      test-handover-kcsan = lab (sanitizer "kcsan");
       handover-reference = import ./kernel/reference.nix { inherit pkgs; };
       test-handover-vm = handover;
       test-handover-kvm = import ./microvms/kvm.nix {

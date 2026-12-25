@@ -100,6 +100,16 @@ func (first *identity) check(c *net.TCPConn, size int, seq uint64) error {
 	if err != nil {
 		return err
 	}
+	if err = first.compare(got, status, size, seq); err != nil {
+		return err
+	}
+	log.Printf("frame=%d cookie=%d socket=%v remote=%v nonce_size=%d local=%v peer=%v", seq, got.cookie, got.local, got.peer, size, netip.AddrFrom16(status.Local), netip.AddrFrom16(status.Peer))
+	return nil
+}
+
+// compare requires strict mode at the requested nonce size and, after
+// frame 0 records it, the same cookie and endpoints on every frame.
+func (first *identity) compare(got identity, status info, size int, seq uint64) error {
 	if got.cookie == 0 || status.Negotiated != 1 || int(status.Size) != size {
 		return fmt.Errorf("strict mode not negotiated")
 	}
@@ -109,8 +119,17 @@ func (first *identity) check(c *net.TCPConn, size int, seq uint64) error {
 	if *first != got {
 		return fmt.Errorf("socket identity changed")
 	}
-	log.Printf("frame=%d cookie=%d socket=%v remote=%v nonce_size=%d local=%v peer=%v", seq, got.cookie, got.local, got.peer, size, netip.AddrFrom16(status.Local), netip.AddrFrom16(status.Peer))
 	return nil
+}
+
+// pick returns the only address the client may dial: the first DNS
+// candidate, which must have locator preference 10 and be addr.
+func pick(candidates []resolver.Candidate, addr string) (netip.Addr, error) {
+	want, err := netip.ParseAddr(addr)
+	if err != nil || len(candidates) == 0 || candidates[0].LocatorPreference != 10 || candidates[0].ILV != want {
+		return netip.Addr{}, fmt.Errorf("unexpected DNS candidates %v", candidates)
+	}
+	return want, nil
 }
 
 func open(ctx context.Context, role, addr, port string, size int) (net.Conn, error) {
@@ -138,11 +157,11 @@ func open(ctx context.Context, role, addr, port string, size int) (net.Conn, err
 	if err != nil {
 		return nil, err
 	}
-	candidates := records.Candidates()
-	if len(candidates) == 0 || candidates[0].LocatorPreference != 10 || candidates[0].ILV.String() != addr {
-		return nil, fmt.Errorf("unexpected DNS candidates %v", candidates)
+	target, err := pick(records.Candidates(), addr)
+	if err != nil {
+		return nil, err
 	}
-	dest := net.JoinHostPort(candidates[0].ILV.String(), port)
+	dest := net.JoinHostPort(target.String(), port)
 	log.Print("dial")
 	d := net.Dialer{ControlContext: func(_ context.Context, n, a string, c syscall.RawConn) error { return set(n, a, c) }}
 	d.SetMultipathTCP(false)
@@ -162,11 +181,13 @@ func run(role, addr, port string, size int) error {
 		return fmt.Errorf("expected TCP")
 	}
 	var first identity
-	if err = first.check(c, size, 0); err != nil {
+	verify := func(seq uint64) error { return first.check(c, size, seq) }
+	if err = verify(0); err != nil {
 		return err
 	}
-	markers := make(chan string)
+	var markers chan string
 	if role == "client" {
+		markers = make(chan string)
 		go func() {
 			defer close(markers)
 			scanner := bufio.NewScanner(os.Stdin)
@@ -176,7 +197,16 @@ func run(role, addr, port string, size int) error {
 		}()
 		fmt.Println("connected")
 	}
-	ticker := time.NewTicker(100 * time.Millisecond)
+	return exchange(c, role, markers, os.Stdout, 100*time.Millisecond, verify)
+}
+
+// exchange runs the frame loop on c. The client sends a numbered 64-byte
+// frame each tick, or at once carrying a 32-byte marker from markers, and
+// requires its exact echo; "pause" stops it until the next line. The
+// server echoes frames in sequence. verify runs after every frame, and
+// out gets "paused" and each confirmed marker.
+func exchange(c net.Conn, role string, markers <-chan string, out io.Writer, tick time.Duration, verify func(uint64) error) error {
+	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
 	last := time.Now()
 	for seq := uint64(1); ; seq++ {
@@ -190,7 +220,7 @@ func run(role, addr, port string, size int) error {
 					return io.ErrUnexpectedEOF
 				}
 				if m == "pause" {
-					fmt.Println("paused")
+					fmt.Fprintln(out, "paused")
 					<-markers
 					return io.EOF
 				}
@@ -202,37 +232,35 @@ func run(role, addr, port string, size int) error {
 			binary.BigEndian.PutUint64(frame[:], seq)
 			copy(frame[8:], marker)
 		}
-		if err = c.SetDeadline(last.Add(5 * time.Second)); err != nil {
+		if err := c.SetDeadline(last.Add(5 * time.Second)); err != nil {
 			return err
 		}
 		if role == "server" {
-			if _, err = io.ReadFull(c, frame[:]); err != nil {
+			if _, err := io.ReadFull(c, frame[:]); err != nil {
 				return err
 			}
 			if binary.BigEndian.Uint64(frame[:]) != seq {
 				return fmt.Errorf("frame sequence mismatch")
 			}
 		}
-		if _, err = c.Write(frame[:]); err != nil {
+		if _, err := c.Write(frame[:]); err != nil {
 			return err
 		}
 		if role == "client" {
-			if _, err = io.ReadFull(c, echo[:]); err != nil {
+			if _, err := io.ReadFull(c, echo[:]); err != nil {
 				return err
 			}
 			if echo != frame {
 				return fmt.Errorf("echo mismatch")
 			}
-		}
-		if role == "client" {
 			log.Printf("gap_us=%d", time.Since(last).Microseconds())
 		}
 		last = time.Now()
-		if err = first.check(c, size, seq); err != nil {
+		if err := verify(seq); err != nil {
 			return err
 		}
 		if marker != "" {
-			fmt.Println(marker)
+			fmt.Fprintln(out, marker)
 		}
 	}
 }

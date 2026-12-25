@@ -10,7 +10,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 IPV6_ILNP_STRICT = 79
-IPV6_ILNP_INFO = 80
+IPV6_ILNP_INFO = 81
 
 
 def ip(*args):
@@ -68,8 +68,8 @@ def pair(stack, index, size):
     server.settimeout(4)
     listener.close()
     for conn in (client, server):
-        info = conn.getsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_INFO, 40)
-        if struct.unpack_from("=II", info) != (1, size):
+        info = conn.getsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_INFO, 44)
+        if len(info) != 44 or struct.unpack_from("=II32xI", info) != (1, size, size):
             raise RuntimeError("missing strict session")
     return left, right, client, server
 

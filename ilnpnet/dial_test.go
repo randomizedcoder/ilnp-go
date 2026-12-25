@@ -110,9 +110,10 @@ func handler() dnstest.Handler {
 
 // outcome is a fake strict attempt's result. size, when set, is the nonce
 // size the kernel reports instead of the one requested.
+// outcome is how a candidate answers. Zero sizes mean the size dialled.
 type outcome struct {
-	err  error
-	size int
+	err            error
+	size, peerSize int
 }
 
 func TestDialContext(t *testing.T) {
@@ -173,6 +174,7 @@ func TestDialContext(t *testing.T) {
 		host        string
 		service     string
 		nonceSize   int
+		peerSize    int
 		timeout     time.Duration
 		fallback    bool
 		outcomes    map[string]outcome
@@ -196,6 +198,14 @@ func TestDialContext(t *testing.T) {
 		{description: "wrong nonce size everywhere", host: "node.ilnp.test",
 			outcomes: map[string]outcome{n10: {size: 4}, n20: {size: 4}},
 			attempts: []string{n10 + "/12", n20 + "/12"}, expected: is(ErrNotNegotiated)},
+		{description: "peer nonce of the other length accepted by default", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {peerSize: 4}},
+			attempts: []string{n10 + "/12"}},
+		{description: "required peer nonce size", host: "node.ilnp.test", peerSize: 4, outcomes: map[string]outcome{n10: {peerSize: 4}},
+			attempts: []string{n10 + "/12"}},
+		{description: "wrong peer nonce size moves on", host: "node.ilnp.test", peerSize: 12, outcomes: map[string]outcome{n10: {peerSize: 4}},
+			attempts: []string{n10 + "/12", n20 + "/12"}},
+		{description: "wrong peer nonce size everywhere", host: "node.ilnp.test", peerSize: 4, fallback: true,
+			attempts: []string{n10 + "/12", n20 + "/12"}, expected: is(ErrNotNegotiated)},
 		{description: "not negotiated", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {err: ErrNotNegotiated}, n20: {err: ErrNotNegotiated}},
 			attempts: []string{n10 + "/12", n20 + "/12"}, expected: is(ErrNotNegotiated)},
 		{description: "kernel without ILNP stops", host: "node.ilnp.test", outcomes: map[string]outcome{n10: {err: ErrUnsupported}},
@@ -218,6 +228,8 @@ func TestDialContext(t *testing.T) {
 		{description: "lookup out of time", host: "node.ilnp.test", fallback: true, timeout: time.Nanosecond, expected: timeout},
 		{description: "nonce size 8", host: "node.ilnp.test", nonceSize: 8, expected: anyErr},
 		{description: "negative nonce size", host: "node.ilnp.test", nonceSize: -4, expected: anyErr},
+		{description: "peer nonce size 8", host: "node.ilnp.test", peerSize: 8, expected: anyErr},
+		{description: "negative peer nonce size", host: "node.ilnp.test", peerSize: -12, expected: anyErr},
 		{description: "udp", network: "udp", host: "node.ilnp.test", expected: unknownNetwork},
 		{description: "tcp4", network: "tcp4", host: "node.ilnp.test", expected: unknownNetwork},
 		{description: "missing port", host: "node.ilnp.test", service: "-", expected: addrError},
@@ -228,7 +240,7 @@ func TestDialContext(t *testing.T) {
 				mu       sync.Mutex
 				attempts []string
 			)
-			d := &Dialer{Resolver: r, NonceSize: tc.nonceSize, Timeout: tc.timeout}
+			d := &Dialer{Resolver: r, NonceSize: tc.nonceSize, PeerNonceSize: tc.peerSize, Timeout: tc.timeout}
 			if tc.fallback {
 				d.Fallback = &net.Dialer{Resolver: viaDNS}
 			}
@@ -247,12 +259,16 @@ func TestDialContext(t *testing.T) {
 				if o.err != nil {
 					return nil, Info{}, o.err
 				}
+				peerSize := size
+				if o.peerSize != 0 {
+					peerSize = o.peerSize
+				}
 				if o.size != 0 {
 					size = o.size
 				}
 				a, b := net.Pipe()
 				t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
-				return a, Info{NonceSize: size}, nil
+				return a, Info{NonceSize: size, PeerNonceSize: peerSize}, nil
 			}
 			network := tc.network
 			if network == "" {

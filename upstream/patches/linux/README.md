@@ -9,8 +9,9 @@ Read [series](series) in order. Patches 1–2 provide namespace and session
 state, 3 adds wire helpers, 4 adds strict TCP and the C selftest, 5 maps
 flows to their original sockets, 6 adds live locator changes and 7 handles
 late segments on a previous path. Patch 8 separates delivery of early data
-from selection of the reply path. The first six patches were exported
-together. The final two are follow-ups.
+from selection of the reply path. Patch 9 moves the info query off
+netfilter's option 80 and reports the peer's nonce size. The first six
+patches were exported together. The final three are follow-ups.
 
 [series.nix](../../../nix/kernel/series.nix) checks each mail header against
 the corresponding commit and each patch against [SHA256SUMS](SHA256SUMS).
@@ -49,11 +50,14 @@ both endpoints. It defaults off. The C reference program lives at
 1. Create an IPv6 TCP socket and set `IPV6_V6ONLY`. Before connect or
    listen, set `IPV6_ILNP_STRICT` (79 at level `IPPROTO_IPV6`) to an
    `int` nonce size of 4 or 12 bytes. Both endpoints must opt in.
-2. Query `IPV6_ILNP_INFO` (80) on the connected and accepted sockets.
-   The 40-byte structure contains two native-endian unsigned 32-bit fields
-   (`negotiated`, `nonce_size`), then the current local and peer IPv6
-   addresses in network order. Require `negotiated == 1`. Nonce values
-   stay private. The application-visible addresses and socket cookies
+2. Query `IPV6_ILNP_INFO` (81) on the connected and accepted sockets.
+   The 44-byte structure contains two native-endian unsigned 32-bit fields
+   (`negotiated`, `nonce_size`), the current local and peer IPv6 addresses
+   in network order, then a native-endian `peer_nonce_size`. Require
+   `negotiated == 1`. `nonce_size` is the length this end sends and
+   `peer_nonce_size` the length the peer sends: RFC 6744 lets each end
+   choose 4 or 12, and the kernel accepts either. Nonce values stay
+   private. The application-visible addresses and socket cookies
    stay fixed through handovers.
 3. Expect `ENOPROTOOPT` with the feature disabled, `EOPNOTSUPP` for UDP,
    dual-stack, device-bound or reuseport sockets, `EINVAL` for an invalid

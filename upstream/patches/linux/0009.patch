@@ -1,0 +1,151 @@
+From e98b454b31b4767b79224f4089712129560af1b1 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <64496590+randomizedcoder@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 23:02:26 -0800
+Subject: [PATCH] ipv6: move ILNP_INFO off IP6T_SO_ORIGINAL_DST and report the
+ peer nonce size
+
+IPV6_ILNP_INFO took 80, which netfilter already uses for
+IP6T_SO_ORIGINAL_DST. With CONFIG_IPV6_ILNP the ILNP case answered first,
+so an IPv6 transparent proxy could no longer read the original
+destination. Use 81.
+
+RFC 6744 lets each end send a 4 or 12-byte nonce, and the SYN and SYN-ACK
+paths accept either. The query reported only the local length, so an
+application could not tell what its peer sends. Append peer_nonce_size,
+set once negotiated, and grow the structure to 44 bytes. The C selftest
+checks both lengths and accepts LOCAL/PEER sizes such as 4/12.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ include/uapi/linux/in6.h               |  9 +++++--
+ net/ipv6/ipv6_sockglue.c               |  1 +
+ tools/testing/selftests/net/ilnp_tcp.c | 37 ++++++++++++++++++--------
+ 3 files changed, 34 insertions(+), 13 deletions(-)
+
+diff --git a/include/uapi/linux/in6.h b/include/uapi/linux/in6.h
+index f997b34e7f322e09492581541bb8440fd859fc9c..0c07efe17a300c58f4b5eeef24925026cf5ad10c 100644
+--- a/include/uapi/linux/in6.h
++++ b/include/uapi/linux/in6.h
+@@ -289,14 +289,19 @@ struct in6_flowlabel_req {
+ #define IPV6_TRANSPARENT        75
+ #define IPV6_UNICAST_IF         76
+ #define IPV6_RECVFRAGSIZE	77
+-/* Experimental ILNPv6 profile. Set nonce size in bytes before use. */
++/* Experimental ILNPv6 profile. Set nonce size in bytes before use.
++ * 80 is IP6T_SO_ORIGINAL_DST, so the query uses 81. nonce_size is the
++ * length this end sends; peer_nonce_size is the length the peer sends,
++ * which RFC 6744 lets it choose independently. It is 0 until negotiated.
++ */
+ #define IPV6_ILNP_STRICT	79
+-#define IPV6_ILNP_INFO		80
++#define IPV6_ILNP_INFO		81
+ struct ipv6_ilnp_info {
+ 	__u32 negotiated;
+ 	__u32 nonce_size;
+ 	struct in6_addr local;
+ 	struct in6_addr peer;
++	__u32 peer_nonce_size;
+ };
+ 
+ #define IPV6_FREEBIND		78
+diff --git a/net/ipv6/ipv6_sockglue.c b/net/ipv6/ipv6_sockglue.c
+index 7b5563b5ae09318311c5e744d07414c8a23dae8c..c917d58547dc7b2b7f2f69884957ec99624fe582 100644
+--- a/net/ipv6/ipv6_sockglue.c
++++ b/net/ipv6/ipv6_sockglue.c
+@@ -1041,6 +1041,7 @@ int do_ipv6_getsockopt(struct sock *sk, int level, int optname,
+ 			ilnp_read_path(np->ilnp_session, &path);
+ 			info.local = path.local;
+ 			info.peer = path.peer;
++			info.peer_nonce_size = np->ilnp.rx.len;
+ 			info.negotiated = 1;
+ 		}
+ 		sockopt_release_sock(sk);
+diff --git a/tools/testing/selftests/net/ilnp_tcp.c b/tools/testing/selftests/net/ilnp_tcp.c
+index c4321b500984f8b780c6c449b92298c9dbcff729..6321a69cc404539cf440b34f5e1e2b01025a26d3 100644
+--- a/tools/testing/selftests/net/ilnp_tcp.c
++++ b/tools/testing/selftests/net/ilnp_tcp.c
+@@ -1,8 +1,10 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+-/* Run once per guest: ilnp_tcp server|client <server IPv6 address> 4|12 [9002|9003].
+- * Client stdin carries one marker per line. Query both sockets on every
+- * echo. IPV6_ILNP_STRICT takes an int nonce length, IPV6_ILNP_INFO returns
+- * a native-endian status pair and the two current network-order addresses.
++/* Run once per guest: ilnp_tcp server|client <server IPv6 address> SIZE [9002|9003].
++ * SIZE is 4 or 12, or LOCAL/PEER such as 4/12 when the peer sends the other
++ * length. Client stdin carries one marker per line. Query both sockets on
++ * every echo. IPV6_ILNP_STRICT takes an int nonce length, IPV6_ILNP_INFO
++ * returns a native-endian status pair, the two current network-order
++ * addresses and the peer's nonce length.
+  */
+ #include <arpa/inet.h>
+ #include <errno.h>
+@@ -23,6 +25,8 @@ static void check(int rc, const char *label)
+ 		error(1, errno, "%s", label);
+ }
+ 
++static int peer_size;
++
+ static void query(int fd, int size)
+ {
+ 	static uint64_t initial;
+@@ -38,7 +42,8 @@ static void query(int fd, int size)
+ 	uint64_t cookie;
+ 
+ 	check(getsockopt(fd, IPPROTO_IPV6, IPV6_ILNP_INFO, &info, &len), "info");
+-	if (len != sizeof(info) || !info.negotiated || info.nonce_size != size)
++	if (len != sizeof(info) || !info.negotiated || info.nonce_size != size ||
++	    info.peer_nonce_size != peer_size)
+ 		error(1, 0, "strict negotiation failed");
+ 	len = sizeof(cookie);
+ 	check(getsockopt(fd, SOL_SOCKET, SO_COOKIE, &cookie, &len), "cookie");
+@@ -60,8 +65,8 @@ static void query(int fd, int size)
+ 	if (!inet_ntop(AF_INET6, &info.local, src, sizeof(src)) ||
+ 	    !inet_ntop(AF_INET6, &info.peer, dst, sizeof(dst)))
+ 		error(1, errno, "inet_ntop");
+-	fprintf(stderr, "cookie=%llu nonce_size=%d local=%s peer=%s gap_us=%lld ports=%u,%u\n",
+-		(unsigned long long)cookie, size, src, dst,
++	fprintf(stderr, "cookie=%llu nonce_size=%d local=%s peer=%s peer_nonce_size=%d gap_us=%lld ports=%u,%u\n",
++		(unsigned long long)cookie, size, src, dst, peer_size,
+ 		(long long)(last ? stamp - last : 0),
+ 		ntohs(local.sin6_port), ntohs(peer.sin6_port));
+ 	last = stamp;
+@@ -74,6 +79,11 @@ static void expect_error(int fd, int size, int expected)
+ 		error(1, errno, "expected strict mode errno %d", expected);
+ }
+ 
++static int nonce_size(const char *arg)
++{
++	return strcmp(arg, "4") ? strcmp(arg, "12") ? 0 : 12 : 4;
++}
++
+ static void transfer(int fd, char *buf, size_t len, int send_data)
+ {
+ 	while (len) {
+@@ -91,18 +101,23 @@ int main(int argc, char **argv)
+ {
+ 	struct sockaddr_in6 addr = { .sin6_family = AF_INET6,
+ 				    .sin6_port = htons(9002) };
+-	char frame[64], echo[64];
++	char frame[64], echo[64], *slash;
+ 	int size, fd, udp, one = 1;
+ 
+-	if ((argc != 4 && argc != 5) || inet_pton(AF_INET6, argv[2], &addr.sin6_addr) != 1 ||
+-	    (strcmp(argv[3], "4") && strcmp(argv[3], "12")))
++	if ((argc != 4 && argc != 5) || inet_pton(AF_INET6, argv[2], &addr.sin6_addr) != 1)
++		return 2;
++	slash = strchr(argv[3], '/');
++	if (slash)
++		*slash++ = '\0';
++	size = nonce_size(argv[3]);
++	peer_size = slash ? nonce_size(slash) : size;
++	if (!size || !peer_size)
+ 		return 2;
+ 	if (argc == 5) {
+ 		if (strcmp(argv[4], "9002") && strcmp(argv[4], "9003"))
+ 			return 2;
+ 		addr.sin6_port = htons(atoi(argv[4]));
+ 	}
+-	size = atoi(argv[3]);
+ 	setbuf(stdout, NULL);
+ 	udp = socket(AF_INET6, SOCK_DGRAM, 0);
+ 	check(udp, "udp");

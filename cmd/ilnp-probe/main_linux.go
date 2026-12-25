@@ -23,7 +23,7 @@ import (
 // Private to the v7.4 experimental UAPI and the x86_64 guest.
 const (
 	strictOpt = 79
-	infoOpt   = 80
+	infoOpt   = 81
 	cookieOpt = 57
 )
 
@@ -45,10 +45,11 @@ func strict(size int) func(string, string, syscall.RawConn) error {
 type info struct {
 	Negotiated, Size uint32
 	Local, Peer      [16]byte
+	PeerSize         uint32
 }
 
 func option[T info | uint64](fd uintptr, level, opt uintptr, v *T) error {
-	// The only supported result types have 8 and 40 byte layouts.
+	// The only supported result types have 8 and 44 byte layouts.
 	size := uint32(unsafe.Sizeof(*v))                                                                                                      // #nosec G115 -- constrained above
 	_, _, errno := syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, level, opt, uintptr(unsafe.Pointer(v)), uintptr(unsafe.Pointer(&size)), 0) // #nosec G103 -- syscall writes only the two fixed-size output buffers
 	if errno != 0 {
@@ -107,10 +108,11 @@ func (first *identity) check(c *net.TCPConn, size int, seq uint64) error {
 	return nil
 }
 
-// compare requires strict mode at the requested nonce size and, after
+// compare requires strict mode with the requested nonce size in both
+// directions and, after
 // frame 0 records it, the same cookie and endpoints on every frame.
 func (first *identity) compare(got identity, status info, size int, seq uint64) error {
-	if got.cookie == 0 || status.Negotiated != 1 || int(status.Size) != size {
+	if got.cookie == 0 || status.Negotiated != 1 || int(status.Size) != size || int(status.PeerSize) != size {
 		return fmt.Errorf("strict mode not negotiated")
 	}
 	if seq == 0 {

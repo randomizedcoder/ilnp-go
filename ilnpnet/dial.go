@@ -39,10 +39,10 @@ const DefaultNonceSize = 12
 
 // Info is the ILNP state of a strict connection.
 type Info struct {
-	// NonceSize is the length in bytes of the nonce this end sends. The
-	// experimental kernel accepts a peer nonce of either length and does
-	// not report it, so nothing here bounds the peer's choice.
-	NonceSize int
+	// NonceSize is the length in bytes of the nonce this end sends, and
+	// PeerNonceSize the length the peer sends. RFC 6744 lets each end
+	// choose 4 or 12 independently.
+	NonceSize, PeerNonceSize int
 	// Local and Peer are the current I-LVs. They change when a locator
 	// moves; the socket's own addresses and cookie do not.
 	Local, Peer netip.Addr
@@ -57,9 +57,11 @@ type Dialer struct {
 	// mistaken for a host without ILNP records.
 	Resolver *resolver.Resolver
 	// NonceSize is the length in bytes, 4 or 12, of the nonce this end
-	// sends. Zero means DefaultNonceSize. The peer picks its own; see
-	// Info.NonceSize.
+	// sends. Zero means DefaultNonceSize.
 	NonceSize int
+	// PeerNonceSize, when 4 or 12, rejects a server that sends a nonce
+	// of any other length. Zero accepts either.
+	PeerNonceSize int
 	// Timeout bounds the whole dial: the lookup and every attempt. Each
 	// candidate gets a share of what is left, as with net.Dialer. Zero
 	// means no limit beyond the context.
@@ -96,12 +98,9 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 	if network != "tcp" && network != "tcp6" {
 		return fail(net.UnknownNetworkError(network))
 	}
-	size := d.NonceSize
-	if size == 0 {
-		size = DefaultNonceSize
-	}
-	if size != 4 && size != 12 {
-		return fail(fmt.Errorf("ilnpnet: invalid nonce size %d", size))
+	size, err := sizes(d.NonceSize, d.PeerNonceSize)
+	if err != nil {
+		return fail(err)
 	}
 	if d.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -156,9 +155,10 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 		actx, cancel := share(ctx, len(candidates)-i)
 		conn, info, err := dial(actx, addr, size)
 		cancel()
-		if err == nil && info.NonceSize != size {
-			_ = conn.Close()
-			err = ErrNotNegotiated
+		if err == nil {
+			if err = info.check(size, d.PeerNonceSize); err != nil {
+				_ = conn.Close()
+			}
 		}
 		if err == nil {
 			return conn, nil
@@ -191,4 +191,32 @@ func share(ctx context.Context, remaining int) (context.Context, context.CancelF
 		each = min(minShare, left)
 	}
 	return context.WithTimeout(ctx, each)
+}
+
+// sizes returns the nonce size this end sends, after checking both
+// configured sizes. Zero means DefaultNonceSize for this end and any
+// length for the peer.
+func sizes(local, peer int) (int, error) {
+	if local == 0 {
+		local = DefaultNonceSize
+	}
+	if local != 4 && local != 12 {
+		return 0, fmt.Errorf("ilnpnet: invalid nonce size %d", local)
+	}
+	if peer != 0 && peer != 4 && peer != 12 {
+		return 0, fmt.Errorf("ilnpnet: invalid peer nonce size %d", peer)
+	}
+	return local, nil
+}
+
+// check reports whether i has the nonce sizes a Dialer or Listener asked
+// for. A peer of 0 accepts either length.
+func (i Info) check(local, peer int) error {
+	if i.NonceSize != local {
+		return fmt.Errorf("%w: nonce size %d, expected %d", ErrNotNegotiated, i.NonceSize, local)
+	}
+	if peer != 0 && i.PeerNonceSize != peer {
+		return fmt.Errorf("%w: peer nonce size %d, expected %d", ErrNotNegotiated, i.PeerNonceSize, peer)
+	}
+	return nil
 }

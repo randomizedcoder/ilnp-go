@@ -60,7 +60,7 @@ func TestCompare(t *testing.T) {
 	moved.peer = netip.MustParseAddrPort("[2001:db8:1140:1000:14:4fff:ff20:ee64]:9003")
 	recookied := a
 	recookied.cookie = 8
-	strict4 := info{Negotiated: 1, Size: 4}
+	strict4 := info{Negotiated: 1, Size: 4, PeerSize: 4}
 	for _, tc := range []struct {
 		description string
 		first       identity
@@ -73,11 +73,14 @@ func TestCompare(t *testing.T) {
 	}{
 		{description: "frame 0 records the identity", got: a, status: strict4, size: 4, expected: "", recorded: a},
 		{description: "later frame unchanged", first: a, got: a, status: strict4, size: 4, seq: 5, expected: "", recorded: a},
-		{description: "12-byte nonce", got: a, status: info{Negotiated: 1, Size: 12}, size: 12, expected: "", recorded: a},
+		{description: "12-byte nonce", got: a, status: info{Negotiated: 1, Size: 12, PeerSize: 12}, size: 12, expected: "", recorded: a},
 		{description: "zero cookie", got: identity{local: a.local, peer: a.peer}, status: strict4, size: 4, expected: "strict mode not negotiated"},
-		{description: "not negotiated", got: a, status: info{Size: 4}, size: 4, expected: "strict mode not negotiated"},
-		{description: "negotiated value 2", got: a, status: info{Negotiated: 2, Size: 4}, size: 4, expected: "strict mode not negotiated"},
-		{description: "nonce size differs", got: a, status: info{Negotiated: 1, Size: 12}, size: 4, expected: "strict mode not negotiated"},
+		{description: "not negotiated", got: a, status: info{Size: 4, PeerSize: 4}, size: 4, expected: "strict mode not negotiated"},
+		{description: "negotiated value 2", got: a, status: info{Negotiated: 2, Size: 4, PeerSize: 4}, size: 4, expected: "strict mode not negotiated"},
+		{description: "nonce size differs", got: a, status: info{Negotiated: 1, Size: 12, PeerSize: 4}, size: 4, expected: "strict mode not negotiated"},
+		{description: "peer sends a 12-byte nonce", got: a, status: info{Negotiated: 1, Size: 4, PeerSize: 12}, size: 4, expected: "strict mode not negotiated"},
+		{description: "peer sends a 4-byte nonce", got: a, status: info{Negotiated: 1, Size: 12, PeerSize: 4}, size: 12, expected: "strict mode not negotiated"},
+		{description: "peer size not reported", got: a, status: info{Negotiated: 1, Size: 4}, size: 4, expected: "strict mode not negotiated"},
 		{description: "cookie changes", first: a, got: recookied, status: strict4, size: 4, seq: 3, expected: "socket identity changed", recorded: a},
 		{description: "peer port changes", first: a, got: moved, status: strict4, size: 4, seq: 1, expected: "socket identity changed", recorded: a},
 		{description: "frame 0 replaces a stale record", first: moved, got: a, status: strict4, size: 4, expected: "", recorded: a},

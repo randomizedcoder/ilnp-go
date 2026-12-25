@@ -335,8 +335,11 @@ func TestDialContext(t *testing.T) {
 				if !slices.Equal(ordinary, wantOrdinary) {
 					t.Errorf("ordinary dials %v, expected %v", ordinary, wantOrdinary)
 				}
-				if fallbackDNS != nil && (fallbackDNS.Queries() > 0) != tc.viaFallback {
-					t.Errorf("ordinary DNS queries %d, expected fallback %t", fallbackDNS.Queries(), tc.viaFallback)
+				// The ordinary lookup runs beside the ILNP one whenever a
+				// fallback is configured, so its queries do not show that
+				// the dial fell back. The ordinary dials above do.
+				if tc.viaFallback && fallbackDNS.Queries() == 0 {
+					t.Errorf("fell back without an ordinary DNS query")
 				}
 				if len(tc.attempts) == 2 {
 					end, _ := ctx.Deadline()

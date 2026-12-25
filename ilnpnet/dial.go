@@ -1,0 +1,184 @@
+// Package ilnpnet dials TCP connections over ILNPv6.
+//
+// It is experimental. Both endpoints need a Linux kernel with the patches
+// in upstream/patches/linux and CONFIG_IPV6_ILNP enabled. The package uses
+// their private socket options, described in upstream/patches/linux/README.md,
+// and changes when that ABI does.
+//
+// A Dialer resolves the name once with [resolver.Resolver.LookupILNP] and
+// connects to its I-LV candidates in order on strict IPv6 sockets. It
+// never downgrades to ordinary IP unless Fallback is set.
+package ilnpnet
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"time"
+
+	"github.com/randomizedcoder/ilnp-go/resolver"
+)
+
+var (
+	// ErrUnsupported reports a kernel without ILNP strict sockets, or a
+	// platform other than Linux. It matches [errors.ErrUnsupported].
+	ErrUnsupported = fmt.Errorf("ILNPv6 strict sockets unavailable: %w", errors.ErrUnsupported)
+	// ErrNotNegotiated reports a connection on which the kernel did not
+	// confirm strict ILNP at the requested nonce size.
+	ErrNotNegotiated = errors.New("ILNPv6 not negotiated")
+	// ErrNotILNP reports an address that names no ILNPv6 node: an IP
+	// literal, or a host whose lookup found no NID or no L64 locator.
+	ErrNotILNP = errors.New("not an ILNPv6 host")
+)
+
+// DefaultNonceSize is the nonce length in bytes used when
+// Dialer.NonceSize is zero. The kernel also accepts 4.
+const DefaultNonceSize = 12
+
+// Info is the ILNP state of a strict connection.
+type Info struct {
+	// NonceSize is the negotiated nonce length in bytes.
+	NonceSize int
+	// Local and Peer are the current I-LVs. They change when a locator
+	// moves; the socket's own addresses and cookie do not.
+	Local, Peer netip.Addr
+}
+
+// A Dialer connects to ILNPv6 hosts. The zero value resolves with
+// resolver.DefaultResolver, uses DefaultNonceSize and never falls back.
+type Dialer struct {
+	// Resolver looks up the ILNP records. Nil means
+	// resolver.DefaultResolver.
+	Resolver *resolver.Resolver
+	// NonceSize is the nonce length in bytes, 4 or 12. Zero means
+	// DefaultNonceSize.
+	NonceSize int
+	// Timeout bounds the whole dial: the lookup and every attempt. Each
+	// candidate gets a share of what is left, as with net.Dialer. Zero
+	// means no limit beyond the context.
+	Timeout time.Duration
+	// Fallback, when set, dials the original address with ordinary IP
+	// when it is not an ILNPv6 host (ErrNotILNP) or the kernel lacks ILNP
+	// (ErrUnsupported). Nil never downgrades.
+	//
+	// A lookup that fails for any other reason, such as a timeout or a
+	// server failure, never falls back, nor does a failed strict attempt.
+	// DNS is not authenticated, so an attacker who can forge a negative
+	// answer can still force the fallback.
+	Fallback *net.Dialer
+
+	// dial makes one strict attempt. Nil means dialStrict; tests replace
+	// it.
+	dial func(ctx context.Context, addr netip.AddrPort, nonceSize int) (net.Conn, Info, error)
+}
+
+// Dial connects to address on network; see DialContext.
+func (d *Dialer) Dial(network, address string) (net.Conn, error) {
+	return d.DialContext(context.Background(), network, address)
+}
+
+// DialContext connects to address, a "host:port", on network "tcp" or
+// "tcp6". The host must be an ILNP name. The returned connection keeps
+// its socket addresses through handovers; use ConnInfo for the current
+// I-LVs. Since the name is not replaced, a TLS client or an
+// http.Transport using DialContext still verifies the original host.
+func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	fail := func(err error) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: network, Err: err}
+	}
+	if network != "tcp" && network != "tcp6" {
+		return fail(net.UnknownNetworkError(network))
+	}
+	size := d.NonceSize
+	if size == 0 {
+		size = DefaultNonceSize
+	}
+	if size != 4 && size != 12 {
+		return fail(fmt.Errorf("ilnpnet: invalid nonce size %d", size))
+	}
+	if d.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.Timeout)
+		defer cancel()
+	}
+	host, service, err := net.SplitHostPort(address)
+	if err != nil {
+		return fail(err)
+	}
+	port, err := net.DefaultResolver.LookupPort(ctx, "tcp", service)
+	if err != nil {
+		return fail(err)
+	}
+	fallback := func(cause error) (net.Conn, error) {
+		if d.Fallback == nil {
+			return fail(cause)
+		}
+		return d.Fallback.DialContext(ctx, network, address)
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return fallback(fmt.Errorf("%w: %s is an IP address", ErrNotILNP, host))
+	}
+	r := d.Resolver
+	if r == nil {
+		r = resolver.DefaultResolver
+	}
+	set, err := r.LookupILNP(ctx, host)
+	if err != nil {
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			return fallback(fmt.Errorf("%w: %w", ErrNotILNP, err))
+		}
+		return fail(err)
+	}
+	candidates := set.Candidates()
+	if len(candidates) == 0 {
+		return fallback(fmt.Errorf("%w: %s has no L64 locator", ErrNotILNP, host))
+	}
+	dial := d.dial
+	if dial == nil {
+		dial = dialStrict
+	}
+	var errs []error
+	for i, c := range candidates {
+		addr := netip.AddrPortFrom(c.ILV, uint16(port)) // #nosec G115 -- LookupPort returns 0..65535
+		actx, cancel := share(ctx, len(candidates)-i)
+		conn, info, err := dial(actx, addr, size)
+		cancel()
+		if err == nil && info.NonceSize != size {
+			_ = conn.Close()
+			err = ErrNotNegotiated
+		}
+		if err == nil {
+			return conn, nil
+		}
+		if errors.Is(err, ErrUnsupported) {
+			// The kernel, not the candidate, is at fault.
+			return fallback(err)
+		}
+		errs = append(errs, fmt.Errorf("%v: %w", addr, err))
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return fail(errors.Join(errs...))
+}
+
+// minShare is the least time an attempt gets when there is that much
+// left, as in package net.
+const minShare = 2 * time.Second
+
+// share gives the next of remaining attempts its part of ctx's deadline.
+func share(ctx context.Context, remaining int) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok || remaining <= 1 {
+		return context.WithCancel(ctx)
+	}
+	left := time.Until(deadline)
+	each := left / time.Duration(remaining)
+	if each < minShare {
+		each = min(minShare, left)
+	}
+	return context.WithTimeout(ctx, each)
+}

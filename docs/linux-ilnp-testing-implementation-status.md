@@ -1,16 +1,38 @@
 # Linux ILNPv6 testing implementation status
 
-**16 of 39 tasks complete · 4 of 14 phases complete · 132 of 336 variants verified**
+**23 of 39 tasks complete · 6 of 14 phases complete · 226 of 336 variants verified**
+
+The [scenario runner](#scheduled-listener-evidence) verified two Go
+flows across three moves with 43 marked echoes each. Both the original
+port pair and a pair including port 65535 passed. The reverse traversal
+passed on port 1 and the C probe passed on port 9003.
+
+All [22 session and isolation variants](#session-and-routing-evidence)
+passed on the thirteen-patch Linux 7.4 build. Both readers saw all 100
+path changes. With B unreachable, the original TCP connection stayed
+on A. It moved to B after route restoration with both nonce sizes.
+The controller also restored the lab inventory on both interruptions.
+
+All [73 locator and timing variants](#locator-and-time-evidence) passed
+on D07 and again on D12. After a successful move the kernel
+reported only the new locator and no pending update. After five
+unanswered offers the original socket delivered ten more echoes on
+the original link. The old route disappeared in both successful C
+handover checks for ROUTE-004.
+
+The [namespace runs](#namespace-recreation-evidence) kept one TCP
+connection alive while another pair of namespaces was deleted and
+recreated with the original names and tuple. Both pairs completed
+ten distinct echoes each after recreation.
 
 All [31 socket contract variants](#socket-contract-evidence) and all
-nine L11 regression checks passed on the eleven-patch series.
-All [17 ordinary IPv6 and Go variants](#go-and-ordinary-ipv6-evidence)
-passed. After [five unanswered updates](#timeout-evidence) the C
-connection still delivered ten fresh echoes on its original path.
+nine L11 regression checks passed again on the thirteen-patch series.
+The [17 ordinary IPv6 and Go variants](#go-and-ordinary-ipv6-evidence)
+passed on D06.
 
 All **51 wire and identity variants** passed on the [KUnit build](#wire-and-identity-evidence).
-Both endpoints passed all 39 kernel cases and the C stream moved from
-link 0 to link 1 with its original application tuple. All 20 trace
+Both endpoints passed all 125 kernel cases on D12.
+The C stream moved to link 1 with its original application tuple. All 20 trace
 variants passed, including [offline replay of recorded drops](#trace-replay-evidence).
 
 On the earlier nine-patch Linux 7.4 port, the
@@ -30,8 +52,8 @@ is historical evidence. See the [testing design](linux-ilnp-testing-design.md) a
 | P0 / P1 / P2 templates | 66 / 35 / 4 |
 | P0 / P1 / P2 variants | 185 / 101 / 50 |
 | Exploratory questions / runs | 5 / 6 |
-| Variant implementation verified / passed / failed / inconclusive / skipped | 132 / 132 / 0 / 0 / 0 |
-| Required P0 and P1 variants awaiting results | 154 |
+| Variant implementation verified / passed / failed / inconclusive / skipped | 226 / 226 / 0 / 0 / 0 |
+| Required P0 and P1 variants awaiting results | 60 |
 | Scheduled P2 variants awaiting results | 50 |
 | Open findings | 0 |
 
@@ -42,12 +64,12 @@ the original rows so they retain their boundary or behavior classification.
 
 | Class | Planned | Implemented | Passed | Failed |
 |---|---:|---:|---:|---:|
-| Positive | 43 | 29 | 29 | 0 |
-| Negative | 68 | 38 | 38 | 0 |
-| Lower boundary | 36 | 20 | 20 | 0 |
-| Upper boundary | 65 | 24 | 24 | 0 |
-| Corner | 124 | 21 | 21 | 0 |
-| Total | 336 | 132 | 132 | 0 |
+| Positive | 43 | 39 | 39 | 0 |
+| Negative | 68 | 62 | 62 | 0 |
+| Lower boundary | 36 | 27 | 27 | 0 |
+| Upper boundary | 65 | 45 | 45 | 0 |
+| Corner | 124 | 53 | 53 | 0 |
+| Total | 336 | 226 | 226 | 0 |
 
 ### Phase progress
 
@@ -62,10 +84,10 @@ is complete.
 | [T01 Table and result infrastructure](linux-ilnp-testing-implementation-plan.md#t01-table-and-result-infrastructure) | [3/3](#t01-register) | — | Complete |
 | [T02 Wire formats and identity](linux-ilnp-testing-implementation-plan.md#t02-wire-formats-and-identity) | [3/3](#t02-register) | 51/51 | Complete |
 | [T03 Socket contract](linux-ilnp-testing-implementation-plan.md#t03-socket-contract) | [3/3](#t03-register) | 31/31 | Complete |
-| [T04 Locators and time](linux-ilnp-testing-implementation-plan.md#t04-locators-and-time) | [0/3](#t04-register) | 1/73 | In progress |
-| [T05 Session ownership and isolation](linux-ilnp-testing-implementation-plan.md#t05-session-ownership-and-isolation) | [0/3](#t05-register) | 0/22 | Not started |
+| [T04 Locators and time](linux-ilnp-testing-implementation-plan.md#t04-locators-and-time) | [3/3](#t04-register) | 73/73 | Complete |
+| [T05 Session ownership and isolation](linux-ilnp-testing-implementation-plan.md#t05-session-ownership-and-isolation) | [3/3](#t05-register) | 22/22 | Complete |
 | [T06 TCP and MTU](linux-ilnp-testing-implementation-plan.md#t06-tcp-and-mtu) | [0/3](#t06-register) | 0/36 | Not started |
-| [T07 Scenario runner and trace proof](linux-ilnp-testing-implementation-plan.md#t07-scenario-runner-and-trace-proof) | [1/3](#t07-register) | 20/20 | In progress |
+| [T07 Scenario runner and trace proof](linux-ilnp-testing-implementation-plan.md#t07-scenario-runner-and-trace-proof) | [2/3](#t07-register) | 20/20 | In progress |
 | [T08 Repeated and overlapping moves](linux-ilnp-testing-implementation-plan.md#t08-repeated-and-overlapping-moves) | [1/2](#t08-register) | 12/16 | In progress |
 | [T09 Controlled changes and recovery](linux-ilnp-testing-implementation-plan.md#t09-controlled-changes-and-recovery) | [0/3](#t09-register) | 0/20 | Not started |
 | [T10 Ordinary IPv6 and Go clients](linux-ilnp-testing-implementation-plan.md#t10-ordinary-ipv6-and-go-clients) | [2/2](#t10-register) | 17/17 | In progress |
@@ -111,6 +133,13 @@ is complete.
 | D04 | D03 plus offline drop replay | Same as D03 | No guest rebuild | Go 1.27.4 | Synthetic tests and replay of saved captures |
 | D05 | D04 plus the T03 runner | `f5798d2013159d6f9c33cb75c3c97bc938d985d5` | Same as B01 | Same toolchain as B01 | [Patch 11](../upstream/patches/linux/0011.patch) changes the C selftest only |
 | D06 | D05 plus public Go API and fixed TCP checks | Same as D05 | Same as B01 | Same toolchain as B01 | Final G03 tightens the error checks in Go test code only |
+| D07 | `526d4991922b` plus T04 | `39f9baf314584fee34c9265aa2fee939a9e4b7a3` | See L01 | Same toolchain as B01 | [Patch 12](../upstream/patches/linux/0012.patch) exposes the clock to the kernel tests and adds KUnit-only publication logs |
+| D08 | D07 plus namespace checks | Same as D07 | Same as D07 | Same toolchain as B01 | Added namespace recreation and checked both current paths during retries |
+| D09 | D08 plus the T05 runner | `4828221becb5f3384638df227449e9bc1a99384c` | See S06 | Same toolchain as B01 | [Patch 13](../upstream/patches/linux/0013.patch) adds session and snapshot tests only |
+| D10 | D09 plus numeric TCP protocol selection | Same as D09 | Same as D09 | Same toolchain as B01 | S05 also serializes DNS startup logs with kernel messages |
+| D11 | D10 plus explicit source rule priorities | Same as D09 | Same as D09 | Same toolchain as B01 | Record rule order and verify both lookups before removing the unreachable rule |
+| D12 | D11 with consistent timeout accounting | Same as D09 | Same as D09 | Same toolchain as B01 | Count offers and replies after QEMU closes the capture |
+| D13 | D12 with scheduled listener ports | Same as D09 | Same as D09 | Same toolchain as B01 | Read the declared port set in the probes and trace verifier |
 
 The ordered patch hashes for B01 through D02 (first nine entries of the
 [current manifest](../upstream/patches/linux/SHA256SUMS)) have
@@ -159,8 +188,8 @@ with L11 on the same revisions.
 | Target | Required result | State | Run ID |
 |---|---|---|---|
 | `test-ilnp-unit` | All selected Go rows and TAP names pass with no skips | Not run | — |
-| `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Not run | — |
-| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K02 |
+| `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Pass on development build | S08 |
+| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K06 |
 | `test-ilnp-extended` | Every required flow and scheduled event accounted for, clean teardown | Not run | — |
 | `test-ilnp-soak` | 100 continuous moves, 32 schedules, 100 clean cycles within four hours | Not run | — |
 | `test-ilnp-debug` | All required KUnit, stress, C handover and SOAK-004 cases pass without diagnostics | Not run | — |
@@ -174,6 +203,10 @@ original run even after resolution. Reopen on recurrence.
 | Finding | Severity and state | Variant and candidate | Expected | Actual | Run and reproduction | Issue and fix | Regression and verification |
 |---|---|---|---|---|---|---|---|
 | F001 | Medium, harness, fixed | K01 go-reuse | Complete client peer address | Serial read stopped after `2001:db8:1140:1000:` on r2. The completed log and marker showed the correct path. | K01 frame 142 and P01 MOVE-001/go-4. H02 splits a line during a read | Require fresh complete lines for each cookie | [EndpointTest](../nix/microvms/test_runner.py), P02 |
+| F002 | Medium, harness, fixed | D09 KUnit client boot | Complete KTAP records | Knot startup text interrupted the SESSION-004 results despite the kernel reporting 125 passes | S02, three virtual CPUs, C handover | [Send Knot logs through /dev/kmsg](../nix/microvms/handover.nix) so printk serializes the records | S05 wire check, both endpoints passed strict parsing |
+| F003 | Low, harness, fixed | D09 ROUTE-002 | Lookup reports unreachable | Guest iproute2 rejected the protocol name without a protocols database | S03, first B lookup | [Use the TCP protocol number](../nix/microvms/guest.py) | S04 reached the routing table |
+| F004 | Medium, harness, fixed | D10 ROUTE-002 | Explicitly unreachable B | The automatic priority put table 101 ahead of the temporary rule | S04 and S05, first B lookup | [Set source rule priorities explicitly](../nix/microvms/runner.py) | S06 and S07, recorded rules and two failed lookups before successful restoration |
+| F005 | Low, harness, fixed | D11 LU-005 | Same packet total in timeout and final reports | 307 and 308 after a delayed TCP ACK | S06, compare timeout.json with verification.json | [Read the closed capture](../nix/microvms/runner.py) and [require equal counts](../nix/microvms/locators.py) | [Regression test](../nix/microvms/test_locators.py) rejects 307 vs 308. S08 replay counted 313 in both |
 
 ## Execution history
 
@@ -207,6 +240,24 @@ Record actual results per layer in the linked artifact.
 | U01 · 2026-12-25 | D06 | T04-T02 and stress regression | `--mode c-timeout` and `--mode stress` | Five updates without replies, ten fresh echoes after timeout. Both namespace sizes passed | [Timeout evidence](#timeout-evidence) |
 | A02 · 2026-12-25 | D06 | T03 repeat | Same target as A01 | All 31 passed again on the updated runner, 76 artifact hashes matched | [Socket contract evidence](#socket-contract-evidence) |
 | K04 · 2026-12-25 | D06 | L11 and host checks | K03 plus H05 targets | Nine checks and all five strict replays passed. All 25 runner tests, Go unit tests and three Nix checks passed | [Socket contract evidence](#socket-contract-evidence) |
+| W03 · 2026-12-25 | D07 | T02 and KUnit | Same target as W01, plus an isolated boot | All 51 passed. Both endpoints and isolated boot passed 110 cases | [Saved transcript](../nix/microvms/testdata/ilnp-cache-v3.ktap) |
+| L01 · 2026-12-25 | D07 | T04 and ROUTE-004 | `nix build path:.#test-ilnp-locators --no-link --print-out-paths -L` | All 73 passed. Replayed the move and timeout twice | [Locator and time evidence](#locator-and-time-evidence) |
+| A03 · 2026-12-25 | D07 | T03 repeat | Same target as A01 | All 31 passed and the C trace replayed twice | [Regressions](#locator-and-time-evidence) |
+| K05 · 2026-12-25 | D07 | L11 and ROUTE-004 | Same target as K03 | Nine checks and five strict replays passed. Both endpoint queries showed B after withdrawal | [Regressions](#locator-and-time-evidence) |
+| H07 · 2026-12-25 | D07 | Host checks | Same targets as H05 | All passed, including 28 runner tests | [Locator report tests](../nix/microvms/test_locators.py) |
+| L02 · 2026-12-25 | D08 | Repeat T04 | Same as L01 plus Nix formatting, statix, deadnix and host tests | All 73 locator cases and 29 host tests passed | [Repeat evidence](#namespace-recreation-evidence) |
+| NS01 · 2026-12-25 | D08 | T05 namespace fixtures | `--mode stress` with KUnit and regular enabled kernels | Passed both nonce sizes on both kernels, including interface reuse, reset and recreation | [Namespace evidence](#namespace-recreation-evidence) |
+| S01 · 2026-12-25 | D09 | Kernel boot tests | `handover-kunit` with `kunit_shutdown=poweroff` and 3, 1, 3 virtual CPUs | All 125 passed on each boot | [Saved transcript](../nix/microvms/testdata/ilnp-cache-v4.ktap) |
+| S02 · 2026-12-25 | D09 | T02–T05 and L11 | Combined Nix build with `--keep-going --keep-failed` | Wire transcript rejected at SESSION-004/255, F002. T04 and T05 could not start. All 31 socket and nine L11 checks passed independently | [Session evidence](#session-and-routing-evidence) |
+| S03 · 2026-12-25 | D09 | NETNS-003 and ROUTE-002 | `--mode cancel` then `--mode c-route --nonce 12` | Both cancellations cleaned up. Route test inconclusive at first lookup, F003 | `/tmp/ilnp-t05-route12/result.json` |
+| S04 · 2026-12-25 | D10 | Smoke and ROUTE-002 | `--mode smoke` then `--mode c-route --nonce 12` | Smoke passed. Lookup via table 101 succeeded unexpectedly, so the unreachable interval was inconclusive | `/tmp/ilnp-t05-retry12/result.json` |
+| S05 · 2026-12-25 | D10 | Combined Nix build | Same as S02 with serialized DNS logging | Wire passed. Both interruptions cleaned up. ROUTE-002 reproduced the table 101 lookup with 4-byte nonces | `/nix/store/27yx0xpqd7nnd92pvnc1r4146psqsv0j-ilnp-sessions-kvm/route` |
+| S06 · 2026-12-25 | D11 | T02–T05, host tests and L11 | `nix build path:.#test-ilnp-sessions path:.#test-ilnp-locators path:.#test-ilnp-contract path:.#test-handover-kvm --no-link --print-out-paths -L` | All 22 session cases, 51 wire, 73 locator, 31 socket and nine L11 checks passed. Replay found F005 in the timeout diagnostics | [Session evidence](#session-and-routing-evidence) |
+| S07 · 2026-12-25 | D11 | Repeat ROUTE-002 | `nix run path:.#test-handover-kunit -- --mode c-route --nonce 12` | Failed lookups bracketed ten A echoes, then both endpoints moved to B | [12-byte repeat](#session-and-routing-evidence) |
+| S08 · 2026-12-25 | D12 | Repeat S06 after F005 | Same targets as S06 plus runner, Go unit, Nix formatting, Statix and deadnix | All 177 T02–T05 rows and nine L11 checks passed. All 33 runner tests, Go and Nix checks passed | [Closed capture](#session-and-routing-evidence) |
+| H08 · 2026-12-25 | D13 | Runner and verifier tests | Host unittest discovery, Nix Go unit, gofmt, vet and golangci-lint | 35 runner tests passed. Lint flagged a test fixture append. All checks passed after using slices.Concat | [Runner cases](../nix/microvms/test_runner.py), [listener cases](../internal/ilnpwire/handover_test.go), [directory cases](../cmd/ilnp-trace/main_test.go) |
+| P03 · 2026-12-25 | D13 | T07-T01 and T07-T02 | Seed 17, four scheduled handovers and independent replay | Four passed. All five archived V02 and twelve P02 traces also matched twice | [Scheduled listeners](#scheduled-listener-evidence) |
+| K06 · 2026-12-25 | D13 | L11 with scheduled port support | `nix build path:.#test-handover-kvm --no-link --print-out-paths -L` | All nine passed, including replay of five strict runs without a scenario file | [L11 evidence](#scheduled-listener-evidence) |
 
 K02 output is `/nix/store/vj4mav02pya1k4a311bgcwccxcrpm2bf-ilnp-handover-kvm`.
 The kernel and config hashes matched B01. The same manifest procedure
@@ -359,6 +410,168 @@ run directories are temporary.
 | U01 | `/tmp/ilnp-t10-c-timeout` | `7358c32bbc65e9f67c771526b83714bcbfe5ee8e4a39be761d1b113910acc1ad` |
 | U01 | `/tmp/ilnp-t10-stress` | `491b3bd195714c06514c742b2a302c3fb3f4fa1d8182f42248cd17ab5e2b73c0` |
 
+### Locator and time evidence
+
+L01 used the [T04 target](../nix/README.md#locator-and-time-tests) on
+the KUnit kernel with `CONFIG_HZ=1000`. All 71 new parameters passed
+in the client and server on both boots. This includes 22 collection
+and selection checks, 19 ACK and delivery checks and 30 clock cases.
+The clock cases compare decisions one tick before, at and one tick
+after the deadline, including wrap and a 65,535-second candidate.
+Version 3 of the [manifest](../nix/microvms/runner.py) required 110
+successful results per endpoint. Use the explicit version to replay L01.
+
+| Evidence | Value |
+|---|---|
+| L01 | `/nix/store/qnis12km2y1ljb01afm8csvcmh6q2963-ilnp-locators-kvm` |
+| Successful move and T02 repeat | `/nix/store/b8jngrj652vfrfybnaxcwryi7hlj0kzl-ilnp-wire-kvm` |
+| Kernel SHA-256 | `49e82de75933dc7eb82c1c199c93741e4acfad5b8e92aa8e230e50b448f1ddd5` |
+| Config SHA-256 | `907d5e967da1e92abd93ec4f3fa0dffd371f49cbf137500dd4a5d5bc8a97b4ea` |
+| Patch manifest SHA-256 | `edfe9246076b62eb0aaa4b499ecae0e6724163ae33482e1e17ef46e9a5583625` |
+| L01 variants.json SHA-256 | `3cfddfcf6547a62806395fece1b6fc5e7c21d5196ea8408b2b626789dedd0213` |
+| A03 | `/nix/store/qx1m5wkq97v4xbrif4hhhnbz4bn9vy33-ilnp-contract-kvm` |
+| K05 | `/nix/store/q47mhlvld6v2a6q5iafcgsi5sz0wgdj9-ilnp-handover-kvm` |
+| Trace verifier | `/nix/store/16k06sc515xd33v7krlp1hf0rzi8fvkb-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+
+LU-001 recorded 211 packets and 21 marked echoes. The two ACKs
+matched the ordered lists `[B,A]` and `[B]`. The client published B with
+two advertised prefixes, then one, each with zero pending. For
+ROUTE-004 the router's exact lookup for `2001:db8:10:0::/64`
+returned an empty result in both L01 and K05. Both probes kept their
+socket cookies and reported B. The verifier matched the last ten
+echoes in both directions on B after withdrawal.
+
+LU-005 recorded 283 packets and 20 marked echoes. The fixed-side
+capture counted five offers and zero ACKs. One timeout appeared in the
+client log with no publication. Both endpoints reported A after the
+last ten echoes. The real worker ran in both scenarios. Neither
+scenario asserts an exact scheduler interval.
+
+All 43 L01 artifact hashes matched.
+Both replays of each capture set agreed with the saved results.
+The 51-row wire and 73-row locator reports reproduced from the
+archived evidence. A03 and K05 ran on the ordinary enabled build,
+with stock and disabled controls. Their socket checks and the five
+strict K05 replays passed.
+
+### Namespace recreation evidence
+
+NS01 ran [the guest stress fixture](../nix/microvms/stress.py) with
+`nix run path:.#test-handover-kunit -- --mode stress` and with
+`test-handover-vm`. Each ran with 4-byte and 12-byte nonces.
+The KUnit guest also passed `ilnp_test_isolation` in its full boot suite.
+Each run checked that distinct payloads on identical TCP tuples returned
+to the corresponding sender. After deleting a pair, the replacement
+reused the names and addresses. All six namespace cookies were distinct
+across the original, surviving and replacement pairs. The surviving
+connection delivered the outstanding payload. Each pair then
+delivered ten fresh echoes.
+
+ROUTE-003 reused interface index 42. Each cycle observed the two-prefix
+offer and retry and echoed on A. Both socket queries still reported A.
+The peer received the reset on close. The guest checked for leftover
+namespace names after both fixtures. The [later runs](#session-and-routing-evidence)
+also interrupted the controller.
+
+The two local run directories are temporary. Their result hashes are
+shown below. L02 reran the locator target after the guest changes.
+
+| Run | Evidence | SHA-256 |
+|---|---|---|
+| NS01 KUnit | `/tmp/ilnp-t05-kunit-stress/result.json` | `bae69b13967b5569a8d960096f0916a2413b87ed281ae0ee50c247c9e629cf63` |
+| NS01 enabled | `/tmp/ilnp-t05-enabled-stress/result.json` | `fe8ae3d25e06f1dcb6dc086828bbe9e207f36e580d94cd0eb5033e2d590a6034` |
+| L02 | `/nix/store/6kbb70dif1nzc87i7xgjwz16vdf96zbn-ilnp-locators-kvm/variants.json` | `c44f5a8db9e3104002bd67ff32d266d7fd55dd45c7a53cdf27776fc9d29c859e` |
+
+### Session and routing evidence
+
+S01 ran the five baseline cases and 120 parameters on three fresh
+boots. Each of the 15 new kernel cases checked session counts against
+the membership list after cleanup. Pending admission succeeded through
+32 and stopped at 33. With immediate confirmation, admission succeeded
+through 256 and stopped at 257. Expiring one pending entry or releasing
+one confirmed entry freed one slot. The shared session retained its
+second flow after the first detached.
+
+Both readers observed generation 1 and each of 100 replacements.
+The writer waited for both readers before advancing again. A stale
+generation 1 write returned `-EAGAIN` and left generation 2 unchanged.
+
+The first combined build rejected a split KTAP record. The archived
+client log contained both the DNS text and the test result on the
+same line. The [strict parser](../nix/microvms/runner.py) still rejects
+that transcript. The independent S02 socket and L11 replays passed
+on the regular kernel.
+
+| S02 evidence | Location |
+|---|---|
+| Split KTAP | `/nix/store/ziw8iadrgwb6pvx25ksi6wprrss4v5p7-ilnp-wire-kvm/handover/client.log` |
+| Socket tests | `/nix/store/jb0dc0mynacvhnhlld9va5y3hpia17ah-ilnp-contract-kvm` |
+| L11 | `/nix/store/9wxjdqvcx8dbglg689hp9v1zkffpv6xw-ilnp-handover-kvm` |
+
+S03 and S04 used temporary local run directories. S04 and S05 showed
+that automatic priority assignment placed the source lookup ahead
+of the unreachable rule. The runner now installs the unreachable
+rule at priority 10 and the source lookups at priorities 100–103.
+The client journal includes the rule list before the first lookup.
+
+S06 checked all 22 [T05 variants](../nix/README.md#session-and-isolation-tests)
+against the plan. All five KUnit boots passed 125 cases each. Both
+namespace builds passed isolation, recreation and index reuse with
+both nonce sizes. Each interrupted router had three namespace names,
+one QEMU child, two additional pipes and five private sockets. After
+cleanup each inventory matched its starting snapshot. The two inner
+runs recorded the expected interruption and the outer check passed.
+
+| Run | Nonce | Failed lookups separated by | Packets | Marked echoes | Exchanges |
+|---|---|---|---|---|---|
+| S06 route | 4 B | 2.291 s | 245 | 31 | 2 |
+| S07 route | 12 B | 2.271 s | 338 | 31 | 2 |
+| S08 route | 4 B | 2.478 s | 258 | 31 | 2 |
+
+Each interval contained ten distinct echoes on A. The saved prefixes
+of both the A and fixed-side captures contained zero Locator Updates
+or ACKs. After the rule was removed, both sockets reported B with the
+original cookies. The old return route disappeared. All three traces
+and their saved prefixes replayed twice. All five strict L11 traces
+also replayed successfully on both builds.
+
+| Evidence | Location or SHA-256 |
+|---|---|
+| S06 session output | `/nix/store/qhzwzh8p449nnxwmikkqnpr8wsbp3d35-ilnp-sessions-kvm` |
+| S06 variants.json | `4e417daf1576a74eea9d7064b90f5bba558265e77f9fa79a66bf59d273dd3c8e` |
+| Kernel image | `e03ddbc35892fe920ec02a5ec5a7ab6fd55253d812dc16c81cf9226e13aac247` |
+| Kernel config | `907d5e967da1e92abd93ec4f3fa0dffd371f49cbf137500dd4a5d5bc8a97b4ea` |
+| Patch manifest | `1fdf1fc7231713aceb20ee731d2794dccbae2ed43d5df086b9106b90234ac780` |
+| Locator output | `/nix/store/gs3nfydvmp87v4iwjpxi2xylj7njbwb4-ilnp-locators-kvm` |
+| Socket output | `/nix/store/nkhb6p10sdv692qgd9vq0yjsn3m8ba9s-ilnp-contract-kvm` |
+| L11 output | `/nix/store/c625x5rxcj844svdrrjn66dl5zkn5pdm-ilnp-handover-kvm` |
+| Trace verifier | `/nix/store/59lpqrgvbfsn2a4zj1zzya2m4xfhwcbg-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+| S07 temporary `/tmp/ilnp-t05-ordered12/result.json` | `ec77e3200076462a776b1885c1d335b8ae6158a688551d463498cfa9b09edfbc` |
+
+The S06 timeout diagnostic read the capture while the guest was
+still running. A TCP ACK with no data arrived 41.082 ms after the last
+echo. Replaying the capture without that last frame reproduced 307
+ILNP packets. Replaying the full file gave 308. Both had five offers,
+zero Locator Update ACKs and 6,720 TCP payload bytes in each direction.
+
+S08 used the closed capture for both reports. They agreed on 313 ILNP
+packets, five offers, zero Locator Update ACKs and 6,848 bytes each way.
+Independent replay reproduced the wire, locator, session and socket
+reports. The kernel image, configuration and patch manifest were
+unchanged from S06.
+
+| S08 evidence | Location or SHA-256 |
+|---|---|
+| Wire | `/nix/store/cc96rp2cvi4l1ki766md95g1gkv8ixs9-ilnp-wire-kvm` |
+| Locator | `/nix/store/c0jkka7vv0pfck2i8xs7a45l29ajpz24-ilnp-locators-kvm` |
+| Locator variants.json | `08430217b85e38057529d1980f6a58f8a1a6977103800aa7e7ef2d796d2524c4` |
+| Session | `/nix/store/1d78j58mc4qilzscw66xh6nmcicdnhz1-ilnp-sessions-kvm` |
+| Session variants.json | `a49f798660899ae113ea0ca4e897d227f89a3a29fa730498a598f3bc9daed429` |
+| Socket | `/nix/store/44jad8z0vmli4q5izk6x19m6cv5ih09n-ilnp-contract-kvm` |
+| L11 | `/nix/store/i575cz7j445kv2kyhv62lz39dcdam8bk-ilnp-handover-kvm` |
+| L11 capture manifest | `d56b0ced42f9e46bf440ce9c5a4b89eb979961fe095bd92b3f23325753af6832` |
+| Trace verifier | `/nix/store/0lr6jbs0lxxhd9dbzfsfijagz5d7s5ab-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+
 ### Trace replay evidence
 
 G02 ran the [synthetic replay table](../internal/ilnpwire/replay_test.go)
@@ -412,8 +625,48 @@ starting offsets. The C byte digests came from the captures.
 The temporary `streams.json` and `replayed.json` files contain record counts,
 stream digests, switch times, full result hashes and verifier output. The planned
 in-probe digest and explicit resource counters remain outstanding.
-These runs exercise the single-stream recipes early. T04 and T06 still
-gate completion of the full T08 phase.
+These runs exercise the single-stream recipes early. T06 still
+gates completion of the full T08 phase.
+
+### Scheduled listener evidence
+
+P03 exercised scenario decoding, per-port accounting and replay.
+Use the [two-flow example](../nix/microvms/scenarios/two.json) for the
+first row. For the second change the ports and nonce size. Use the
+[reverse example](../nix/microvms/scenarios/reverse.json) with port 1
+for the third. The last uses MOVE-001 with the forward events, C probe,
+port 9003 and 4-byte nonce. Each run used fresh guests.
+
+| Directory | Case | Probe | Ports | Nonce | ILNP packets | Markers | Exchanges | Longest echo gap |
+|---|---|---|---|---|---:|---:|---:|---:|
+| two | MULTI-001 | Go | 9002, 9003 | 12 B | 1220 | 86 | 6 | 105.133 ms |
+| custom | MULTI-001 | Go | 9016, 65535 | 4 B | 1412 | 86 | 6 | 127.307 ms |
+| reverse | MOVE-002 | Go | 1 | 12 B | 575 | 43 | 6 | 113.270 ms |
+| c | MOVE-001 | C | 9003 | 4 B | 676 | 43 | 6 | 237.027 ms |
+
+Both probe journals used the declared listeners. Each endpoint retained
+the original cookies through seven query barriers. All 43 markers per
+listener were distinct. The verifier checked every stream against the
+recorded port set. Each saved trace reproduced twice and the artifact
+hashes matched. These runs cover T07 infrastructure. T06 credit awaits
+the remaining flow controls and the T07 exit check.
+
+The [archived V02 evidence](linux-ilnp-implementation-status.md#final-acceptance)
+matched its recorded archive hash. Its five strict captures replayed
+with the original port defaults. The twelve P02 captures replayed with
+the port and starting link from each saved scenario. D13 also reproduced
+the S08 wire, socket, locator and session reports from saved evidence
+and replayed the S07 route repeat with 12-byte nonces. K06 ran the
+unchanged L11 suite with the same verifier. Its five strict traces
+matched both recorded reports and the ordinary controls passed.
+
+| Evidence | Location or SHA-256 |
+|---|---|
+| Temporary P03 directories | `/tmp/ilnp-t07-ports/` |
+| P03 runner | `/nix/store/z57zl2qycv06v577ldjyj9ylv73g4nak-test-handover-vm` |
+| Trace verifier | `/nix/store/ca2c576xxrbgr7xsgdk4pm512v69vmxd-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+| K06 output | `/nix/store/axf24f3855n3d8vqmraxcnn07ixls3x2-ilnp-handover-kvm` |
+| K06 capture manifest | `6139efc7ea230cf1e1de7858bbd1cb487f89b10ad87cd50578ed182a55fdbd0a` |
 
 ### Blockers and decisions
 
@@ -422,10 +675,10 @@ gate completion of the full T08 phase.
 
 ### Limitations
 
-The release profile covers a moving client and fixed server. D02 runs
-one scheduled flow at a time on port 9002. Multiple streams are available
-in the existing named modes. The locator and session tables,
-controlled disruptions, sustained runs and debug acceptance are pending.
+The release profile covers a moving client and fixed server. D13
+supports one or two scheduled flows. Per-flow idle and close commands,
+two-frame pipelining, C record counts and digests, controlled disruptions,
+sustained runs and debug acceptance are pending.
 
 ### Implementation log
 
@@ -437,6 +690,11 @@ controlled disruptions, sustained runs and debug acceptance are pending.
 | 2026-12-25 | T02, T07-T03 | Repeated KVM and Nix checks, added offline drop matching and replayed earlier captures | W02, G02 |
 | 2026-12-25 | T03 | Added C socket tables, mixed nonce queries and control checks, exported patch 11 and repeated L11 | A01, K03, H05, A02, K04 |
 | 2026-12-25 | T04-T02, T10 | Verified timeout, ordinary coexistence, public Go API and named DNS, fallback and TLS cases | U01, G03, V03, H06 |
+| 2026-12-25 | T04, T05-T02 | Verified 71 new kernel cases, two live scenarios, route withdrawal and prior regressions | W03, L01, A03, K05, H07 |
+| 2026-12-25 | T05-T02, T05-T03 | Recreated a namespace pair during transfer and checked the original path on both sockets during interface reuse | NS01, L02 |
+| 2026-12-25 | T05, T01-T02 | Added session and snapshot cases, enforced KTAP version 4, exercised route recovery and measured interrupted cleanup | S01–S08, F002–F004 |
+| 2026-12-25 | T04 | Aligned timeout diagnostics with the closed capture and verified the regression | S06, F005, S08 |
+| 2026-12-25 | T07 | Validated scheduled ports, verified two simultaneous flows and replayed V02 and P02 before closing the decoder task | H08, P03, K06 |
 
 ## Task and variant registers
 
@@ -636,97 +894,97 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T04-T01 | Candidate collection and selection | Not started | — | — | — |
-| T04-T02 | Pending updates and delivery | In progress | — | U01, A01 | Timeout verified. Handover trace available, pending-state and publication assertions still needed |
-| T04-T03 | Deadline arithmetic | Not started | — | — | — |
+| T04-T01 | Candidate collection and selection | Complete | `39f9baf31458` | L01 | 22 cases on fresh namespaces including removal of a fifth interface |
+| T04-T02 | Pending updates and delivery | Complete | `39f9baf31458` | L01 | 19 kernel cases, a move with two publications and a timeout with none |
+| T04-T03 | Deadline arithmetic | Complete | `39f9baf31458` | L01 | 30 tick cases, normal and wrapped clocks, plus live worker checks |
 
 ### [T04-T01 Candidate collection and selection](linux-ilnp-testing-implementation-plan.md#t04-t01-candidate-collection-and-selection)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| LOC-001/0 | Lower boundary | Collect distinct eligible prefixes | No candidate | New | Not started | Not run | — |
-| LOC-001/1 | Lower boundary | Collect distinct eligible prefixes | 1 entry, preference 10, lifetime 60 s | New | Not started | Not run | — |
-| LOC-002/3 | Upper boundary | Collect distinct eligible prefixes | 3 entries, newest first, preferences from 10, lifetime 60 s | New | Not started | Not run | — |
-| LOC-002/4 | Upper boundary | Collect distinct eligible prefixes | 4 entries, newest first, preferences from 10, lifetime 60 s | New | Not started | Not run | — |
-| LOC-002/5 | Upper boundary | Collect distinct eligible prefixes | Decline entire set | New | Not started | Not run | — |
-| LOC-002/recover | Corner | Resume after over-capacity | Collect all four again | New | Not started | Not run | — |
-| LOC-003/tentative | Negative | Exclude ineligible B | Only A collected | New | Not started | Not run | — |
-| LOC-003/DAD-failed | Negative | Exclude ineligible B | Only A collected | New | Not started | Not run | — |
-| LOC-003/deprecated | Negative | Exclude ineligible B | Only A collected | New | Not started | Not run | — |
-| LOC-003/temporary | Negative | Exclude ineligible B | Only A collected | New | Not started | Not run | — |
-| LOC-003/link-local | Negative | Exclude ineligible B | Only A collected | New | Not started | Not run | — |
-| LOC-003/prefix-63 | Negative | Exclude ineligible B | Only A collected | New | Not started | Not run | — |
-| LOC-003/prefix-65 | Negative | Exclude ineligible B | Only A collected | New | Not started | Not run | — |
-| LOC-003/different-NID | Negative | Exclude ineligible B | Only A collected | New | Not started | Not run | — |
-| LOC-004 | Corner | Deduplicate repeated A | Only B and A, preferences 10 then 11 | New | Not started | Not run | — |
-| LOC-005/zero-lifetime | Negative | Decline candidate set | Refuse set, no ACK | New | Not started | Not run | — |
-| LOC-005/duplicate-prefix | Negative | Decline candidate set | Refuse set, no ACK | New | Not started | Not run | — |
-| LOC-005/link-local | Negative | Decline candidate set | Refuse set, no ACK | New | Not started | Not run | — |
-| LOC-005/multicast | Negative | Decline candidate set | Refuse set, no ACK | New | Not started | Not run | — |
-| LOC-006/0-65535 | Positive | Select candidate by preference | Select B | New | Not started | Not run | — |
-| LOC-006/65535-0 | Positive | Select candidate by preference | Select C | New | Not started | Not run | — |
-| LOC-006/10-10 | Corner | Select candidate by preference | Select B | New | Not started | Not run | — |
+| LOC-001/0 | Lower boundary | Collect distinct eligible prefixes | No candidate | New | Complete | Pass | L01, four KUnit logs |
+| LOC-001/1 | Lower boundary | Collect distinct eligible prefixes | 1 entry, preference 10, lifetime 60 s | New | Complete | Pass | L01, four KUnit logs |
+| LOC-002/3 | Upper boundary | Collect distinct eligible prefixes | 3 entries, newest first, preferences from 10, lifetime 60 s | New | Complete | Pass | L01, four KUnit logs |
+| LOC-002/4 | Upper boundary | Collect distinct eligible prefixes | 4 entries, newest first, preferences from 10, lifetime 60 s | New | Complete | Pass | L01, four KUnit logs |
+| LOC-002/5 | Upper boundary | Collect distinct eligible prefixes | Decline entire set | New | Complete | Pass | L01, four KUnit logs |
+| LOC-002/recover | Corner | Resume after over-capacity | Collect all four again | New | Complete | Pass | L01, four KUnit logs |
+| LOC-003/tentative | Negative | Exclude ineligible B | Only A collected | New | Complete | Pass | L01, four KUnit logs |
+| LOC-003/DAD-failed | Negative | Exclude ineligible B | Only A collected | New | Complete | Pass | L01, four KUnit logs |
+| LOC-003/deprecated | Negative | Exclude ineligible B | Only A collected | New | Complete | Pass | L01, four KUnit logs |
+| LOC-003/temporary | Negative | Exclude ineligible B | Only A collected | New | Complete | Pass | L01, four KUnit logs |
+| LOC-003/link-local | Negative | Exclude ineligible B | Only A collected | New | Complete | Pass | L01, four KUnit logs |
+| LOC-003/prefix-63 | Negative | Exclude ineligible B | Only A collected | New | Complete | Pass | L01, four KUnit logs |
+| LOC-003/prefix-65 | Negative | Exclude ineligible B | Only A collected | New | Complete | Pass | L01, four KUnit logs |
+| LOC-003/different-NID | Negative | Exclude ineligible B | Only A collected | New | Complete | Pass | L01, four KUnit logs |
+| LOC-004 | Corner | Deduplicate repeated A | Only B and A, preferences 10 then 11 | New | Complete | Pass | L01, four KUnit logs |
+| LOC-005/zero-lifetime | Negative | Decline candidate set | Refuse set, no ACK | New | Complete | Pass | L01, four KUnit logs |
+| LOC-005/duplicate-prefix | Negative | Decline candidate set | Refuse set, no ACK | New | Complete | Pass | L01, four KUnit logs |
+| LOC-005/link-local | Negative | Decline candidate set | Refuse set, no ACK | New | Complete | Pass | L01, four KUnit logs |
+| LOC-005/multicast | Negative | Decline candidate set | Refuse set, no ACK | New | Complete | Pass | L01, four KUnit logs |
+| LOC-006/0-65535 | Positive | Select candidate by preference | Select B | New | Complete | Pass | L01, four KUnit logs |
+| LOC-006/65535-0 | Positive | Select candidate by preference | Select C | New | Complete | Pass | L01, four KUnit logs |
+| LOC-006/10-10 | Corner | Select candidate by preference | Select B | New | Complete | Pass | L01, four KUnit logs |
 
 ### [T04-T02 Pending updates and delivery](linux-ilnp-testing-implementation-plan.md#t04-t02-pending-updates-and-delivery)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| LU-001 | Positive | Publish B and withdraw A | Active path B, only B advertised, pending cleared, two complete exchanges | Existing | Not started | Not run | — |
-| LU-002/order | Negative | Reject mismatched ACK | Match false | Partial | Not started | Not run | — |
-| LU-002/count | Negative | Reject mismatched ACK | Match false | Partial | Not started | Not run | — |
-| LU-002/prefix | Negative | Reject mismatched ACK | Match false | Partial | Not started | Not run | — |
-| LU-002/preference | Negative | Reject mismatched ACK | Match false | Partial | Not started | Not run | — |
-| LU-002/lifetime | Negative | Reject mismatched ACK | Match false | Partial | Not started | Not run | — |
-| LU-003 | Corner | Repeat identical offer and ACK | Both offers acknowledged, one publication | Partial | Not started | Not run | — |
-| LU-004 | Corner | Invalidate then re-offer | Old reply ignored, new matching ACK commits once | Partial | Not started | Not run | — |
-| LU-005 | Negative | Exhaust retries | Five transmissions, zero ACKs, retry timeout, ten additional A echoes | Existing | Complete | Pass | U01, 5 updates, 0 ACKs, 20 markers |
-| LU-006/1 | Lower boundary | Gate first matching ACK | Accept once | Partial | Not started | Not run | — |
-| LU-006/2 | Positive | Gate first matching ACK | Accept once | Partial | Not started | Not run | — |
-| LU-006/3 | Positive | Gate first matching ACK | Accept once | Partial | Not started | Not run | — |
-| LU-006/4 | Upper boundary | Gate first matching ACK | Accept once | Partial | Not started | Not run | — |
-| LU-006/5 | Upper boundary | Gate first matching ACK | Accept once | Partial | Not started | Not run | — |
-| LU-006/6 | Upper boundary | Gate first matching ACK | Reject late reply | Partial | Not started | Not run | — |
-| LU-007/before | Corner | Classify data from B | DELIVER | Existing | Not started | Not run | — |
-| LU-007/live | Positive | Classify data from B | MOVE | Existing | Not started | Not run | — |
-| LU-007/expired | Corner | Classify data from B | DELIVER | Existing | Not started | Not run | — |
-| LU-008/exact | Positive | Classify data without nonce | DELIVER | Existing | Not started | Not run | — |
-| LU-008/other-interface | Negative | Classify data without nonce | DROP | Existing | Not started | Not run | — |
-| LU-008/changed-prefix | Negative | Classify data without nonce | DROP | Existing | Not started | Not run | — |
+| LU-001 | Positive | Publish B and withdraw A | Active path B, only B advertised, pending cleared, two complete exchanges | Existing | Complete | Pass | L01, two ACKs, pending 0 twice, 21 echoes |
+| LU-002/order | Negative | Reject mismatched ACK | Match false | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-002/count | Negative | Reject mismatched ACK | Match false | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-002/prefix | Negative | Reject mismatched ACK | Match false | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-002/preference | Negative | Reject mismatched ACK | Match false | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-002/lifetime | Negative | Reject mismatched ACK | Match false | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-003 | Corner | Repeat identical offer and ACK | Both offers acknowledged, one publication | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-004 | Corner | Invalidate then re-offer | Old reply ignored, new matching ACK commits once | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-005 | Negative | Exhaust retries | Five transmissions, zero ACKs, retry timeout, ten additional A echoes | Existing | Complete | Pass | U01, L01, 5 updates, 0 ACKs, 20 markers |
+| LU-006/1 | Lower boundary | Gate first matching ACK | Accept once | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-006/2 | Positive | Gate first matching ACK | Accept once | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-006/3 | Positive | Gate first matching ACK | Accept once | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-006/4 | Upper boundary | Gate first matching ACK | Accept once | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-006/5 | Upper boundary | Gate first matching ACK | Accept once | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-006/6 | Upper boundary | Gate first matching ACK | Reject late reply | Partial | Complete | Pass | L01, four KUnit logs |
+| LU-007/before | Corner | Classify data from B | DELIVER | Existing | Complete | Pass | L01, four KUnit logs |
+| LU-007/live | Positive | Classify data from B | MOVE | Existing | Complete | Pass | L01, four KUnit logs |
+| LU-007/expired | Corner | Classify data from B | DELIVER | Existing | Complete | Pass | L01, four KUnit logs |
+| LU-008/exact | Positive | Classify data without nonce | DELIVER | Existing | Complete | Pass | L01, four KUnit logs |
+| LU-008/other-interface | Negative | Classify data without nonce | DROP | Existing | Complete | Pass | L01, four KUnit logs |
+| LU-008/changed-prefix | Negative | Classify data without nonce | DROP | Existing | Complete | Pass | L01, four KUnit logs |
 
 ### [T04-T03 Deadline arithmetic](linux-ilnp-testing-implementation-plan.md#t04-t03-deadline-arithmetic)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| TIME-001/before | Lower boundary | Confirm pending session | Return 0 | Partial | Not started | Not run | — |
-| TIME-001/exact | Lower boundary | Confirm pending session | -ETIMEDOUT | Partial | Not started | Not run | — |
-| TIME-001/after | Lower boundary | Confirm pending session | -ETIMEDOUT | Partial | Not started | Not run | — |
-| TIME-002/1s-before | Upper boundary | Evaluate live candidate | Eligible | Partial | Not started | Not run | — |
-| TIME-002/1s-exact | Upper boundary | Evaluate live candidate | Expired | Partial | Not started | Not run | — |
-| TIME-002/1s-after | Upper boundary | Evaluate live candidate | Expired | Partial | Not started | Not run | — |
-| TIME-002/60s-before | Upper boundary | Evaluate live candidate | Eligible | Partial | Not started | Not run | — |
-| TIME-002/60s-exact | Upper boundary | Evaluate live candidate | Expired | Partial | Not started | Not run | — |
-| TIME-002/60s-after | Upper boundary | Evaluate live candidate | Expired | Partial | Not started | Not run | — |
-| TIME-002/65535s-before | Upper boundary | Evaluate live candidate | Eligible | Partial | Not started | Not run | — |
-| TIME-002/65535s-exact | Upper boundary | Evaluate live candidate | Expired | Partial | Not started | Not run | — |
-| TIME-002/65535s-after | Upper boundary | Evaluate live candidate | Expired | Partial | Not started | Not run | — |
-| TIME-003/before | Corner | Poll pending update | No send | New | Not started | Not run | — |
-| TIME-003/exact | Corner | Poll pending update | One send | New | Not started | Not run | — |
-| TIME-003/after | Corner | Poll pending update | No second send | New | Not started | Not run | — |
-| TIME-004/confirm-before | Corner | Confirm pending session | Return 0 | New | Not started | Not run | — |
-| TIME-004/confirm-exact | Corner | Confirm pending session | -ETIMEDOUT | New | Not started | Not run | — |
-| TIME-004/confirm-after | Corner | Confirm pending session | -ETIMEDOUT | New | Not started | Not run | — |
-| TIME-004/candidate-1s-before | Corner | Evaluate live candidate | Eligible | New | Not started | Not run | — |
-| TIME-004/candidate-1s-exact | Corner | Evaluate live candidate | Expired | New | Not started | Not run | — |
-| TIME-004/candidate-1s-after | Corner | Evaluate live candidate | Expired | New | Not started | Not run | — |
-| TIME-004/candidate-60s-before | Corner | Evaluate live candidate | Eligible | New | Not started | Not run | — |
-| TIME-004/candidate-60s-exact | Corner | Evaluate live candidate | Expired | New | Not started | Not run | — |
-| TIME-004/candidate-60s-after | Corner | Evaluate live candidate | Expired | New | Not started | Not run | — |
-| TIME-004/candidate-65535s-before | Corner | Evaluate live candidate | Eligible | New | Not started | Not run | — |
-| TIME-004/candidate-65535s-exact | Corner | Evaluate live candidate | Expired | New | Not started | Not run | — |
-| TIME-004/candidate-65535s-after | Corner | Evaluate live candidate | Expired | New | Not started | Not run | — |
-| TIME-004/retry-before | Corner | Poll pending update | No send | New | Not started | Not run | — |
-| TIME-004/retry-exact | Corner | Poll pending update | One send | New | Not started | Not run | — |
-| TIME-004/retry-after | Corner | Poll pending update | No second send | New | Not started | Not run | — |
+| TIME-001/before | Lower boundary | Confirm pending session | Return 0 | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-001/exact | Lower boundary | Confirm pending session | -ETIMEDOUT | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-001/after | Lower boundary | Confirm pending session | -ETIMEDOUT | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-002/1s-before | Upper boundary | Evaluate live candidate | Eligible | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-002/1s-exact | Upper boundary | Evaluate live candidate | Expired | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-002/1s-after | Upper boundary | Evaluate live candidate | Expired | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-002/60s-before | Upper boundary | Evaluate live candidate | Eligible | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-002/60s-exact | Upper boundary | Evaluate live candidate | Expired | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-002/60s-after | Upper boundary | Evaluate live candidate | Expired | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-002/65535s-before | Upper boundary | Evaluate live candidate | Eligible | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-002/65535s-exact | Upper boundary | Evaluate live candidate | Expired | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-002/65535s-after | Upper boundary | Evaluate live candidate | Expired | Partial | Complete | Pass | L01, four KUnit logs |
+| TIME-003/before | Corner | Poll pending update | No send | New | Complete | Pass | L01, four KUnit logs |
+| TIME-003/exact | Corner | Poll pending update | One send | New | Complete | Pass | L01, four KUnit logs |
+| TIME-003/after | Corner | Poll pending update | No second send | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/confirm-before | Corner | Confirm pending session | Return 0 | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/confirm-exact | Corner | Confirm pending session | -ETIMEDOUT | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/confirm-after | Corner | Confirm pending session | -ETIMEDOUT | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/candidate-1s-before | Corner | Evaluate live candidate | Eligible | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/candidate-1s-exact | Corner | Evaluate live candidate | Expired | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/candidate-1s-after | Corner | Evaluate live candidate | Expired | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/candidate-60s-before | Corner | Evaluate live candidate | Eligible | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/candidate-60s-exact | Corner | Evaluate live candidate | Expired | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/candidate-60s-after | Corner | Evaluate live candidate | Expired | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/candidate-65535s-before | Corner | Evaluate live candidate | Eligible | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/candidate-65535s-exact | Corner | Evaluate live candidate | Expired | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/candidate-65535s-after | Corner | Evaluate live candidate | Expired | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/retry-before | Corner | Poll pending update | No send | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/retry-exact | Corner | Poll pending update | One send | New | Complete | Pass | L01, four KUnit logs |
+| TIME-004/retry-after | Corner | Poll pending update | No second send | New | Complete | Pass | L01, four KUnit logs |
 
 ## T05 register
 
@@ -734,46 +992,46 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T05-T01 | Session lifecycle and capacity | Not started | — | — | — |
-| T05-T02 | Snapshots and routing | Not started | — | — | — |
-| T05-T03 | Namespace teardown | Not started | — | — | — |
+| T05-T01 | Session lifecycle and capacity | Complete | `4828221becb5` | S01, S06 | 13 session rows, counters and list empty after cleanup |
+| T05-T02 | Snapshots and routing | Complete | `4828221becb5` and working tree | S01, S06, S07 | All generations observed, stale writes rejected and same flow moved after route restoration |
+| T05-T03 | Namespace teardown | Complete | Working tree | NS01, S03, S06 | Isolated payloads, namespace recreation and two controller interruptions verified |
 
 ### [T05-T01 Session lifecycle and capacity](linux-ilnp-testing-implementation-plan.md#t05-t01-session-lifecycle-and-capacity)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| SESSION-001/empty | Lower boundary | Read empty table | Miss, counts (0,0) | Partial | Not started | Not run | — |
-| SESSION-001/first | Positive | Begin then confirm | Miss at (1,1), hit at (1,0) | Partial | Not started | Not run | — |
-| SESSION-002/begin | Negative | Reject duplicate begin | -EEXIST | Partial | Not started | Not run | — |
-| SESSION-002/confirm | Negative | Reject duplicate confirm | -EALREADY | Partial | Not started | Not run | — |
-| SESSION-003/31 | Upper boundary | Check pending capacity | Success | Existing | Not started | Not run | — |
-| SESSION-003/32 | Upper boundary | Check pending capacity | Success | Existing | Not started | Not run | — |
-| SESSION-003/33 | Upper boundary | Check pending capacity | -ENOSPC | Existing | Not started | Not run | — |
-| SESSION-003/recovery | Corner | Recover one slot | One new begin succeeds | Existing | Not started | Not run | — |
-| SESSION-004/255 | Upper boundary | Check confirmed capacity | Success | New | Not started | Not run | — |
-| SESSION-004/256 | Upper boundary | Check confirmed capacity | Success | New | Not started | Not run | — |
-| SESSION-004/257 | Upper boundary | Check confirmed capacity | -ENOSPC | New | Not started | Not run | — |
-| SESSION-004/recovery | Corner | Recover one slot | One new begin succeeds and confirms | New | Not started | Not run | — |
-| SESSION-005 | Corner | Detach shared flows | First detach preserves second flow and lookup, last release allows removal. Counts return to zero | New | Not started | Not run | — |
+| SESSION-001/empty | Lower boundary | Read empty table | Miss, counts (0,0) | Partial | Complete | Pass | S06, lookup missed at (0,0) |
+| SESSION-001/first | Positive | Begin then confirm | Miss at (1,1), hit at (1,0) | Partial | Complete | Pass | S06, miss at (1,1), hit at (1,0) |
+| SESSION-002/begin | Negative | Reject duplicate begin | -EEXIST | Partial | Complete | Pass | S06, -EEXIST at (1,1) |
+| SESSION-002/confirm | Negative | Reject duplicate confirm | -EALREADY | Partial | Complete | Pass | S06, -EALREADY, original nonce retained |
+| SESSION-003/31 | Upper boundary | Check pending capacity | Success | Existing | Complete | Pass | S06, 31 pending |
+| SESSION-003/32 | Upper boundary | Check pending capacity | Success | Existing | Complete | Pass | S06, 32 pending |
+| SESSION-003/33 | Upper boundary | Check pending capacity | -ENOSPC | Existing | Complete | Pass | S06, -ENOSPC, still 32 pending |
+| SESSION-003/recovery | Corner | Recover one slot | One new begin succeeds | Existing | Complete | Pass | S06, 32 → 31 → 32, expired handle rejected |
+| SESSION-004/255 | Upper boundary | Check confirmed capacity | Success | New | Complete | Pass | S06, 255 confirmed |
+| SESSION-004/256 | Upper boundary | Check confirmed capacity | Success | New | Complete | Pass | S06, 256 confirmed |
+| SESSION-004/257 | Upper boundary | Check confirmed capacity | -ENOSPC | New | Complete | Pass | S06, -ENOSPC, still 256 confirmed |
+| SESSION-004/recovery | Corner | Recover one slot | One new begin succeeds and confirms | New | Complete | Pass | S06, 256 → 255 → 256, zero pending |
+| SESSION-005 | Corner | Detach shared flows | First detach preserves second flow and lookup, last release allows removal. Counts return to zero | New | Complete | Pass | S06, four refs, then three and two, empty after reap |
 
 ### [T05-T02 Snapshots and routing](linux-ilnp-testing-implementation-plan.md#t05-t02-snapshots-and-routing)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| SESSION-006 | Corner | Read concurrent snapshots | Each read matches one complete generation, no mixed interface/address pair, each reader sees nondecreasing generations | New | Not started | Not run | — |
-| ROUTE-001 | Corner | Reject stale publication | First succeeds at generation 2, stale write returns -EAGAIN, generation stays 2 | Existing | Not started | Not run | — |
-| ROUTE-002 | Negative | Recover source-specific lookup | Stay on A, no B offer while lookup fails. Move after restoration | New | Not started | Not run | — |
-| ROUTE-003 | Corner | Recreate candidate during retries | Observe a new offer and retry, A echoes during each cycle, close delivers reset | Existing | Not started | Not run | — |
-| ROUTE-004 | Positive | Refresh cached A route | New traffic uses B in both directions, old return route absent, both queries show B | Existing | Not started | Not run | — |
+| SESSION-006 | Corner | Read concurrent snapshots | Each read matches one complete generation, no mixed interface/address pair, each reader sees nondecreasing generations | New | Complete | Pass | S06, two readers saw generations 1–101 |
+| ROUTE-001 | Corner | Reject stale publication | First succeeds at generation 2, stale write returns -EAGAIN, generation stays 2 | Existing | Complete | Pass | S06, -EAGAIN, retained path 2 |
+| ROUTE-002 | Negative | Recover source-specific lookup | Stay on A, no B offer while lookup fails. Move after restoration | New | Complete | Pass | S06 and S07, no updates on A while blocked, then 31 total echoes |
+| ROUTE-003 | Corner | Recreate candidate during retries | Observe a new offer and retry, A echoes during each cycle, close delivers reset | Existing | Complete | Pass | NS01, S06, both cycles on A then reset |
+| ROUTE-004 | Positive | Refresh cached A route | New traffic uses B in both directions, old return route absent, both queries show B | Existing | Complete | Pass | L01, K05, S06, exact route absent, ten B echoes |
 
 ### [T05-T03 Namespace teardown](linux-ilnp-testing-implementation-plan.md#t05-t03-namespace-teardown)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| NETNS-001 | Positive | Isolate identical tuples | Distinct payloads return only to their senders, lookups remain local | Existing | Not started | Not run | — |
-| NETNS-002 | Corner | Recreate a namespace pair | Surviving pair returns ten fresh echoes, recreated pair negotiates independently, no residual namespaces | New | Not started | Not run | — |
-| NETNS-003/setup | Negative | Interrupt guest controller | Failure reported, all owned guests, namespace names and control sockets removed | Existing | Not started | Not run | — |
-| NETNS-003/operation | Negative | Interrupt guest controller | Failure reported, all owned guests, namespace names and control sockets removed | Existing | Not started | Not run | — |
+| NETNS-001 | Positive | Isolate identical tuples | Distinct payloads return only to their senders, lookups remain local | Existing | Complete | Pass | NS01, S06, isolated lookups and distinct echoes |
+| NETNS-002 | Corner | Recreate a namespace pair | Surviving pair returns ten fresh echoes, recreated pair negotiates independently, no residual namespaces | New | Complete | Pass | NS01, S06, six namespaces, ten echoes per pair |
+| NETNS-003/setup | Negative | Interrupt guest controller | Failure reported, all owned guests, namespace names and control sockets removed | Existing | Complete | Pass | S06, two links ready, original inventory restored |
+| NETNS-003/operation | Negative | Interrupt guest controller | Failure reported, all owned guests, namespace names and control sockets removed | Existing | Complete | Pass | S06, five pings passed, original inventory restored |
 
 ## T06 register
 
@@ -842,8 +1100,8 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T07-T01 | Decode scenarios | In progress | — | H01 | Version 1 accepts MOVE-001 through MOVE-005 on port 9002 |
-| T07-T02 | Generalize the lab | In progress | — | G01 | Declared initial link, both SYN directions and repeatable link setup. C counters and multi-flow controls pending |
+| T07-T01 | Decode scenarios | Complete | Working tree | H01, H08, P03 | Version 1 validates MOVE-001 through MOVE-005 and MULTI-001 and records resolved inputs before boot |
+| T07-T02 | Generalize the lab | In progress | Working tree | G01, H08, P03, K06 | Declared links, listeners, both SYN directions and per-flow markers verified. C counts and digest, idle, close and pipeline pending |
 | T07-T03 | Verify lossless and recorded runs | Complete | — | G01, G02 | All 20 rows passed, including synthetic drops and deterministic replay |
 
 ### [T07-T03 Verify lossless and recorded runs](linux-ilnp-testing-implementation-plan.md#t07-t03-verify-lossless-and-recorded-runs)

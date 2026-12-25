@@ -85,6 +85,7 @@ type exchange struct {
 type proof struct {
 	Evidence
 	initialLink int
+	ports       listenerPorts
 	nonces      [2][]byte
 	flows       map[uint16]*flow
 	exchanges   []exchange
@@ -92,14 +93,15 @@ type proof struct {
 
 const basePrefix uint64 = 0x20010db800100000
 
+var serverAddress = netip.MustParseAddr("2001:db8:1140:1000:14:4fff:ff20:ee64").As16()
+
 func directionOf(p Packet) (int, int, error) {
-	server := netip.MustParseAddr("2001:db8:1140:1000:14:4fff:ff20:ee64").As16()
 	client, fixed, side := p.Source, p.Destination, 0
-	if p.Source == server {
+	if p.Source == serverAddress {
 		client, fixed, side = p.Destination, p.Source, 1
 	}
 	prefix := binary.BigEndian.Uint64(client[:])
-	if fixed != server || binary.BigEndian.Uint64(client[8:]) != 0x00144fffff20ee65 || prefix < basePrefix || prefix > basePrefix+3 {
+	if fixed != serverAddress || binary.BigEndian.Uint64(client[8:]) != 0x00144fffff20ee65 || prefix < basePrefix || prefix > basePrefix+3 {
 		return 0, 0, fmt.Errorf("unexpected ILNP addresses")
 	}
 	return side, int(prefix - basePrefix), nil
@@ -138,7 +140,7 @@ func (v *proof) observe(p Packet, side, link int) error {
 	if side == 1 {
 		client, port = port, client
 	}
-	if !labPort(port) {
+	if !v.ports.strict(port) {
 		return fmt.Errorf("unexpected port %d", port)
 	}
 	f := v.flows[port]
@@ -237,13 +239,35 @@ func VerifyFrom(fixed io.Reader, access [4]io.Reader, want []Expectation, nonceS
 	return v.Evidence, err
 }
 
+// VerifyPorts binds a scheduled run to its declared listeners independently
+// of both the marker journal and the packets. Every listener must echo.
+func VerifyPorts(fixed io.Reader, access [4]io.Reader, want []Expectation, nonceSize, initialLink int, ports []uint16) (Evidence, error) {
+	if len(ports) == 0 {
+		return Evidence{}, fmt.Errorf("missing scenario ports")
+	}
+	v := proof{initialLink: initialLink, flows: make(map[uint16]*flow), ports: make(listenerPorts)}
+	for _, p := range ports {
+		if p == 0 || p == 9000 || p == 9001 || v.ports[p] {
+			return Evidence{}, fmt.Errorf("invalid or duplicate scenario port %d", p)
+		}
+		v.ports[p] = true
+	}
+	for _, p := range ports {
+		if !slices.ContainsFunc(want, func(w Expectation) bool { return w.Port == p && len(w.Set) == 0 }) {
+			return Evidence{}, fmt.Errorf("missing marker for port %d", p)
+		}
+	}
+	err := v.verify(fixed, access, want, nonceSize, nil)
+	return v.Evidence, err
+}
+
 func (v *proof) verify(fixed io.Reader, access [4]io.Reader, want []Expectation, nonceSize int, journal *dropJournal) error {
 	if v.initialLink < 0 || v.initialLink >= len(access) {
 		return fmt.Errorf("invalid initial link %d", v.initialLink)
 	}
 	counts := make(map[string]int)
 	for i, r := range access {
-		err := walk(r, func(p Packet, ip []byte) error {
+		err := walk(r, v.ports, func(p Packet, ip []byte) error {
 			side, link, err := directionOf(p)
 			if err != nil || link != i {
 				return fmt.Errorf("unexpected path on r%d", i)
@@ -261,7 +285,7 @@ func (v *proof) verify(fixed io.Reader, access [4]io.Reader, want []Expectation,
 			return err
 		}
 	}
-	err := walk(fixed, func(p Packet, ip []byte) error {
+	err := walk(fixed, v.ports, func(p Packet, ip []byte) error {
 		side, link, err := directionOf(p)
 		if err != nil {
 			return err

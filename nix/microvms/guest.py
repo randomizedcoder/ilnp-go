@@ -10,6 +10,7 @@ import threading
 import time
 import traceback
 import tty
+from contextlib import contextmanager
 from pathlib import Path
 
 role = sys.argv[1]
@@ -27,15 +28,15 @@ def ip(*args):
     return run("ip", *args)
 
 
-def smoke(fail_after=None):
+@contextmanager
+def smoke(links):
+    before = ip("netns", "list")
     owned = []
     try:
         for ns in ("client", "router", "server"):
             ip("netns", "add", ns)
             owned.append(ns)
-        for i in range(5):
-            if i == fail_after:
-                return
+        for i in range(links):
             left = "client" if i < 4 else "server"
             ip("link", "add", f"v{i}", "netns", left, "type", "veth",
                "peer", "name", f"r{i}", "netns", "router")
@@ -44,10 +45,11 @@ def smoke(fail_after=None):
                 ip("-n", ns, "-6", "addr", "add", f"2001:db8:{i}::{host}/64",
                    "dev", dev, "nodad")
             ip("netns", "exec", left, "ping", "-6", "-c1", "-W2", f"2001:db8:{i}::1")
+        yield ip("netns", "list")
     finally:
         for ns in reversed(owned):
             ip("netns", "del", ns)
-        if ip("netns", "list").strip():
+        if ip("netns", "list") != before:
             raise RuntimeError("namespace leak")
 
 
@@ -83,8 +85,15 @@ def listen(addr, port):
 
 def command(op, *args):
     if op == "smoke":
-        smoke(2)
-        smoke()
+        for links in (2, 5):
+            with smoke(links):
+                pass
+    elif op == "smoke-open":
+        streams["topology"] = smoke(*args)
+        return streams["topology"].__enter__()
+    elif op == "smoke-close":
+        streams.pop("topology").__exit__(None, None, None)
+        return ip("netns", "list")
     elif op == "stress":
         return run(sys.executable, "-u", "/stress.py")
     elif op == "abi-list":
@@ -136,6 +145,14 @@ def command(op, *args):
                 print(knob, knob.read_text())
     elif op == "ip":
         return ip(*args)
+    elif op == "unreachable":
+        dest, source, dev = args
+        # The minimal initrd has no /etc/protocols.
+        lookup = subprocess.run(["ip", "-6", "route", "get", dest, "from", source, "oif", dev,
+                                 "ipproto", str(socket.IPPROTO_TCP)], capture_output=True, text=True)
+        if lookup.returncode != 2 or "Network is unreachable" not in lookup.stderr:
+            raise RuntimeError((lookup.returncode, lookup.stdout, lookup.stderr))
+        return lookup.stderr.strip()
     elif op == "stop-ra":
         proc = streams.pop(args[0])
         proc.send_signal(signal.SIGTERM)

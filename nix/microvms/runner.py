@@ -10,10 +10,11 @@ import signal
 import subprocess
 import tempfile
 import time
+from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 
-STRICT = ("c-timeout", "strict-errors", "c", "c-handover", "c-two", "go", "go-handover",
+STRICT = ("c-timeout", "c-route", "strict-errors", "c", "c-handover", "c-two", "go", "go-handover",
           "go-two", "go-reuse", "go-ilnpnet", "go-ordinary")
 ROLES = ("router", "client", "server")
 LINKS = [(f"r{i}", f"c{i}", f"2001:db8:10:{i:x}::") for i in range(4)]
@@ -22,10 +23,10 @@ TOKEN = "::14:4fff:ff20:ee65"
 SERVER = LINKS[-1][2][:-2] + ":14:4fff:ff20:ee64"
 
 # Bump the version when net/ipv6/ilnp_test.c changes its registered cases.
-KUNIT_VERSION = 2
+KUNIT_VERSION = 4
 KUNIT_BASE = ("ilnp_test_reordering", "ilnp_test_ack", "ilnp_test_wire",
               "ilnp_test_isolation", "ilnp_test_limit")
-KUNIT_PARAMS = {
+KUNIT_WIRE = {
     "ilnp_test_nonce": ("WIRE-001/4", "WIRE-001/12"),
     "ilnp_test_update": (
         *(f"WIRE-003/{n}" for n in range(3)),
@@ -38,12 +39,48 @@ KUNIT_PARAMS = {
     "ilnp_test_locator_sum": ("NID-001/local", "NID-001/peer"),
     "ilnp_test_path_change": ("NID-002/local", "NID-002/peer", "NID-003"),
 }
+KUNIT_LOCATORS = {
+    "ilnp_test_collect": (
+        "LOC-001/0", "LOC-001/1", "LOC-002/3", "LOC-002/4", "LOC-002/5", "LOC-002/recover",
+        *(f"LOC-003/{name}" for name in ("tentative", "DAD-failed", "deprecated", "temporary",
+                                         "link-local", "prefix-63", "prefix-65", "different-NID")),
+        "LOC-004",
+    ),
+    "ilnp_test_offer": (
+        *(f"LOC-005/{name}" for name in ("zero-lifetime", "duplicate-prefix", "link-local", "multicast")),
+        "LOC-006/0-65535", "LOC-006/65535-0", "LOC-006/10-10",
+    ),
+    "ilnp_test_reply": (
+        *(f"LU-002/{field}" for field in ("order", "count", "prefix", "preference", "lifetime")),
+        "LU-003", "LU-004", *(f"LU-006/{n}" for n in range(1, 7)),
+    ),
+    "ilnp_test_delivery": (
+        "LU-007/before", "LU-007/live", "LU-007/expired",
+        "LU-008/exact", "LU-008/other-interface", "LU-008/changed-prefix",
+    ),
+    "ilnp_test_deadline": tuple(
+        f"TIME-{kind}{offset}"
+        for kind in ("001/", "002/1s-", "002/60s-", "002/65535s-", "003/", "004/confirm-",
+                     "004/candidate-1s-", "004/candidate-60s-", "004/candidate-65535s-", "004/retry-")
+        for offset in ("before", "exact", "after")
+    ),
+}
+KUNIT_SESSIONS = {
+    "ilnp_test_session": (
+        "SESSION-001/empty", "SESSION-001/first", "SESSION-002/begin", "SESSION-002/confirm",
+        *(f"SESSION-003/{n}" for n in (31, 32, 33, "recovery")),
+        *(f"SESSION-004/{n}" for n in (255, 256, 257, "recovery")), "SESSION-005",
+    ),
+    "ilnp_test_snapshot": ("SESSION-006", "ROUTE-001"),
+}
+KUNIT_PARAMS = {**KUNIT_WIRE, **KUNIT_LOCATORS, **KUNIT_SESSIONS}
+KUNIT_SUITES = {1: {}, 2: KUNIT_WIRE, 3: {**KUNIT_WIRE, **KUNIT_LOCATORS}, 4: KUNIT_PARAMS}
 KUNIT_CASES = (*KUNIT_BASE, *(row for rows in KUNIT_PARAMS.values() for row in rows))
 
 
 def check_kunit(log, version=KUNIT_VERSION):
     """Check the complete KTAP suite, allowing unrelated printk lines."""
-    if version not in (1, KUNIT_VERSION):
+    if version not in KUNIT_SUITES:
         raise ValueError(f"unknown KUnit suite version {version}")
     records = []
     for line in log.splitlines():
@@ -57,7 +94,7 @@ def check_kunit(log, version=KUNIT_VERSION):
 
     # Linux 7.4 emits a plan for the suite. KUNIT_ARRAY_PARAM_DESC
     # emits numbered rows and a subtotal instead of a nested plan.
-    groups = {} if version == 1 else KUNIT_PARAMS
+    groups = KUNIT_SUITES[version]
     tests = (*KUNIT_BASE, *groups)
     expected = ["KTAP version 1", "1..1", "KTAP version 1", "# Subtest: ilnp-cache", f"1..{len(tests)}"]
     passed = []
@@ -93,15 +130,15 @@ def save_result(out, result):
     tmp.replace(path)
 
 
-# Version 1 admits the single-flow, make-before-break recipes only. Resolve
-# the expected schedule from the catalogue before opening any guest or pcap.
+# Keep --mode paths limited to the twelve original single-flow runs.
 PATHS = {"MOVE-001": [0, 1, 2, 3], "MOVE-002": [3, 2, 1, 0],
          "MOVE-003": [0, 1, 0, 1], "MOVE-004": [0, 1, 2, 3, 0],
          "MOVE-005": [0, 3, 1, 2]}
+RECIPES = {**PATHS, "MULTI-001": PATHS["MOVE-001"]}
 
 
 def resolve_scenario(data):
-    if not isinstance(data, dict) or not isinstance(data.get("case"), str) or data["case"] not in PATHS:
+    if not isinstance(data, dict) or not isinstance(data.get("case"), str) or data["case"] not in RECIPES:
         raise ValueError("unknown scenario case")
     case = data["case"]
     probe = data.get("probe")
@@ -112,7 +149,15 @@ def resolve_scenario(data):
     seed = data.get("seed")
     if type(seed) is not int or seed < 0:
         raise ValueError("expected a nonnegative integer seed")
-    expected = path_schedule(case, probe, data["nonce_bytes"], seed)
+    ports = data.get("ports")
+    flows = 2 if case == "MULTI-001" else 1
+    if (not isinstance(ports, list) or len(ports) != flows
+            or any(type(p) is not int or not 1 <= p <= 65535 or p in (9000, 9001) for p in ports)
+            or len(set(ports)) != flows):
+        raise ValueError(f"{case}: expected {flows} distinct listener ports excluding controls 9000 and 9001")
+    if probe == "c" and ports[0] not in (9002, 9003):
+        raise ValueError("C probe requires port 9002 or 9003")
+    expected = path_schedule(case, probe, data["nonce_bytes"], seed, ports)
     # JSON distinguishes true from 1, unlike Python's dictionary equality.
     for field in sorted(expected.keys() | data.keys()):
         if field not in expected or json.dumps(data.get(field), sort_keys=True) != json.dumps(
@@ -121,12 +166,14 @@ def resolve_scenario(data):
     return expected
 
 
-def path_schedule(case, probe, nonce, seed):
-    links = PATHS[case]
+def path_schedule(case, probe, nonce, seed, ports=None):
+    links = RECIPES[case]
+    if ports is None:
+        ports = [9002, 9003] if case == "MULTI-001" else [9002]
     moves = len(links) - 1
     markers = 10 + 11 * moves + int(case == "MOVE-004")
     expected = dict(version=1, case=case, seed=seed, probe=probe, nonce_bytes=nonce,
-                    ports=[9002], initial_link=links[0],
+                    ports=ports, initial_link=links[0],
                     events=[dict(action="move", to=i) for i in links[1:]],
                     expect=dict(moves=moves, markers_per_flow=markers, handshakes_per_flow=1),
                     budgets_s=dict(move=30, echo_gap=5, run=180))
@@ -137,8 +184,21 @@ def path_schedule(case, probe, nonce, seed):
 
 def scheduled_args(args, schedule):
     mode = "go-reuse" if schedule["case"] == "MOVE-004" else schedule["probe"] + "-handover"
+    if schedule["case"] == "MULTI-001":
+        mode = "go-two"
     return argparse.Namespace(**{**vars(args), "mode": mode, "nonce": str(schedule["nonce_bytes"]),
                                  "schedule": schedule})
+
+
+def check_schedule(schedule, wire, journal):
+    expect = schedule["expect"]
+    totals = {port: expect["markers_per_flow"] for port in schedule["ports"]}
+    if (wire["Flows"], wire["Markers"], wire["Exchanges"]) != (
+            len(totals), sum(totals.values()), 2 * expect["moves"]):
+        raise RuntimeError(f"unexpected final counts: {wire}, expected {expect}")
+    markers = Counter(e["Port"] for e in journal if "Marker" in e)
+    if markers != totals:
+        raise RuntimeError(f"unexpected marker count per port: {markers}, expected {totals}")
 
 
 def run_paths(args, out):
@@ -181,6 +241,8 @@ class Guest:
                 "-nodefaults", "-no-reboot", "-display", "none", "-kernel", kernel,
                 "-initrd", image, "-append", "console=ttyS0 panic=1",
                 "-serial", f"file:{out}/{role}.log", "-serial", "stdio"]
+        if role != "router" and os.environ.get("ILNP_EXPECT_KUNIT") == "1":
+            args += ["-smp", "3"]  # Allow both path readers to run alongside the writer.
         for local, remote, mac in interfaces(role):
             args += ["-netdev", f"dgram,id={local},local.type=unix,local.path={local},"
                      f"remote.type=unix,remote.path={remote}",
@@ -191,6 +253,8 @@ class Guest:
         (out / f"{role}.json").write_text(json.dumps(args))
         self.proc = subprocess.Popen(args, cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=stack.enter_context((out / f"{role}.err").open("w")))
+        stack.callback(self.proc.stdout.close)
+        stack.callback(self.proc.stdin.close)
         stack.callback(stop, self.proc)
         self.log = stack.enter_context((out / f"{role}.jsonl").open("w"))
         self.deadline = time.monotonic() + 90
@@ -291,9 +355,24 @@ def check_plain(out):
                 raise ValueError(f"missing plain IPv6 marker {marker} on {src} -> {dst}")
 
 
+def check_blocked(out):
+    """Freeze the pre-restoration traffic for independent replay."""
+    evidence = {}
+    for link in ("r0", "rs"):
+        data = (out / f"{link}.pcap").read_bytes()
+        (out / f"blocked-{link}.pcap").write_bytes(data)
+        counts = json.loads(subprocess.check_output([os.environ["ILNP_TRACE"]], input=data))
+        if counts["Updates"] or counts["Acks"]:
+            raise RuntimeError(f"locator exchange on {link} while B unreachable: {counts}")
+        evidence[link] = counts
+    (out / "blocked.json").write_text(json.dumps(evidence))
+
+
 def control(router, client, server, out, progress, reference=None, strict=None, mode=None, schedule=None):
     expected = []
     ports = (9002, 9003) if mode in ("c-two", "go-two") else (9002,)
+    if schedule:
+        ports = schedule["ports"]
     probe = "/ilnp-probe" if mode.startswith("go") else "/ilnp_tcp"
     switches = []
     identities = {}
@@ -399,6 +478,10 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             markers(previous, 1)
         started = time.monotonic()
         address = prefix[:-2] + ":" + TOKEN[2:]
+        blocked = mode == "c-route" and i == 1
+        if blocked:
+            rule = ("priority", "10", "from", prefix + "/64", "unreachable")
+            client.ip("-6", "rule", "add", *rule)
         if i not in configured:
             client.ip("token", "set", TOKEN, "dev", c)
         client.up(c)
@@ -408,10 +491,24 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
         client.call("ready", c, address)
         client.ip("-6", "route", "replace", "table", str(100 + i), prefix + "/64", "dev", c)
         if i not in configured:
-            client.ip("-6", "rule", "add", "from", prefix + "/64", "table", str(100 + i))
+            # An automatic priority would put this lookup ahead of the
+            # temporary unreachable rule (10) when adding the second link.
+            client.ip("-6", "rule", "add", "priority", str(100 + i),
+                      "from", prefix + "/64", "table", str(100 + i))
             configured.add(i)
         client.ip("-6", "route", "replace", "table", str(100 + i), "default",
                   "via", prefix + "1", "dev", c)
+        if blocked:
+            progress("source-specific route unreachable")
+            client.ip("-6", "rule", "show")
+            client.call("unreachable", SERVER, address, c)
+            # Cover two one-second poll intervals with B ready and A carrying data.
+            time.sleep(2.2)
+            markers(previous, 10)
+            client.call("unreachable", SERVER, address, c)
+            check_blocked(out)
+            progress("restore source-specific route")
+            client.ip("-6", "rule", "del", *rule)
         if f"dev {c} " not in client.ip("-6", "route", "get", SERVER, "from", address):
             raise RuntimeError("wrong client path")
         if f"dev {r} " not in router.ip("-6", "route", "get", address):
@@ -459,11 +556,6 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                     time.sleep(.1)
                 markers(0, 10)
                 finish()
-                progress("timeout packet counts")
-                with (out / "rs.pcap").open("rb") as capture:
-                    counts = json.loads(subprocess.check_output([os.environ["ILNP_TRACE"]], stdin=capture))
-                if counts["Updates"] != 5 or counts["Acks"] != 0:
-                    raise RuntimeError(counts)
                 return
             else:
                 progress(f"r{previous} overlap update for r{i}")
@@ -510,7 +602,7 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             markers(i, 10)
             progress(f"r{i} post-cut connectivity")
             ordinary(router, fixed + "1")
-            if (not schedule and mode in ("c-handover", "c-two", "go-ilnpnet")) or step == len(steps)-1:
+            if (not schedule and mode in ("c-handover", "c-route", "c-two", "go-ilnpnet")) or step == len(steps)-1:
                 finish()
                 return
             continue
@@ -526,7 +618,50 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
         print(f"link {i} verified", flush=True)
 
 
-def scenario(args, out, reference):
+def inventory(tmp):
+    children = Path(f"/proc/self/task/{os.getpid()}/children").read_text().split()
+    pipes = []
+    for fd in Path("/proc/self/fd").iterdir():
+        try:
+            name = os.readlink(fd)
+        except FileNotFoundError:  # scandir's own descriptor
+            continue
+        if name.startswith("pipe:"):
+            pipes.append(name)
+    return dict(children=sorted(children), pipes=sorted(pipes),
+                sockets=sorted(p.name for p in tmp.glob("*") if p.is_socket()))
+
+
+def interrupt_lab(router, tmp, stage, progress, evidence):
+    evidence["before"]["namespaces"] = router.ip("netns", "list")
+    links = {"setup": 2, "operation": 5}[stage]
+    names = router.call("smoke-open", links)
+    try:
+        evidence["active"] = dict(inventory(tmp), namespaces=names, links=links)
+        progress("cancel during " + stage)
+        signal.raise_signal(signal.SIGTERM)
+        raise RuntimeError("controller ignored SIGTERM")
+    finally:
+        evidence["after"] = dict(namespaces=router.call("smoke-close"))
+
+
+def run_cancellation(args, out):
+    for stage in ("setup", "operation"):
+        target = out / stage
+        target.mkdir()
+        try:
+            scenario(args, target, None, stage)
+        except KeyboardInterrupt:
+            result = json.loads((target / "result.json").read_text())
+            if result["first_failed_barrier"] != "cancel during " + stage:
+                raise
+            if result["cleanup"]["before"] != result["cleanup"]["after"]:
+                raise RuntimeError(f"resource leak during {stage}: {result['cleanup']}")
+        else:
+            raise RuntimeError(f"expected interruption during {stage}")
+
+
+def scenario(args, out, reference, cancel=None):
     print(f"Artifacts in {out}", flush=True)
     endpoint = args.old_kernel if reference else args.kernel
     strict = args.nonce if args.mode in STRICT else None
@@ -541,6 +676,7 @@ def scenario(args, out, reference):
                 "reference": "historical echo after cut", "ipv6": "stock stream stops, fresh probes succeed",
                 "disabled": "ENOPROTOOPT and ordinary echoes",
                 "strict-errors": "strict refusal between ordinary echoes",
+                "c-route": "no B offer while unreachable, then the same TCP flow moves to B",
                 "c-timeout": "five updates without ACK, original path still usable"}
     result = {"mode": args.mode, "kernel": endpoint, "nonce_size": strict,
               "experiment": reference, "pass": False, "verdict": "inconclusive",
@@ -549,6 +685,8 @@ def scenario(args, out, reference):
               "observed": {}, "first_failed_barrier": "startup"}
     if kunit:
         result["kunit"] = {"version": KUNIT_VERSION, "required": KUNIT_CASES, "passed": {}}
+    if cancel:
+        result.update(id="NETNS-003", variant=cancel, expected="SIGTERM and complete cleanup", cleanup={})
     schedule = getattr(args, "schedule", None)
     if schedule:
         (out / "scenario.json").write_text(json.dumps(schedule, indent=2) + "\n")
@@ -564,9 +702,11 @@ def scenario(args, out, reference):
         with ExitStack() as stack:
             progress("guest boot")
             tmp = stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
+            if cancel:
+                result["cleanup"]["before"] = inventory(Path(tmp))
             guests = [Guest(stack, role, args.kernel if role == "router" else endpoint, image, tmp, out)
                       for role, image in zip(ROLES, [args.images[0], *args.old_images] if reference else args.images)
-                      if (args.mode != "smoke" or role == "router")
+                      if (args.mode not in ("smoke", "cancel") or role == "router")
                       and (args.mode not in ("stress", "abi") or role == "client")]
             for guest in guests:
                 if guest.call() != guest.role:
@@ -576,7 +716,9 @@ def scenario(args, out, reference):
                 guest.deadline = deadline
             ready = True
             progress(args.mode + " setup")
-            if args.mode == "stress":
+            if cancel:
+                interrupt_lab(guests[0], Path(tmp), cancel, progress, result["cleanup"])
+            elif args.mode == "stress":
                 guests[0].call("stress")
             elif args.mode == "abi":
                 cases = guests[0].call("abi-list")
@@ -616,6 +758,15 @@ def scenario(args, out, reference):
         if strict and args.mode != "strict-errors":
             progress("final trace verification")
             result["wire"] = verify(out, strict, 0, result.get("initial_link", 0))
+            if args.mode == "c-timeout":
+                # A delayed TCP ACK can still arrive after the probe pauses.
+                # Count the same closed capture used by final verification.
+                progress("timeout packet counts")
+                with (out / "rs.pcap").open("rb") as capture:
+                    counts = json.loads(subprocess.check_output([os.environ["ILNP_TRACE"]], stdin=capture))
+                (out / "timeout.json").write_text(json.dumps(counts))
+                if counts["Updates"] != 5 or counts["Acks"] != 0:
+                    raise RuntimeError(counts)
             if args.mode in ("go-ilnpnet", "go-ordinary"):
                 wire = result["wire"]
                 counts = (1, 21, 2) if args.mode == "go-ilnpnet" else (1, 43, 6)
@@ -625,14 +776,12 @@ def scenario(args, out, reference):
                     progress("fixed-segment TCP capture")
                     check_plain(out)
             if schedule:
-                wire = result["wire"]
-                expect = schedule["expect"]
-                if (wire["Flows"], wire["Markers"], wire["Exchanges"]) != (
-                        1, expect["markers_per_flow"], 2 * expect["moves"]):
-                    raise RuntimeError(f"unexpected final counts: {wire}, expected {expect}")
+                check_schedule(schedule, result["wire"], json.loads((out / "expectations.json").read_text()))
         result.update({"pass": True, "verdict": "pass", "first_failed_barrier": None,
                        "observed": result.get("wire", {"completed": args.mode, "guests": [g.role for g in guests]})})
     except BaseException as error:
+        if cancel and "after" in result["cleanup"]:
+            result["cleanup"]["after"].update(inventory(Path(tmp)))
         result["error"] = repr(error)
         result["observed"] = {"error": repr(error)}
         if ready and isinstance(error, Exception) and not isinstance(error, FileNotFoundError):
@@ -648,7 +797,7 @@ def main():
     parser.add_argument("images", nargs=3)
     parser.add_argument("old_kernel")
     parser.add_argument("old_images", nargs=2)
-    modes = ["ipv6", "smoke", "reference"]
+    modes = ["ipv6", "smoke", "cancel", "reference"]
     if "ILNP_DEV_KERNEL" in os.environ:
         modes.extend(STRICT)
         modes.extend(["stress", "abi", "paths"])
@@ -674,6 +823,9 @@ def main():
         run_paths(args, out)
         return
     args.nonce = args.nonce or "4"
+    if args.mode == "cancel":
+        run_cancellation(args, out)
+        return
     if args.mode == "ilnp":
         for case, nonce in (("disabled", "4"), ("go", "4"), ("c-handover", "12"),
                             ("go-handover", "4"), ("go-reuse", "4"), ("go-two", "12")):

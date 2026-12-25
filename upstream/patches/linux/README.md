@@ -18,6 +18,15 @@ Patch 11 adds 28 socket cases to the C selftest and checks the exact
 negotiated flag during migration. The [T03 check](../../../nix/README.md#socket-contract-tests)
 runs each case in a fresh pair of namespaces and verifies the controls
 on stock, disabled and enabled kernels.
+Patch 12 shares the kernel's decision helpers with 71 KUnit cases for
+locator selection, updates, data delivery and deadlines. The
+[T04 check](../../../nix/README.md#locator-and-time-tests) uses the KUnit
+build's publication logs to verify that the pending update clears after
+each ACK. Production callers supply jiffies and emit no publication log.
+Patch 13 adds 15 KUnit cases covering session capacity and recovery,
+shared flows, concurrent path readers and stale publication. It changes
+only `net/ipv6/ilnp_test.c`. The [T05 check](../../../nix/README.md#session-and-isolation-tests)
+also exercises routing, namespace reuse and interrupted lab cleanup.
 
 [series.nix](../../../nix/kernel/series.nix) checks each mail header against
 the corresponding commit and each patch against [SHA256SUMS](SHA256SUMS).

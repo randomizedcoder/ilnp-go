@@ -1,0 +1,263 @@
+[    1.681327] KTAP version 1
+[    1.681328] 1..1
+[    1.681455]     KTAP version 1
+[    1.681456]     # Subtest: ilnp-cache
+[    1.681458]     # module: ipv6
+[    1.681461]     1..14
+[    1.689215] kunit_try_catch (59) used greatest stack depth: 13776 bytes left
+[    1.691620]     ok 1 ilnp_test_reordering
+[    1.692344] kunit_try_catch (61) used greatest stack depth: 13680 bytes left
+[    1.695765]     ok 2 ilnp_test_ack
+[    1.695814]     ok 3 ilnp_test_wire
+[    1.698034]     ok 4 ilnp_test_isolation
+[    1.700800]     ok 5 ilnp_test_limit
+[    1.700805]         KTAP version 1
+[    1.700806]         # Subtest: ilnp_test_nonce
+[    1.700826]     # ilnp_test_nonce: WIRE-001/4 Short TCP nonce
+[    1.700846]         ok 1 WIRE-001/4
+[    1.700857]     # ilnp_test_nonce: WIRE-001/12 Long TCP nonce
+[    1.700876]         ok 2 WIRE-001/12
+[    1.700878]     # ilnp_test_nonce: pass:2 fail:0 skip:0 total:2
+[    1.700880]     ok 6 ilnp_test_nonce
+[    1.700882]         KTAP version 1
+[    1.700883]         # Subtest: ilnp_test_update
+[    1.700965]     # ilnp_test_update: WIRE-003/0 Empty list
+[    1.700995]         ok 1 WIRE-003/0
+[    1.701009]     # ilnp_test_update: WIRE-003/1 Minimum list
+[    1.701028]         ok 2 WIRE-003/1
+[    1.701039]     # ilnp_test_update: WIRE-003/2 Two locators
+[    1.701085]         ok 3 WIRE-003/2
+[    1.701096]     # ilnp_test_update: WIRE-004/3 One below limit
+[    1.701115]         ok 4 WIRE-004/3
+[    1.701158]     # ilnp_test_update: WIRE-004/4 Full list
+[    1.701194]         ok 5 WIRE-004/4
+[    1.701214]     # ilnp_test_update: WIRE-004/5 Over limit
+[    1.701242]         ok 6 WIRE-004/5
+[    1.701254]     # ilnp_test_update: WIRE-006/55 One byte short
+[    1.701272]         ok 7 WIRE-006/55
+[    1.701283]     # ilnp_test_update: WIRE-006/56 Exact fit
+[    1.701312]         ok 8 WIRE-006/56
+[    1.701349]     # ilnp_test_update: WIRE-006/57 One spare byte
+[    1.701381]         ok 9 WIRE-006/57
+[    1.701398]     # ilnp_test_update: WIRE-007/preference-0 Minimum preference
+[    1.701446]         ok 10 WIRE-007/preference-0
+[    1.701478]     # ilnp_test_update: WIRE-007/preference-1 Low preference
+[    1.701505]         ok 11 WIRE-007/preference-1
+[    1.701570]     # ilnp_test_update: WIRE-007/preference-65534 High preference
+[    1.701596]         ok 12 WIRE-007/preference-65534
+[    1.701640]     # ilnp_test_update: WIRE-007/preference-65535 Maximum preference
+[    1.701672]         ok 13 WIRE-007/preference-65535
+[    1.719484]     # ilnp_test_update: WIRE-007/lifetime-0 Withdrawal
+[    1.723168]         ok 14 WIRE-007/lifetime-0
+[    1.733135]     # ilnp_test_update: WIRE-007/lifetime-1 One second
+[    1.734236]         ok 15 WIRE-007/lifetime-1
+[    1.735937]     # ilnp_test_update: WIRE-007/lifetime-65534 High lifetime
+[    1.739837]         ok 16 WIRE-007/lifetime-65534
+[    1.756101]     # ilnp_test_update: WIRE-007/lifetime-65535 Maximum lifetime
+[    1.764891]         ok 17 WIRE-007/lifetime-65535
+[    1.769159]     # ilnp_test_update: WIRE-008/0 Missing operation
+[    1.770493]         ok 18 WIRE-008/0
+[    1.772203]     # ilnp_test_update: WIRE-008/1 Advertisement
+[    1.772233]         ok 19 WIRE-008/1
+[    1.772269]     # ilnp_test_update: WIRE-008/2 Acknowledgment
+[    1.772293]         ok 20 WIRE-008/2
+[    1.772304]     # ilnp_test_update: WIRE-008/3 Unknown operation
+[    1.772321]         ok 21 WIRE-008/3
+[    1.772332]     # ilnp_test_update: WIRE-008/255 Last operation
+[    1.772360]         ok 22 WIRE-008/255
+[    1.772372]     # ilnp_test_update: WIRE-009/valid Valid body
+[    1.772391]         ok 23 WIRE-009/valid
+[    1.772403]     # ilnp_test_update: WIRE-009/short Truncated body
+[    1.772433]         ok 24 WIRE-009/short
+[    1.772445]     # ilnp_test_update: WIRE-009/sum Incorrect sum
+[    1.772465]         ok 25 WIRE-009/sum
+[    1.772477]     # ilnp_test_update: WIRE-010/write Clear reserved bits
+[    1.772498]         ok 26 WIRE-010/write
+[    1.772591]     # ilnp_test_update: WIRE-010/read Ignore reserved bits
+[    1.772624]         ok 27 WIRE-010/read
+[    1.772627]     # ilnp_test_update: pass:27 fail:0 skip:0 total:27
+[    1.772629]     ok 7 ilnp_test_update
+[    1.772631]         KTAP version 1
+[    1.772632]         # Subtest: ilnp_test_locator_sum
+[    1.772644]     # ilnp_test_locator_sum: NID-001/local Change source locator
+[    1.772664]         ok 1 NID-001/local
+[    1.772676]     # ilnp_test_locator_sum: NID-001/peer Change destination locator
+[    1.775347]         ok 2 NID-001/peer
+[    1.775351]     # ilnp_test_locator_sum: pass:2 fail:0 skip:0 total:2
+[    1.775353]     ok 8 ilnp_test_locator_sum
+[    1.775355]         KTAP version 1
+[    1.775355]         # Subtest: ilnp_test_path_change
+[    1.776877]     # ilnp_test_path_change: NID-002/local Reject local identifier change
+[    1.779674]         ok 1 NID-002/local
+[    1.817184]     # ilnp_test_path_change: NID-002/peer Reject peer identifier change
+[    1.821284]         ok 2 NID-002/peer
+[    1.828618]     # ilnp_test_path_change: NID-003 Publish peer locator
+[    1.829883]         ok 3 NID-003
+[    1.829886]     # ilnp_test_path_change: pass:3 fail:0 skip:0 total:3
+[    1.829889]     ok 9 ilnp_test_path_change
+[    1.829891]         KTAP version 1
+[    1.829892]         # Subtest: ilnp_test_collect
+[    1.830242]     # ilnp_test_collect: LOC-001/0 No addresses
+[    1.830589]         ok 1 LOC-001/0
+[    1.844165]     # ilnp_test_collect: LOC-001/1 Only A
+[    1.847784]         ok 2 LOC-001/1
+[    1.848281]     # ilnp_test_collect: LOC-002/3 Three prefixes
+[    1.861771]         ok 3 LOC-002/3
+[    1.864942]     # ilnp_test_collect: LOC-002/4 Full set
+[    1.884874]         ok 4 LOC-002/4
+[    1.885322]     # ilnp_test_collect: LOC-002/5 Over capacity
+[    1.900869]         ok 5 LOC-002/5
+[    1.901364]     # ilnp_test_collect: LOC-002/recover Remove fifth interface
+[    1.920769]         ok 6 LOC-002/recover
+[    1.921240]     # ilnp_test_collect: LOC-003/tentative Tentative B
+[    1.931832]         ok 7 LOC-003/tentative
+[    1.932193]     # ilnp_test_collect: LOC-003/DAD-failed Failed DAD on B
+[    1.945839]         ok 8 LOC-003/DAD-failed
+[    1.946205]     # ilnp_test_collect: LOC-003/deprecated Deprecated B
+[    1.956996]         ok 9 LOC-003/deprecated
+[    1.957460]     # ilnp_test_collect: LOC-003/temporary Temporary B
+[    1.971767]         ok 10 LOC-003/temporary
+[    1.972210]     # ilnp_test_collect: LOC-003/link-local Link-local B
+[    1.982775]         ok 11 LOC-003/link-local
+[    1.983253]     # ilnp_test_collect: LOC-003/prefix-63 Short prefix
+[    1.996774]         ok 12 LOC-003/prefix-63
+[    1.997221]     # ilnp_test_collect: LOC-003/prefix-65 Long prefix
+[    2.006760]         ok 13 LOC-003/prefix-65
+[    2.007175]     # ilnp_test_collect: LOC-003/different-NID Other node
+[    2.017935]         ok 14 LOC-003/different-NID
+[    2.018310]     # ilnp_test_collect: LOC-004 Two copies of A and a newer B
+[    2.037835]         ok 15 LOC-004
+[    2.037844]     # ilnp_test_collect: pass:15 fail:0 skip:0 total:15
+[    2.037847]     ok 10 ilnp_test_collect
+[    2.037849]         KTAP version 1
+[    2.037850]         # Subtest: ilnp_test_offer
+[    2.038299]     # ilnp_test_offer: LOC-005/zero-lifetime Zero lifetime
+[    2.038424]         ok 1 LOC-005/zero-lifetime
+[    2.038774]     # ilnp_test_offer: LOC-005/duplicate-prefix Repeated B
+[    2.057683]         ok 2 LOC-005/duplicate-prefix
+[    2.064122]     # ilnp_test_offer: LOC-005/link-local Link-local B
+[    2.068933]         ok 3 LOC-005/link-local
+[    2.076242]     # ilnp_test_offer: LOC-005/multicast Multicast B
+[    2.076299]         ok 4 LOC-005/multicast
+[    2.083296]     # ilnp_test_offer: LOC-006/0-65535 Prefer B
+[    2.086418]         ok 5 LOC-006/0-65535
+[    2.094504]     # ilnp_test_offer: LOC-006/65535-0 Prefer C
+[    2.097321]         ok 6 LOC-006/65535-0
+[    2.102577]     # ilnp_test_offer: LOC-006/10-10 Prefer first on tie
+[    2.102634]         ok 7 LOC-006/10-10
+[    2.102638]     # ilnp_test_offer: pass:7 fail:0 skip:0 total:7
+[    2.102640]     ok 11 ilnp_test_offer
+[    2.102643]         KTAP version 1
+[    2.102643]         # Subtest: ilnp_test_reply
+[    2.103240]     # ilnp_test_reply: LU-002/order Reversed list
+[    2.131860]         ok 1 LU-002/order
+[    2.132323]     # ilnp_test_reply: LU-002/count Only B
+[    2.142916]         ok 2 LU-002/count
+[    2.143319]     # ilnp_test_reply: LU-002/prefix Replace B with C
+[    2.156799]         ok 3 LU-002/prefix
+[    2.157227]     # ilnp_test_reply: LU-002/preference Preference changed
+[    2.166773]         ok 4 LU-002/preference
+[    2.167122]     # ilnp_test_reply: LU-002/lifetime Lifetime changed
+[    2.179773]         ok 5 LU-002/lifetime
+[    2.180170]     # ilnp_test_reply: LU-003 Repeat offer and reply
+[    2.193848]         ok 6 LU-003
+[    2.194214]     # ilnp_test_reply: LU-004 Stale generation
+[    2.206795]         ok 7 LU-004
+[    2.207183]     # ilnp_test_reply: LU-006/1 First attempt
+[    2.218869]         ok 8 LU-006/1
+[    2.219283]     # ilnp_test_reply: LU-006/2 First retry
+[    2.230779]         ok 9 LU-006/2
+[    2.231325]     # ilnp_test_reply: LU-006/3 Second retry
+[    2.244794]         ok 10 LU-006/3
+[    2.245269]     # ilnp_test_reply: LU-006/4 Third retry
+[    2.260785]         ok 11 LU-006/4
+[    2.261184]     # ilnp_test_reply: LU-006/5 Last attempt
+[    2.273782]         ok 12 LU-006/5
+[    2.274199]     # ilnp_test_reply: LU-006/6 After timeout
+[    2.285947]         ok 13 LU-006/6
+[    2.285958]     # ilnp_test_reply: pass:13 fail:0 skip:0 total:13
+[    2.285961]     ok 12 ilnp_test_reply
+[    2.285963]         KTAP version 1
+[    2.285964]         # Subtest: ilnp_test_delivery
+[    2.300448]     # ilnp_test_delivery: LU-007/before B before offer
+[    2.300528]         ok 1 LU-007/before
+[    2.308471]     # ilnp_test_delivery: LU-007/live B before expiry
+[    2.308564]         ok 2 LU-007/live
+[    2.316548]     # ilnp_test_delivery: LU-007/expired B after expiry
+[    2.316613]         ok 3 LU-007/expired
+[    2.324605]     # ilnp_test_delivery: LU-008/exact A without nonce
+[    2.327901]         ok 4 LU-008/exact
+[    2.333902]     # ilnp_test_delivery: LU-008/other-interface Other link
+[    2.334062]         ok 5 LU-008/other-interface
+[    2.334335]     # ilnp_test_delivery: LU-008/changed-prefix No nonce B
+[    2.334363]         ok 6 LU-008/changed-prefix
+[    2.334366]     # ilnp_test_delivery: pass:6 fail:0 skip:0 total:6
+[    2.334368]     ok 13 ilnp_test_delivery
+[    2.334369]         KTAP version 1
+[    2.334370]         # Subtest: ilnp_test_deadline
+[    2.334647]     # ilnp_test_deadline: TIME-001/before Confirm tick=-1 HZ=1000
+[    2.363033]         ok 1 TIME-001/before
+[    2.363487]     # ilnp_test_deadline: TIME-001/exact Confirm tick=0 HZ=1000
+[    2.363537]         ok 2 TIME-001/exact
+[    2.374800]     # ilnp_test_deadline: TIME-001/after Confirm tick=1 HZ=1000
+[    2.374867]         ok 3 TIME-001/after
+[    2.375303]     # ilnp_test_deadline: TIME-002/1s-before Minimum lifetime tick=-1 HZ=1000
+[    2.380791]         ok 4 TIME-002/1s-before
+[    2.381606]     # ilnp_test_deadline: TIME-002/1s-exact Minimum lifetime tick=0 HZ=1000
+[    2.381644]         ok 5 TIME-002/1s-exact
+[    2.382172]     # ilnp_test_deadline: TIME-002/1s-after Minimum lifetime tick=1 HZ=1000
+[    2.382184] kunit_try_catch (230) used greatest stack depth: 13672 bytes left
+[    2.403874]         ok 6 TIME-002/1s-after
+[    2.405794]     # ilnp_test_deadline: TIME-002/60s-before Default lifetime tick=-1 HZ=1000
+[    2.405861]         ok 7 TIME-002/60s-before
+[    2.406387]     # ilnp_test_deadline: TIME-002/60s-exact Default lifetime tick=0 HZ=1000
+[    2.413569]         ok 8 TIME-002/60s-exact
+[    2.417011]     # ilnp_test_deadline: TIME-002/60s-after Default lifetime tick=1 HZ=1000
+[    2.417096]         ok 9 TIME-002/60s-after
+[    2.417633]     # ilnp_test_deadline: TIME-002/65535s-before Maximum lifetime tick=-1 HZ=1000
+[    2.417670]         ok 10 TIME-002/65535s-before
+[    2.433458]     # ilnp_test_deadline: TIME-002/65535s-exact Maximum lifetime tick=0 HZ=1000
+[    2.436682]         ok 11 TIME-002/65535s-exact
+[    2.440965]     # ilnp_test_deadline: TIME-002/65535s-after Maximum lifetime tick=1 HZ=1000
+[    2.441045]         ok 12 TIME-002/65535s-after
+[    2.441339]     # ilnp_test_deadline: TIME-003/before Retry tick=-1 HZ=1000
+[    2.451272]         ok 13 TIME-003/before
+[    2.451639]     # ilnp_test_deadline: TIME-003/exact Retry tick=0 HZ=1000
+[    2.451668]         ok 14 TIME-003/exact
+[    2.451955]     # ilnp_test_deadline: TIME-003/after Retry tick=1 HZ=1000
+[    2.470308]         ok 15 TIME-003/after
+[    2.470677]     # ilnp_test_deadline: TIME-004/confirm-before Wrapped confirm tick=-1 HZ=1000
+[    2.476930]         ok 16 TIME-004/confirm-before
+[    2.481912]     # ilnp_test_deadline: TIME-004/confirm-exact Wrapped confirm tick=0 HZ=1000
+[    2.481977]         ok 17 TIME-004/confirm-exact
+[    2.482395]     # ilnp_test_deadline: TIME-004/confirm-after Wrapped confirm tick=1 HZ=1000
+[    2.492128]         ok 18 TIME-004/confirm-after
+[    2.492468]     # ilnp_test_deadline: TIME-004/candidate-1s-before Wrapped minimum tick=-1 HZ=1000
+[    2.492497]         ok 19 TIME-004/candidate-1s-before
+[    2.492778]     # ilnp_test_deadline: TIME-004/candidate-1s-exact Wrapped minimum tick=0 HZ=1000
+[    2.508846]         ok 20 TIME-004/candidate-1s-exact
+[    2.509428]     # ilnp_test_deadline: TIME-004/candidate-1s-after Wrapped minimum tick=1 HZ=1000
+[    2.509462]         ok 21 TIME-004/candidate-1s-after
+[    2.509804]     # ilnp_test_deadline: TIME-004/candidate-60s-before Wrapped default tick=-1 HZ=1000
+[    2.525260]         ok 22 TIME-004/candidate-60s-before
+[    2.525620]     # ilnp_test_deadline: TIME-004/candidate-60s-exact Wrapped default tick=0 HZ=1000
+[    2.525649]         ok 23 TIME-004/candidate-60s-exact
+[    2.525911]     # ilnp_test_deadline: TIME-004/candidate-60s-after Wrapped default tick=1 HZ=1000
+[    2.541359]         ok 24 TIME-004/candidate-60s-after
+[    2.560665]     # ilnp_test_deadline: TIME-004/candidate-65535s-before Wrapped maximum tick=-1 HZ=1000
+[    2.564490]         ok 25 TIME-004/candidate-65535s-before
+[    2.564902]     # ilnp_test_deadline: TIME-004/candidate-65535s-exact Wrapped maximum tick=0 HZ=1000
+[    2.574421]         ok 26 TIME-004/candidate-65535s-exact
+[    2.579851]     # ilnp_test_deadline: TIME-004/candidate-65535s-after Wrapped maximum tick=1 HZ=1000
+[    2.579919]         ok 27 TIME-004/candidate-65535s-after
+[    2.588406]     # ilnp_test_deadline: TIME-004/retry-before Wrapped retry tick=-1 HZ=1000
+[    2.588477]         ok 28 TIME-004/retry-before
+[    2.596263]     # ilnp_test_deadline: TIME-004/retry-exact Wrapped retry tick=0 HZ=1000
+[    2.596338]         ok 29 TIME-004/retry-exact
+[    2.603994]     # ilnp_test_deadline: TIME-004/retry-after Wrapped retry tick=1 HZ=1000
+[    2.604063]         ok 30 TIME-004/retry-after
+[    2.604066]     # ilnp_test_deadline: pass:30 fail:0 skip:0 total:30
+[    2.604069]     ok 14 ilnp_test_deadline
+[    2.604070] # ilnp-cache: pass:14 fail:0 skip:0 total:14
+[    2.604072] # Totals: pass:110 fail:0 skip:0 total:110
+[    2.604073] ok 1 ilnp-cache

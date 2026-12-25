@@ -64,12 +64,14 @@ disabled by default and tested with one moving client and a fixed server.
   and the new port. Building both from this revision isolates the effect
   of the ILNP patches.
   <https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88>
-- **Linux 7.4 with ILNP** — the [eleven patches](upstream/patches/linux/README.md)
+- **Linux 7.4 with ILNP** — the [thirteen patches](upstream/patches/linux/README.md)
   apply to that same upstream revision. The [ninth patch](upstream/patches/linux/0009.patch)
   moves the status query to option 81 and reports the peer's nonce size.
   The [tenth patch](upstream/patches/linux/0010.patch) adds kernel tests.
   The [eleventh patch](upstream/patches/linux/0011.patch) extends the C socket tests.
-  The [commit list](upstream/patches/linux/commits) ends at `f5798d201315`.
+  The [twelfth patch](upstream/patches/linux/0012.patch) tests locator updates and deadlines.
+  The [thirteenth patch](upstream/patches/linux/0013.patch) tests session limits and concurrent path changes.
+  The [commit list](upstream/patches/linux/commits) ends at `4828221becb5`.
   <https://github.com/randomizedcoder/ilnp-go/tree/main/upstream/patches/linux>
 
 ## Integration tests
@@ -95,6 +97,21 @@ sizes at each end, and both sockets across a live move. Ordinary IPv6
 echoes check reachability before and after a strict connection attempt
 to a plain listener.
 
+Run `nix build path:.#test-ilnp-locators --no-link --print-out-paths`
+for the [73 locator and timing tests](nix/README.md#locator-and-time-tests).
+They check which addresses qualify, when an ACK can change the path,
+and how the kernel handles deadlines across clock wrap. Two C runs
+check that the original socket works after a move and after five
+unanswered offers on the original link.
+
+Run `nix build path:.#test-ilnp-sessions --no-link --print-out-paths`
+for the [22 session and isolation tests](nix/README.md#session-and-isolation-tests).
+They fill and drain the session cache, check concurrent path updates
+and reuse identical TCP tuples in separate namespaces. A live test
+makes link 1 unreachable, verifies traffic stays on link 0, then
+restores the route and checks that the original connection moves.
+Two more runs interrupt the lab and check for leftover resources.
+
 The [Go API and ordinary IPv6 checks](nix/README.md#go-api-and-ordinary-ipv6)
 exercise `ilnpnet.Dialer`, `ListenConfig` and `ConnInfo` during a handover.
 A separate run keeps a plain TCP stream on the fixed segment while the
@@ -106,6 +123,9 @@ to start on link 3 and move through 2 and 1 to 0. The runner and trace verifier
 require the original handshake on link 3, six update exchanges and
 43 marked echoes. The [verified matrix](docs/linux-ilnp-testing-implementation-status.md#measurements)
 completed 38 moves and 540 marked echoes after a serial logging fix.
+The [two-flow scenario](nix/microvms/scenarios/two.json) moves both Go
+streams from link 0 through links 1, 2 and 3. Each socket must retain
+its cookie and return its own 43 markers across the six shared updates.
 
 ### DNS resolution (available now)
 

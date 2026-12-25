@@ -31,7 +31,7 @@ type direction struct {
 func Inspect(r io.Reader) (Trace, error) {
 	var trace Trace
 	var sides [2]direction
-	err := walk(r, func(p Packet, _ []byte) error {
+	err := walk(r, nil, func(p Packet, _ []byte) error {
 		trace.Packets++
 		if p.Operation != 0 {
 			if p.Operation == 1 {
@@ -75,9 +75,28 @@ func Inspect(r io.Reader) (Trace, error) {
 	return trace, nil
 }
 
-func labPort(port uint16) bool { return port == 9002 || port == 9003 }
+// A nil set preserves the original rules for captures without a scenario.
+type listenerPorts map[uint16]bool
 
-func walk(r io.Reader, visit func(Packet, []byte) error) error {
+func (ports listenerPorts) strict(port uint16) bool {
+	if ports == nil {
+		return port == 9002 || port == 9003
+	}
+	return ports[port]
+}
+
+func (ports listenerPorts) plainTCP(ip []byte) bool {
+	src, dst := binary.BigEndian.Uint16(ip[40:]), binary.BigEndian.Uint16(ip[42:])
+	if ports == nil {
+		return ports.strict(src) || ports.strict(dst)
+	}
+	// A client ephemeral port can equal a scheduled listener on an
+	// unrelated ordinary control connection. Check the fixed end only.
+	return ([16]byte(ip[8:24]) == serverAddress && ports.strict(src)) ||
+		([16]byte(ip[24:40]) == serverAddress && ports.strict(dst))
+}
+
+func walk(r io.Reader, ports listenerPorts, visit func(Packet, []byte) error) error {
 	reader := bufio.NewReader(r)
 	order := binary.LittleEndian
 	var hdr [24]byte
@@ -109,8 +128,7 @@ func walk(r io.Reader, visit func(Packet, []byte) error) error {
 			return errInvalid
 		}
 		if ip[6] != 60 {
-			if ip[6] == 6 && len(ip) >= 44 &&
-				(labPort(binary.BigEndian.Uint16(ip[40:])) || labPort(binary.BigEndian.Uint16(ip[42:]))) {
+			if ip[6] == 6 && len(ip) >= 44 && ports.plainTCP(ip) {
 				return fmt.Errorf("plain TCP on a strict port")
 			}
 			continue

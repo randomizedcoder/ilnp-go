@@ -1,0 +1,862 @@
+From 39f9baf314584fee34c9265aa2fee939a9e4b7a3 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Fri, 25 Dec 2026 10:35:40 -0800
+Subject: [PATCH] ipv6: test ILNP locator selection, ACKs and deadline
+ boundaries
+
+Share the locked offer, retry, confirmation and ACK transitions with
+KUnit. Supply ticks at the decision point so the tests can distinguish
+the exact deadline from its neighbours, including across wrap.
+
+Use disposable devices in per-case namespaces for collection and ACK
+readiness. Report committed state on the receive path in KUnit builds
+so the handover test can correlate each publication with its trace.
+
+OpenAI Codex generated the changes and message from the user's request
+to implement the table-driven ILNP conformance plan, phase T04.
+---
+ net/ipv6/ilnp.c      | 208 +++++++++--------
+ net/ipv6/ilnp_test.c | 517 ++++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 632 insertions(+), 93 deletions(-)
+
+diff --git a/net/ipv6/ilnp.c b/net/ipv6/ilnp.c
+index 7f27b7099baef8d7c1d4b6bf4d735686448c7780..7fbd44a866af1dbea8396569d6f897a251833a17 100644
+--- a/net/ipv6/ilnp.c
++++ b/net/ipv6/ilnp.c
+@@ -176,24 +176,30 @@ struct ilnp_session *ilnp_begin(struct net *net, const struct ilnp_path *path,
+ 	return ERR_PTR(err);
+ }
+ 
+-int ilnp_confirm(struct ilnp_session *s, const struct ilnp_nonce *rx)
++static int ilnp_confirm_locked(struct ilnp_session *s, const struct ilnp_nonce *rx,
++			       unsigned long now)
+ {
+ 	struct ilnp_net *in = s->owner;
+-	int err = 0;
++
++	lockdep_assert_held(&in->lock);
++	if (s->rx.len)
++		return -EALREADY;
++	if (in->stopping || list_empty(&s->node) || time_after_eq(now, s->expires))
++		return -ETIMEDOUT;
++	s->rx = *rx;
++	in->pending--;
++	return 0;
++}
++
++int ilnp_confirm(struct ilnp_session *s, const struct ilnp_nonce *rx)
++{
++	int err;
+ 
+ 	if (!valid_nonce(rx))
+ 		return -EINVAL;
+-	spin_lock_bh(&in->lock);
+-	if (s->rx.len)
+-		err = -EALREADY;
+-	else if (in->stopping || list_empty(&s->node) ||
+-		 time_after_eq(jiffies, s->expires))
+-		err = -ETIMEDOUT;
+-	else {
+-		s->rx = *rx;
+-		in->pending--;
+-	}
+-	spin_unlock_bh(&in->lock);
++	spin_lock_bh(&s->owner->lock);
++	err = ilnp_confirm_locked(s, rx, jiffies);
++	spin_unlock_bh(&s->owner->lock);
+ 	return err;
+ }
+ 
+@@ -320,7 +326,7 @@ enum ilnp_rx_action {
+  */
+ static enum ilnp_rx_action ilnp_rx_path(struct ilnp_session *s,
+ 					const struct ipv6hdr *hdr, int dif,
+-					bool has_nonce)
++					bool has_nonce, unsigned long now)
+ {
+ 	struct ilnp_path path;
+ 
+@@ -333,7 +339,7 @@ static enum ilnp_rx_action ilnp_rx_path(struct ilnp_session *s,
+ 		return ILNP_RX_DELIVER;
+ 	if (!has_nonce || s->mobile)
+ 		return ILNP_RX_DROP;
+-	if (s->advertised.count && time_before(jiffies, s->candidate_until) &&
++	if (s->advertised.count && time_before(now, s->candidate_until) &&
+ 	    ipv6_addr_equal(&s->candidate.peer, &hdr->saddr))
+ 		return ILNP_RX_MOVE;
+ 	return ILNP_RX_DELIVER;
+@@ -363,7 +369,7 @@ struct sock *ilnp_flow_lookup(struct net *net, struct sk_buff *skb, int dif, int
+ 	if (!s)
+ 		return NULL;
+ 	spin_lock_bh(&s->lock);
+-	action = ilnp_rx_path(s, hdr, dif, !!rx);
++	action = ilnp_rx_path(s, hdr, dif, !!rx, jiffies);
+ 	if (action == ILNP_RX_DROP)
+ 		goto out;
+ 	list_for_each_entry(f, &s->flows, node) {
+@@ -496,12 +502,44 @@ static bool ilnp_sets_equal(const struct ilnp_update *a,
+ 	return true;
+ }
+ 
++static bool ilnp_prepare_update(struct ilnp_session *s, const struct ilnp_update *lu,
++				const struct ilnp_path *next, u64 generation,
++				unsigned long now)
++{
++	lockdep_assert_held(&s->lock);
++	if (ilnp_sets_equal(lu, &s->advertised)) {
++		s->pending.count = 0;
++		return false;
++	}
++	if (!ilnp_sets_equal(lu, &s->pending) ||
++	    s->candidate.ifindex != next->ifindex ||
++	    s->candidate.generation != next->generation ||
++	    s->pending_generation != generation) {
++		s->pending_generation = generation;
++		s->pending = *lu;
++		s->candidate = *next;
++		s->attempts = 0;
++	} else if (time_before(now, s->retry_at)) {
++		return false;
++	}
++	if (s->attempts >= 5) {
++		if (s->attempts == 5)
++			pr_info_ratelimited("ILNP locator update timed out\n");
++		s->attempts = 6;
++		return false;
++	}
++	s->attempts++;
++	s->retry_at = now + HZ;
++	return true;
++}
++
+ static void ilnp_poll(struct net *net, struct ilnp_session *s)
+ {
+ 	u64 generation = atomic64_read(&s->owner->address_generation);
+ 	struct ilnp_update lu;
+ 	struct ilnp_path active, next;
+ 	struct dst_entry *dst;
++	bool send;
+ 	struct flowi6 fl = {
+ 		.flowi6_proto = IPPROTO_TCP,
+ 	};
+@@ -518,37 +556,12 @@ static void ilnp_poll(struct net *net, struct ilnp_session *s)
+ 	dst_release(dst);
+ 
+ 	spin_lock_bh(&s->lock);
+-	if (generation != atomic64_read(&s->owner->address_generation) ||
+-	    list_empty(&s->flows))
+-		goto unlock;
+-	if (ilnp_sets_equal(&lu, &s->advertised)) {
+-		s->pending.count = 0;
+-		goto unlock;
+-	}
+-	if (!ilnp_sets_equal(&lu, &s->pending) ||
+-	    s->candidate.ifindex != next.ifindex ||
+-	    s->candidate.generation != next.generation ||
+-	    s->pending_generation != generation) {
+-		s->pending_generation = generation;
+-		s->pending = lu;
+-		s->candidate = next;
+-		s->attempts = 0;
+-	} else if (time_before(jiffies, s->retry_at)) {
+-		goto unlock;
+-	}
+-	if (s->attempts >= 5) {
+-		if (s->attempts == 5)
+-			pr_info_ratelimited("ILNP locator update timed out\n");
+-		s->attempts = 6;
+-		goto unlock;
+-	}
+-	s->attempts++;
+-	s->retry_at = jiffies + HZ;
+-	spin_unlock_bh(&s->lock);
+-	ilnp_send_lu(net, &active, &s->tx, &lu);
+-	return;
+-unlock:
++	send = generation == atomic64_read(&s->owner->address_generation) &&
++	       !list_empty(&s->flows) &&
++	       ilnp_prepare_update(s, &lu, &next, generation, jiffies);
+ 	spin_unlock_bh(&s->lock);
++	if (send)
++		ilnp_send_lu(net, &active, &s->tx, &lu);
+ }
+ 
+ static bool ilnp_ack_matches(struct ilnp_session *s, const struct ilnp_update *lu)
+@@ -575,17 +588,61 @@ static bool ilnp_address_ready(struct net *net, const struct ilnp_path *path)
+ 	return ready;
+ }
+ 
++static bool ilnp_commit_ack(struct ilnp_session *s, const struct ilnp_update *lu)
++{
++	lockdep_assert_held(&s->lock);
++	if (!ilnp_ack_matches(s, lu) ||
++	    !ilnp_address_ready(s->owner->net, &s->candidate) ||
++	    ilnp_publish_locked(s, &s->candidate))
++		return false;
++	s->advertised = *lu;
++	s->pending.count = 0;
++	return true;
++}
++
++/* Accepting an offer authorizes a future move, without changing the reply path. */
++static bool ilnp_accept_offer(struct ilnp_session *s, const struct ilnp_update *lu,
++			      const struct in6_addr *source, unsigned long now)
++{
++	struct ilnp_path path;
++	int i, best = 0;
++
++	lockdep_assert_held(&s->lock);
++	ilnp_read_path(s, &path);
++	if (s->mobile || !ipv6_addr_equal(&path.peer, source))
++		return false;
++	for (i = 0; i < lu->count; i++) {
++		struct in6_addr address = path.peer;
++		int j;
++
++		memcpy(address.s6_addr, &lu->locators[i].prefix, 8);
++		if (!lu->locators[i].lifetime || ipv6_addr_is_multicast(&address) ||
++		    ipv6_addr_type(&address) & IPV6_ADDR_LINKLOCAL)
++			return false;
++		for (j = 0; j < i; j++)
++			if (lu->locators[j].prefix == lu->locators[i].prefix)
++				return false;
++		if (lu->locators[i].preference < lu->locators[best].preference)
++			best = i;
++	}
++	s->advertised = *lu;
++	s->candidate = path;
++	memcpy(s->candidate.peer.s6_addr, &lu->locators[best].prefix, 8);
++	s->candidate_until = now + lu->locators[best].lifetime * HZ;
++	return true;
++}
++
+ void ilnp_receive_lu(struct net *net, struct sk_buff *skb)
+ {
+ 	u8 data[8 + ILNP_MAX_LOCATORS * 12];
+ 	const struct ipv6hdr *hdr = ipv6_hdr(skb);
+-	struct ilnp_path path, reply;
++	struct ilnp_path path;
+ 	u16 off = IP6CB(skb)->ilnp_nonce;
+ 	const u8 *tlv = skb_network_header(skb) + off;
+ 	struct ilnp_session *s;
+ 	struct ilnp_update lu;
+ 	struct ilnp_nonce rx;
+-	int i, best = 0;
++	bool reply = false;
+ 
+ 	if (!off || skb->len > sizeof(data) - 8 ||
+ 	    ilnp_parse_nonce(tlv, tlv[1] + 2, &rx) ||
+@@ -596,53 +653,20 @@ void ilnp_receive_lu(struct net *net, struct sk_buff *skb)
+ 	if (!s)
+ 		return;
+ 	ilnp_read_path(s, &path);
++	if (!ipv6_addr_equal(&path.peer, &hdr->saddr))
++		goto out;
++	spin_lock_bh(&s->lock);
+ 	if (lu.operation == 2) {
+-		if (!ipv6_addr_equal(&path.peer, &hdr->saddr))
+-			goto out;
+-		spin_lock_bh(&s->lock);
+-		if (!ilnp_ack_matches(s, &lu)) {
+-			spin_unlock_bh(&s->lock);
+-			goto out;
+-		}
+-		path = s->candidate;
+-		if (ilnp_address_ready(net, &path) &&
+-		    !ilnp_publish_locked(s, &path)) {
+-			s->advertised = lu;
+-			s->pending.count = 0;
+-		}
+-		spin_unlock_bh(&s->lock);
++		if (ilnp_commit_ack(s, &lu) && IS_ENABLED(CONFIG_IPV6_ILNP_KUNIT_TEST))
++			pr_info("ILNP committed local=%pI6c advertised=%u pending=%u\n",
++				&s->candidate.local, s->advertised.count, s->pending.count);
+ 	} else {
+-		if (READ_ONCE(s->mobile) || !ipv6_addr_equal(&path.peer, &hdr->saddr))
+-			goto out;
+-		for (i = 0; i < lu.count; i++) {
+-			struct in6_addr address = path.peer;
+-			int j;
+-
+-			memcpy(address.s6_addr, &lu.locators[i].prefix, 8);
+-			if (!lu.locators[i].lifetime || ipv6_addr_is_multicast(&address) ||
+-			    ipv6_addr_type(&address) & IPV6_ADDR_LINKLOCAL)
+-				goto out;
+-			for (j = 0; j < i; j++)
+-				if (lu.locators[j].prefix == lu.locators[i].prefix)
+-					goto out;
+-			if (lu.locators[i].preference < lu.locators[best].preference)
+-				best = i;
+-		}
+-		reply = path;
+-		reply.peer = hdr->saddr;
+-		spin_lock_bh(&s->lock);
+-		ilnp_read_path(s, &path);
+-		if (!ipv6_addr_equal(&path.peer, &reply.peer)) {
+-			spin_unlock_bh(&s->lock);
+-			goto out;
+-		}
+-		s->advertised = lu;
+-		s->candidate = path;
+-		memcpy(s->candidate.peer.s6_addr, &lu.locators[best].prefix, 8);
+-		s->candidate_until = jiffies + lu.locators[best].lifetime * HZ;
+-		spin_unlock_bh(&s->lock);
++		reply = ilnp_accept_offer(s, &lu, &hdr->saddr, jiffies);
++	}
++	spin_unlock_bh(&s->lock);
++	if (reply) {
+ 		lu.operation = 2;
+-		ilnp_send_lu(net, &reply, &s->tx, &lu);
++		ilnp_send_lu(net, &path, &s->tx, &lu);
+ 	}
+ out:
+ 	ilnp_put(s);
+diff --git a/net/ipv6/ilnp_test.c b/net/ipv6/ilnp_test.c
+index 1871ea4ae56b60e6ed20e32d0474a6049cb67681..54d1d27e3c6f3ec3ac55e1626969378ccd7f8458 100644
+--- a/net/ipv6/ilnp_test.c
++++ b/net/ipv6/ilnp_test.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include <kunit/test.h>
+ #include <net/checksum.h>
++#include <linux/etherdevice.h>
+ #include <linux/unaligned.h>
+ #include <linux/user_namespace.h>
+ 
+@@ -186,7 +187,7 @@ static enum ilnp_rx_action test_rx_path(struct net *net, struct ipv6hdr *hdr,
+ 	if (!s)
+ 		return ILNP_RX_DROP;
+ 	spin_lock_bh(&s->lock);
+-	action = ilnp_rx_path(s, hdr, dif, !!nonce);
++	action = ilnp_rx_path(s, hdr, dif, !!nonce, jiffies);
+ 	spin_unlock_bh(&s->lock);
+ 	ilnp_put(s);
+ 	return action;
+@@ -480,6 +481,515 @@ static void ilnp_test_path_change(struct kunit *test)
+ 	KUNIT_EXPECT_EQ(test, flow->dport, htons(9002));
+ }
+ 
++/* Each address belongs to a real interface in the case's namespace. */
++static netdev_tx_t ilnp_test_xmit(struct sk_buff *skb, struct net_device *dev)
++{
++	dev_kfree_skb(skb);
++	return NETDEV_TX_OK;
++}
++
++static const struct net_device_ops ilnp_test_ops = {
++	.ndo_start_xmit = ilnp_test_xmit,
++};
++
++KUNIT_DEFINE_ACTION_WRAPPER(test_unregister, unregister_netdev, struct net_device *);
++
++static struct net_device *test_device(struct kunit *test, struct net *net,
++				      struct in6_addr addr, u8 plen, unsigned long tick)
++{
++	struct prefix_info info = { .prefix_len = plen };
++	struct inet6_ifaddr *ifa;
++	struct net_device *dev;
++	struct inet6_dev *idev;
++	int err;
++
++	dev = alloc_netdev(0, "ilnp%d", NET_NAME_ENUM, ether_setup);
++	KUNIT_ASSERT_NOT_NULL(test, dev);
++	dev_net_set(dev, net);
++	dev->netdev_ops = &ilnp_test_ops;
++	dev->needs_free_netdev = true;
++	dev->flags |= IFF_NOARP;
++	eth_hw_addr_random(dev);
++	err = register_netdev(dev);
++	if (err)
++		free_netdev(dev);
++	KUNIT_ASSERT_EQ(test, err, 0);
++	KUNIT_ASSERT_EQ(test, kunit_add_action_or_reset(test, test_unregister, dev), 0);
++
++	rtnl_net_lock(net);
++	err = dev_open(dev, NULL);
++	idev = __in6_dev_get(dev);
++	if (!err && idev)
++		err = addrconf_prefix_rcv_add_addr(net, dev, &info, idev, &addr,
++						   ipv6_addr_type(&addr), IFA_F_NODAD,
++						   false, false, 3600, 3600);
++	rtnl_net_unlock(net);
++	KUNIT_ASSERT_EQ(test, err, 0);
++	ifa = ipv6_get_ifaddr(net, &addr, dev, 1);
++	KUNIT_ASSERT_NOT_NULL(test, ifa);
++	flush_delayed_work(&ifa->dad_work);
++	spin_lock_bh(&ifa->lock);
++	ifa->cstamp = tick;
++	spin_unlock_bh(&ifa->lock);
++	in6_ifa_put(ifa);
++	return dev;
++}
++
++static struct in6_addr test_address(u8 link)
++{
++	struct in6_addr addr = wire_src;
++
++	addr.s6_addr[7] = link;
++	return addr;
++}
++
++static const struct collect_case {
++	const char *id, *description;
++	u8 devices, expected;
++	u32 flags;
++	u8 plen;
++	bool link_local, other_nid, duplicate, recover;
++} collect_cases[] = {
++	{ "LOC-001/0", "No addresses", 0, 0 },
++	{ "LOC-001/1", "Only A", 1, 1 },
++	{ "LOC-002/3", "Three prefixes", 3, 3 },
++	{ "LOC-002/4", "Full set", 4, 4 },
++	{ "LOC-002/5", "Over capacity", 5, 0 },
++	{ "LOC-002/recover", "Remove fifth interface", 5, 4, .recover = true },
++	{ "LOC-003/tentative", "Tentative B", 2, 1, IFA_F_TENTATIVE },
++	{ "LOC-003/DAD-failed", "Failed DAD on B", 2, 1, IFA_F_DADFAILED },
++	{ "LOC-003/deprecated", "Deprecated B", 2, 1, IFA_F_DEPRECATED },
++	{ "LOC-003/temporary", "Temporary B", 2, 1, IFA_F_TEMPORARY },
++	{ "LOC-003/link-local", "Link-local B", 2, 1, .link_local = true },
++	{ "LOC-003/prefix-63", "Short prefix", 2, 1, .plen = 63 },
++	{ "LOC-003/prefix-65", "Long prefix", 2, 1, .plen = 65 },
++	{ "LOC-003/different-NID", "Other node", 2, 1, .other_nid = true },
++	{ "LOC-004", "Two copies of A and a newer B", 3, 2, .duplicate = true },
++};
++
++KUNIT_ARRAY_PARAM_DESC(collect, collect_cases, id);
++
++static void ilnp_test_collect(struct kunit *test)
++{
++	const struct collect_case *tc = test->param_value;
++	struct ilnp_path a = { .local = test_address(0), .peer = wire_dst };
++	struct net *net = ilnp_test_net(test);
++	struct net_device *dev[5] = {};
++	struct inet6_ifaddr *ifa = NULL;
++	struct ilnp_path next, active;
++	struct ilnp_session *s;
++	struct ilnp_update lu;
++	unsigned int seen = 0;
++	bool found;
++	int i;
++
++	kunit_info(test, "%s %s", tc->id, tc->description);
++	for (i = 0; i < tc->devices; i++) {
++		struct in6_addr addr = test_address(tc->duplicate && i ? i - 1 : i);
++
++		if (i && tc->other_nid)
++			addr.s6_addr[15]++;
++		if (i && tc->link_local) {
++			addr.s6_addr32[0] = cpu_to_be32(0xfe800000);
++			addr.s6_addr32[1] = 0;
++		}
++		dev[i] = test_device(test, net, addr, i && tc->plen ? tc->plen : 64, i + 1);
++	}
++	if (dev[0])
++		a.ifindex = dev[0]->ifindex;
++	s = test_begin(test, net, &a);
++	KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++	WRITE_ONCE(s->mobile, true);
++	ilnp_read_path(s, &a);
++	if (tc->recover) {
++		KUNIT_ASSERT_FALSE(test, ilnp_collect(net, &a, &lu, &next));
++		kunit_release_action(test, test_unregister, dev[4]);
++	}
++	if (tc->flags) {
++		ifa = ipv6_get_ifaddr(net, &wire_src, dev[1], 1);
++		KUNIT_ASSERT_NOT_NULL(test, ifa);
++		spin_lock_bh(&ifa->lock);
++		ifa->flags |= tc->flags;
++		spin_unlock_bh(&ifa->lock);
++	}
++	found = ilnp_collect(net, &a, &lu, &next);
++	if (ifa) {
++		spin_lock_bh(&ifa->lock);
++		ifa->flags &= ~tc->flags;
++		spin_unlock_bh(&ifa->lock);
++		in6_ifa_put(ifa);
++	}
++	ilnp_read_path(s, &active);
++	KUNIT_EXPECT_EQ(test, active.generation, 1);
++	KUNIT_EXPECT_TRUE(test, ipv6_addr_equal(&active.local, &a.local));
++	KUNIT_EXPECT_EQ(test, s->pending.count, 0);
++	KUNIT_ASSERT_EQ(test, found, !!tc->expected);
++	if (!found)
++		return;
++	KUNIT_ASSERT_EQ(test, lu.count, tc->expected);
++	KUNIT_EXPECT_EQ(test, lu.operation, 1);
++	KUNIT_EXPECT_EQ(test, next.ifindex, dev[tc->expected - 1 + tc->duplicate]->ifindex);
++	KUNIT_EXPECT_EQ(test, next.local.s6_addr[7], tc->expected - 1);
++	KUNIT_EXPECT_EQ(test, lu.locators[0].prefix, ilnp_prefix(&next.local));
++	for (i = 0; i < lu.count; i++) {
++		struct in6_addr addr;
++		int j;
++
++		for (j = 0; j < tc->expected; j++) {
++			addr = test_address(j);
++			if (lu.locators[i].prefix == ilnp_prefix(&addr))
++				seen |= BIT(j);
++		}
++		KUNIT_EXPECT_EQ(test, lu.locators[i].preference, 10 + i);
++		KUNIT_EXPECT_EQ(test, lu.locators[i].lifetime, 60);
++	}
++	KUNIT_EXPECT_EQ(test, seen, BIT(tc->expected) - 1);
++}
++
++static const struct ilnp_update offer = {
++	.count = 2, .operation = 1,
++	.locators = { { cpu_to_be64(0x20010db800100001ULL), 10, 60 },
++		      { cpu_to_be64(0x20010db800100000ULL), 11, 60 } },
++};
++
++static struct ilnp_session *test_fixed(struct kunit *test, struct net *net)
++{
++	struct ilnp_path a = { .local = wire_dst, .peer = test_address(0), .ifindex = 1 };
++	struct ilnp_session *s = test_begin(test, net, &a);
++
++	KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++	return s;
++}
++
++static bool test_offer(struct ilnp_session *s, struct ilnp_update *lu, unsigned long now)
++{
++	struct in6_addr source = test_address(0);
++	bool accepted;
++
++	spin_lock_bh(&s->lock);
++	accepted = ilnp_accept_offer(s, lu, &source, now);
++	spin_unlock_bh(&s->lock);
++	return accepted;
++}
++
++static const struct offer_case {
++	const char *id, *description;
++	u16 lifetime, first, second;
++	u8 selected;
++	u16 prefix;
++	bool duplicate;
++} offer_cases[] = {
++	{ "LOC-005/zero-lifetime", "Zero lifetime", 0, 10, 11, 0 },
++	{ "LOC-005/duplicate-prefix", "Repeated B", 60, 10, 11, 0, .duplicate = true },
++	{ "LOC-005/link-local", "Link-local B", 60, 10, 11, 0, 0xfe80 },
++	{ "LOC-005/multicast", "Multicast B", 60, 10, 11, 0, 0xff02 },
++	{ "LOC-006/0-65535", "Prefer B", 60, 0, 65535, 1 },
++	{ "LOC-006/65535-0", "Prefer C", 60, 65535, 0, 2 },
++	{ "LOC-006/10-10", "Prefer first on tie", 60, 10, 10, 1 },
++};
++
++KUNIT_ARRAY_PARAM_DESC(offer, offer_cases, id);
++
++static void ilnp_test_offer(struct kunit *test)
++{
++	const struct offer_case *tc = test->param_value;
++	struct ilnp_session *s = test_fixed(test, ilnp_test_net(test));
++	struct in6_addr selected = test_address(tc->selected);
++	struct in6_addr c = test_address(2);
++	struct ilnp_update lu = offer;
++	struct ilnp_path path;
++
++	kunit_info(test, "%s %s", tc->id, tc->description);
++	ilnp_read_path(s, &path);
++	s->candidate = path;
++	s->candidate_until = 5;
++	lu.locators[0].lifetime = tc->lifetime;
++	lu.locators[0].preference = tc->first;
++	lu.locators[1].preference = tc->second;
++	lu.locators[1].prefix = tc->duplicate ? lu.locators[0].prefix : ilnp_prefix(&c);
++	if (tc->prefix)
++		lu.locators[0].prefix = cpu_to_be64((u64)tc->prefix << 48);
++	KUNIT_EXPECT_EQ(test, test_offer(s, &lu, 100), !!tc->selected);
++	KUNIT_EXPECT_TRUE(test, ipv6_addr_equal(&s->candidate.peer, &selected));
++	KUNIT_EXPECT_EQ(test, s->candidate_until, tc->selected ? 100 + 60 * HZ : 5);
++	KUNIT_EXPECT_EQ(test, s->advertised.count, tc->selected ? 2 : 0);
++	ilnp_read_path(s, &path);
++	KUNIT_EXPECT_EQ(test, path.generation, 1);
++	KUNIT_EXPECT_EQ(test, path.peer.s6_addr[7], 0);
++}
++
++enum ack_input {
++	MATCH, REVERSE, SHORT_SET, PREFIX, PREFERENCE, LIFETIME, REPEAT, RECYCLE,
++};
++
++static const struct reply_case {
++	const char *id, *description;
++	enum ack_input input;
++	u8 attempt;
++	bool accept;
++} reply_cases[] = {
++	{ "LU-002/order", "Reversed list", REVERSE, 1, false },
++	{ "LU-002/count", "Only B", SHORT_SET, 1, false },
++	{ "LU-002/prefix", "Replace B with C", PREFIX, 1, false },
++	{ "LU-002/preference", "Preference changed", PREFERENCE, 1, false },
++	{ "LU-002/lifetime", "Lifetime changed", LIFETIME, 1, false },
++	{ "LU-003", "Repeat offer and reply", REPEAT, 1, true },
++	{ "LU-004", "Stale generation", RECYCLE, 1, false },
++	{ "LU-006/1", "First attempt", MATCH, 1, true },
++	{ "LU-006/2", "First retry", MATCH, 2, true },
++	{ "LU-006/3", "Second retry", MATCH, 3, true },
++	{ "LU-006/4", "Third retry", MATCH, 4, true },
++	{ "LU-006/5", "Last attempt", MATCH, 5, true },
++	{ "LU-006/6", "After timeout", MATCH, 6, false },
++};
++
++KUNIT_ARRAY_PARAM_DESC(reply, reply_cases, id);
++
++static bool test_prepare(struct ilnp_session *s, struct ilnp_path *next, unsigned long now)
++{
++	bool send;
++
++	spin_lock_bh(&s->lock);
++	send = ilnp_prepare_update(s, &offer, next,
++				   atomic64_read(&s->owner->address_generation), now);
++	spin_unlock_bh(&s->lock);
++	return send;
++}
++
++static void expect_ack(struct kunit *test, struct ilnp_session *s,
++		       const struct ilnp_update *ack, bool accept, bool moved)
++{
++	struct ilnp_path path;
++	bool matches, committed;
++
++	spin_lock_bh(&s->lock);
++	matches = ilnp_ack_matches(s, ack);
++	committed = ilnp_commit_ack(s, ack);
++	spin_unlock_bh(&s->lock);
++	KUNIT_EXPECT_EQ(test, matches, accept);
++	KUNIT_EXPECT_EQ(test, committed, accept);
++	ilnp_read_path(s, &path);
++	KUNIT_EXPECT_EQ(test, path.generation, moved ? 2 : 1);
++	KUNIT_EXPECT_EQ(test, path.local.s6_addr[7], moved ? 1 : 0);
++	KUNIT_EXPECT_TRUE(test, ipv6_addr_equal(&path.peer, &wire_dst));
++	KUNIT_EXPECT_EQ(test, s->pending.count, moved ? 0 : 2);
++	KUNIT_EXPECT_TRUE(test, ilnp_sets_equal(moved ? &s->advertised : &s->pending, &offer));
++	if (!moved)
++		KUNIT_EXPECT_EQ(test, s->advertised.count, 1);
++	expect_lookup(test, s->owner->net, &path, s);
++}
++
++static void ilnp_test_reply(struct kunit *test)
++{
++	const struct reply_case *tc = test->param_value;
++	struct ilnp_path a = { .local = test_address(0), .peer = wire_dst };
++	struct net *net = ilnp_test_net(test);
++	struct ilnp_update ack = offer;
++	struct ilnp_session *s;
++	struct ilnp_path next;
++	int i;
++
++	kunit_info(test, "%s %s", tc->id, tc->description);
++	a.ifindex = test_device(test, net, a.local, 64, 1)->ifindex;
++	next.ifindex = test_device(test, net, wire_src, 64, 2)->ifindex;
++	next.local = wire_src;
++	next.peer = wire_dst;
++	next.generation = 1;
++	s = test_begin(test, net, &a);
++	KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++	cancel_delayed_work_sync(&s->owner->gc);
++	s->mobile = true;
++	s->advertised.count = 1;
++	s->advertised.locators[0] = offer.locators[1];
++	s->advertised.locators[0].preference = 10;
++	KUNIT_ASSERT_TRUE(test, ilnp_address_ready(net, &next));
++	for (i = 0; i < tc->attempt && i < 5; i++)
++		KUNIT_ASSERT_TRUE(test, test_prepare(s, &next, i * HZ));
++	if (tc->attempt == 6)
++		s->attempts = 6;
++	KUNIT_ASSERT_EQ(test, s->attempts, tc->attempt);
++	switch (tc->input) {
++	case REVERSE:
++		swap(ack.locators[0], ack.locators[1]);
++		break;
++	case SHORT_SET:
++		ack.count--;
++		break;
++	case PREFIX:
++		ack.locators[0].prefix = cpu_to_be64(0x20010db800100002ULL);
++		break;
++	case PREFERENCE:
++		ack.locators[0].preference++;
++		break;
++	case LIFETIME:
++		ack.locators[0].lifetime--;
++		break;
++	case REPEAT: {
++		struct ilnp_session *fixed = test_fixed(test, ilnp_test_net(test));
++
++		KUNIT_ASSERT_TRUE(test, test_offer(fixed, &ack, 0));
++		KUNIT_ASSERT_TRUE(test, test_offer(fixed, &ack, HZ));
++		break;
++	}
++	case RECYCLE:
++		atomic64_inc(&s->owner->address_generation);
++		break;
++	case MATCH:
++		break;
++	}
++	ack.operation = 2;
++	expect_ack(test, s, &ack, tc->accept, tc->accept);
++	if (tc->attempt == 6)
++		return;
++	if (!tc->accept) {
++		if (tc->input == RECYCLE)
++			KUNIT_ASSERT_TRUE(test, test_prepare(s, &next, 1));
++		ack = offer;
++		ack.operation = 2;
++		expect_ack(test, s, &ack, true, true);
++	}
++	expect_ack(test, s, &ack, false, true);
++}
++
++static const struct delivery_case {
++	const char *id, *description;
++	bool nonce, offered, expired, other_interface, from_b;
++	enum ilnp_rx_action expected;
++} delivery_cases[] = {
++	{ "LU-007/before", "B before offer", true, false, false, false, true, ILNP_RX_DELIVER },
++	{ "LU-007/live", "B before expiry", true, true, false, false, true, ILNP_RX_MOVE },
++	{ "LU-007/expired", "B after expiry", true, true, true, false, true, ILNP_RX_DELIVER },
++	{ "LU-008/exact", "A without nonce", false, false, false, false, false, ILNP_RX_DELIVER },
++	{ "LU-008/other-interface", "Other link", false, false, false, true, false, ILNP_RX_DROP },
++	{ "LU-008/changed-prefix", "No nonce B", false, false, false, false, true, ILNP_RX_DROP },
++};
++
++KUNIT_ARRAY_PARAM_DESC(delivery, delivery_cases, id);
++
++static void ilnp_test_delivery(struct kunit *test)
++{
++	const struct delivery_case *tc = test->param_value;
++	struct net *net = ilnp_test_net(test);
++	struct ilnp_session *s = test_fixed(test, net);
++	struct ipv6hdr hdr = { .saddr = test_address(tc->from_b), .daddr = wire_dst };
++	struct ilnp_update lu = offer;
++	struct ilnp_path path;
++	enum ilnp_rx_action action;
++
++	kunit_info(test, "%s %s", tc->id, tc->description);
++	if (tc->offered)
++		KUNIT_ASSERT_TRUE(test, test_offer(s, &lu, jiffies - (tc->expired ? 61 * HZ : 0)));
++	action = test_rx_path(net, &hdr, tc->nonce ? &test_rx : NULL, 1 + tc->other_interface);
++	KUNIT_EXPECT_EQ(test, action, tc->expected);
++	ilnp_read_path(s, &path);
++	KUNIT_EXPECT_EQ(test, path.generation, 1);
++	KUNIT_EXPECT_EQ(test, path.peer.s6_addr[7], 0);
++}
++
++enum deadline_kind { CONFIRM, CANDIDATE, RETRY };
++
++static const struct deadline_case {
++	const char *id, *description;
++	enum deadline_kind kind;
++	u16 seconds;
++	bool wrap;
++	int offset;
++} deadline_cases[] = {
++	{ "TIME-001/before", "Confirm", CONFIRM, 30, false, -1 },
++	{ "TIME-001/exact", "Confirm", CONFIRM, 30, false, 0 },
++	{ "TIME-001/after", "Confirm", CONFIRM, 30, false, 1 },
++	{ "TIME-002/1s-before", "Minimum lifetime", CANDIDATE, 1, false, -1 },
++	{ "TIME-002/1s-exact", "Minimum lifetime", CANDIDATE, 1, false, 0 },
++	{ "TIME-002/1s-after", "Minimum lifetime", CANDIDATE, 1, false, 1 },
++	{ "TIME-002/60s-before", "Default lifetime", CANDIDATE, 60, false, -1 },
++	{ "TIME-002/60s-exact", "Default lifetime", CANDIDATE, 60, false, 0 },
++	{ "TIME-002/60s-after", "Default lifetime", CANDIDATE, 60, false, 1 },
++	{ "TIME-002/65535s-before", "Maximum lifetime", CANDIDATE, 65535, false, -1 },
++	{ "TIME-002/65535s-exact", "Maximum lifetime", CANDIDATE, 65535, false, 0 },
++	{ "TIME-002/65535s-after", "Maximum lifetime", CANDIDATE, 65535, false, 1 },
++	{ "TIME-003/before", "Retry", RETRY, 1, false, -1 },
++	{ "TIME-003/exact", "Retry", RETRY, 1, false, 0 },
++	{ "TIME-003/after", "Retry", RETRY, 1, false, 1 },
++	{ "TIME-004/confirm-before", "Wrapped confirm", CONFIRM, 30, true, -1 },
++	{ "TIME-004/confirm-exact", "Wrapped confirm", CONFIRM, 30, true, 0 },
++	{ "TIME-004/confirm-after", "Wrapped confirm", CONFIRM, 30, true, 1 },
++	{ "TIME-004/candidate-1s-before", "Wrapped minimum", CANDIDATE, 1, true, -1 },
++	{ "TIME-004/candidate-1s-exact", "Wrapped minimum", CANDIDATE, 1, true, 0 },
++	{ "TIME-004/candidate-1s-after", "Wrapped minimum", CANDIDATE, 1, true, 1 },
++	{ "TIME-004/candidate-60s-before", "Wrapped default", CANDIDATE, 60, true, -1 },
++	{ "TIME-004/candidate-60s-exact", "Wrapped default", CANDIDATE, 60, true, 0 },
++	{ "TIME-004/candidate-60s-after", "Wrapped default", CANDIDATE, 60, true, 1 },
++	{ "TIME-004/candidate-65535s-before", "Wrapped maximum", CANDIDATE, 65535, true, -1 },
++	{ "TIME-004/candidate-65535s-exact", "Wrapped maximum", CANDIDATE, 65535, true, 0 },
++	{ "TIME-004/candidate-65535s-after", "Wrapped maximum", CANDIDATE, 65535, true, 1 },
++	{ "TIME-004/retry-before", "Wrapped retry", RETRY, 1, true, -1 },
++	{ "TIME-004/retry-exact", "Wrapped retry", RETRY, 1, true, 0 },
++	{ "TIME-004/retry-after", "Wrapped retry", RETRY, 1, true, 1 },
++};
++
++KUNIT_ARRAY_PARAM_DESC(deadline, deadline_cases, id);
++
++static void ilnp_test_deadline(struct kunit *test)
++{
++	const struct deadline_case *tc = test->param_value;
++	unsigned long duration = tc->seconds * HZ;
++	unsigned long start = tc->wrap ? 0UL - duration / 2 : 100;
++	unsigned long deadline = start + duration;
++	unsigned long now = deadline + tc->offset;
++	struct net *net = ilnp_test_net(test);
++	struct ilnp_path path = { .local = test_address(0), .peer = wire_dst };
++	struct ipv6hdr hdr = { .saddr = wire_src, .daddr = wire_dst };
++	struct ilnp_update lu = offer;
++	enum ilnp_rx_action action;
++	struct ilnp_session *s;
++	int ret;
++
++	kunit_info(test, "%s %s tick=%d HZ=%d", tc->id, tc->description, tc->offset, HZ);
++	KUNIT_ASSERT_EQ(test, deadline < start, tc->wrap);
++	switch (tc->kind) {
++	case CONFIRM:
++		s = test_begin(test, net, &path);
++		cancel_delayed_work_sync(&s->owner->gc);
++		spin_lock_bh(&s->owner->lock);
++		s->expires = start + ILNP_PENDING_LIFE;
++		ret = ilnp_confirm_locked(s, &test_rx, now);
++		spin_unlock_bh(&s->owner->lock);
++		KUNIT_EXPECT_EQ(test, ret, tc->offset < 0 ? 0 : -ETIMEDOUT);
++		KUNIT_EXPECT_EQ(test, s->owner->pending, tc->offset < 0 ? 0 : 1);
++		KUNIT_EXPECT_EQ(test, s->rx.len, tc->offset < 0 ? test_rx.len : 0);
++		expect_lookup(test, net, &path, tc->offset < 0 ? s : NULL);
++		break;
++	case CANDIDATE:
++		s = test_fixed(test, net);
++		lu.locators[0].lifetime = tc->seconds;
++		KUNIT_ASSERT_TRUE(test, test_offer(s, &lu, start));
++		KUNIT_EXPECT_EQ(test, s->candidate_until, deadline);
++		spin_lock_bh(&s->lock);
++		action = ilnp_rx_path(s, &hdr, 1, true, now);
++		spin_unlock_bh(&s->lock);
++		KUNIT_EXPECT_EQ(test, action, tc->offset < 0 ? ILNP_RX_MOVE : ILNP_RX_DELIVER);
++		ilnp_read_path(s, &path);
++		KUNIT_EXPECT_EQ(test, path.generation, 1);
++		KUNIT_EXPECT_EQ(test, path.peer.s6_addr[7], 0);
++		break;
++	case RETRY:
++		s = test_begin(test, net, &path);
++		KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++		cancel_delayed_work_sync(&s->owner->gc);
++		s->mobile = true;
++		ilnp_read_path(s, &path);
++		path.local = wire_src;
++		KUNIT_ASSERT_TRUE(test, test_prepare(s, &path, start));
++		KUNIT_EXPECT_EQ(test, s->retry_at, deadline);
++		if (tc->offset > 0)
++			KUNIT_ASSERT_TRUE(test, test_prepare(s, &path, deadline));
++		KUNIT_EXPECT_EQ(test, test_prepare(s, &path, now), tc->offset == 0);
++		KUNIT_EXPECT_EQ(test, s->attempts, tc->offset < 0 ? 1 : 2);
++		KUNIT_EXPECT_EQ(test, s->retry_at, tc->offset < 0 ? deadline : deadline + HZ);
++		break;
++	}
++}
++
+ static struct kunit_case ilnp_cases[] = {
+ 	KUNIT_CASE(ilnp_test_reordering),
+ 	KUNIT_CASE(ilnp_test_ack),
+@@ -490,6 +1000,11 @@ static struct kunit_case ilnp_cases[] = {
+ 	KUNIT_CASE_PARAM(ilnp_test_update, update_gen_params),
+ 	KUNIT_CASE_PARAM(ilnp_test_locator_sum, locator_sum_gen_params),
+ 	KUNIT_CASE_PARAM(ilnp_test_path_change, path_change_gen_params),
++	KUNIT_CASE_PARAM(ilnp_test_collect, collect_gen_params),
++	KUNIT_CASE_PARAM(ilnp_test_offer, offer_gen_params),
++	KUNIT_CASE_PARAM(ilnp_test_reply, reply_gen_params),
++	KUNIT_CASE_PARAM(ilnp_test_delivery, delivery_gen_params),
++	KUNIT_CASE_PARAM(ilnp_test_deadline, deadline_gen_params),
+ 	{}
+ };
+ 

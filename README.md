@@ -51,7 +51,8 @@ disabled by default and tested with one moving client and a fixed server.
 - **Linux 7.4 with ILNP** — the [eight patches](upstream/patches/linux/README.md)
   from the local `ilnp/v7.4` branch through `fb96d9b5bed4` apply to that
   same upstream revision. The first seven patches were published in PR #12.
-  The eighth adds support for data arriving before a Locator Update.
+  The [eighth patch](upstream/patches/linux/0008.patch) adds support for
+  data arriving before a Locator Update.
   <https://github.com/randomizedcoder/ilnp-go/tree/main/upstream/patches/linux>
 
 ## Integration tests
@@ -122,7 +123,9 @@ also covers returning to link 0 after expiry, concurrent streams, a kernel
 built with ILNP disabled and ordinary TCP and UDP traffic during handover.
 See the [lab instructions](nix/README.md#linux-handover-lab) to replay
 the captures and the [run history](docs/linux-ilnp-implementation-status.md#run-history)
-for timings and limitations.
+for timings and limitations. In the [verified run](docs/linux-ilnp-implementation-status.md#final-acceptance),
+the four-link Go stream returned all 43 marked frames with a maximum echo
+gap of 300 ms.
 
 ## Layout
 

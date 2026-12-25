@@ -1,13 +1,14 @@
 # Keeping one TCP connection alive across four ILNPv6 links
 
-**Phase D design proposal.** The client dials once on link 0. While it sends
+**Phase D test design.** The client dials once on link 0. While it sends
 numbered requests and receives echoes, move it through links 1, 2 and 3.
 At each step, prove that data has moved **before** cutting the old link, then
 prove that **new** data gets through after the cut. The server accepts once.
 
 The [Go engineering plan](go-ilnp-development.md#7-phase-d--connection-integration-kernel-dependent)
-covers socket integration. This test gives it a measurable target. The VM
-commands, kernel port and Go probe below are proposed work.
+covers socket integration. See the [lab commands](../nix/README.md#linux-handover-lab)
+and [tested builds](linux-ilnp-implementation-status.md#candidate-builds)
+to run this design or check the evidence.
 
 ## Which Linux kernel to use
 
@@ -46,7 +47,8 @@ the kernel selected ILNP.
    Use the patched libc with a small C client calling `getaddrinfo` and
    a TCP echo server. Record startup, listener behaviour, locator selection
    and the packet exchange during 0 → 1. Keep the old libc confined to these
-   guests. Building this historical combination still needs verification.
+   guests. The [reference experiment](../nix/README.md#reference-experiment)
+   uses the original binary packages and stops before the first exchange.
 2. Follow the [Linux port design](linux-ilnp-port.md) to test a strict
    per-socket mode with C, then Go. Use the ordinary connect address to
    supply the initial peer I-LV. Verify the negotiated mode on both endpoints.
@@ -102,9 +104,10 @@ the runner requests shutdown. Log each dial, accept, close and error. Record
 each socket's Linux `SO_COOKIE` when supported and compare it locally at
 each step. A file descriptor number alone can be reused.
 
-Send a fixed-size frame every 100 ms with a run ID, phase, increasing sequence
-number and test payload. Read complete frames, verify them on S and compare
-each echo byte for byte on C. Never reset the sequence. Use a serial control
+Send a 64-byte frame every 100 ms with an increasing sequence number
+and payload. Use unique 32-character markers to identify test phases.
+Read complete frames, verify them on S and compare each echo byte for
+byte on C. Never reset the sequence. Use a serial control
 channel to request a fresh marker in the next frame and report its echo.
 A marker created after a cut rules out counting bytes buffered before it.
 
@@ -137,8 +140,8 @@ Require all three kinds of evidence for the strict run.
   available, ordered and intact frames through the final marker, no premature
   EOF or reset. TCP retransmissions are allowed.
 - **Path.** Match marker bytes to reassembled TCP sequence ranges on R's
-  access ports and `rs`. Use [`ilnp.SplitILV`](../ilnp.go) to compare both
-  NIDs and the changing L64 on the wire. Track the original TCP sequence
+  access ports and `rs`. Use the [wire decoder](../ilnpv6/) to compare
+  both NIDs and the changing L64 on the wire. Track the original TCP sequence
   spaces and ports across address changes. Reject any new handshake after
   establishment. Interface counters and `LocalAddr()` alone are insufficient.
 - **Protocol.** Verify the [ILNP Nonce option][nonce] in both directions at
@@ -158,7 +161,7 @@ that cannot migrate. Report the control separately from ILNP success.
 ## Nix implementation plan
 
 Follow the [flake](../flake.nix) and [aggregator](../nix/default.nix) split.
-Start with x86_64-linux and a manual VM app. These are proposed targets.
+The x86_64 Linux VM app and the KVM build use the same runner.
 
 ```sh
 nix run path:.#test-handover-vm -- --mode ipv6
@@ -167,38 +170,20 @@ nix run path:.#test-handover-vm -- --mode ilnp
 nix build path:.#test-handover-kvm -L
 ```
 
-| Proposed location | Responsibility |
+| Implementation | Responsibility |
 |---|---|
-| `nix/kernel/ilnp.nix` | Pin revisions and source hashes, build the reference fork directly, build stock and ported v7.4 with `pkgs.buildLinux` and an explicit `kernelPatches` list for the port. |
-| `nix/microvms/handover.nix` | Build per-role initramfs images with `pkgs.makeInitrd`. Generate NICs, MACs, prefixes, RA configs and expected paths from one table. |
-| `nix/apps/test-handover-vm.nix` and `nix/scripts/test-handover-vm.bash` | Use `pkgs.writeShellApplication` to launch QEMU, drive serial commands, enforce timeouts and collect results. Package guest tools separately, including iproute2, ethtool, radvd, tcpdump and Knot. |
-| `cmd/ilnp-probe/` and `nix/binaries.nix` | Build the probe and trace verifier. Unit-test framing and verdicts using good, reconnect, stale-marker and missing-update traces. |
-| `nix/default.nix` | Expose the runner via `mkApp` and a separate KVM build target with `requiredSystemFeatures = [ "kvm" ]`. Keep ordinary `nix flake check path:.` usable without KVM. |
+| [Kernel builder](../nix/kernel/ilnp.nix) and [patch checks](../nix/kernel/series.nix) | Build stock, patched-disabled and enabled kernels from the same [pin](../upstream/pins.json). Verify the [series](../upstream/patches/linux/README.md) and resulting files. |
+| [Reference builder](../nix/kernel/reference.nix) | Extract the historical kernel and libc into a separate guest image. |
+| [VM app](../nix/microvms/handover.nix) | Build initramfs images with `makeInitrd` and package the Python driver with `writeShellApplication`. |
+| [Driver](../nix/microvms/runner.py) and [guest agent](../nix/microvms/guest.py) | Assign NICs, MACs and prefixes, run private QEMU links and drive each transition over serial. |
+| [Go probe](../cmd/ilnp-probe/), [trace command](../cmd/ilnp-trace/) and [verifier](../internal/ilnpwire/) | Exercise strict sockets and verify the reassembled streams independently of the endpoints. |
+| [KVM build](../nix/microvms/kvm.nix) | Require a KVM builder, compare configs and preserve the controls, packet traces and verdicts in one output. |
 
-Export the reviewed port commits from the Linux branch into
-`upstream/patches/linux/` with an ordered series file. Record the base commit
-and source hash alongside the [existing pins](../upstream/pins.json).
-Build both kernels from that same base. The reference tree already includes
-its own changes. The following sketch assumes `kernelArgs` contains the
-pinned v7.4 source and guest config, and `series` is the ordered list of paths.
-
-```nix
-{ pkgs, kernelArgs, series }:
-let
-  stock = pkgs.buildLinux kernelArgs;
-  port = stock.override {
-    kernelPatches = map (patch: { name = baseNameOf patch; inherit patch; }) series;
-  };
-in
-{ inherit stock port; }
-```
-
-Use xtcp2's `nix/kernel/inet-diag-all-netns.nix` for the small kernel and
-initramfs pattern, `nix/microvms/mkVm.nix` for paired QEMU `-netdev dgram`
-Unix sockets, and `mkVmCheck.nix` for the shared app/check runner. This
-allows an unprivileged host launcher with no TAP setup. Use separate serial
-ports for commands and logs. Export pcaps via a dedicated guest output channel.
-Pin all inputs in this repo so builds work without sibling checkouts.
+The launcher uses private QEMU Unix datagram sockets as in xtcp2. It
+needs no TAP devices or host routing changes. Separate serial ports carry
+commands and logs. QEMU filter-dump captures packets at each router NIC
+from boot. The [lab instructions](../nix/README.md#strict-handover-and-replay)
+cover the directory layout and replay.
 
 For a fast first run, put C, R and S in separate namespaces inside **one
 stock guest** with five veth pairs. Follow Linux's

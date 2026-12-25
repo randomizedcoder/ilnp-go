@@ -24,6 +24,7 @@ let
         go test ./...                     Unit tests
         go test -race ./...               Race detector
         golangci-lint run                 Lint (.golangci.yml)
+        gofmt -l $(git ls-files '*.go')   Format check (skips ./build)
         fuzz-all                          Every Fuzz* target (FUZZTIME=30s,
                                           FUZZ_FILTER=<regex>)
 
@@ -35,6 +36,7 @@ let
 
       Upstream (go + x/net forks, see upstream/README.md):
         upstream-checkout                 Clone at upstream/pins.json into ./build
+                                          (own go.mod: ./... stops there)
 
       Nix:
         nix flake check path:. -L         Every check

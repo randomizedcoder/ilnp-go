@@ -80,12 +80,13 @@ def refusal(path, disabled):
     return observed
 
 
-def migration(wire, queries):
-    if (wire["Flows"], wire["Markers"], wire["Exchanges"]) != (1, 21, 2):
+def migration(wire, queries, nonce="12", blocked=False):
+    if (wire["Flows"], wire["Markers"], wire["Exchanges"]) != (1, 31 if blocked else 21, 2):
         raise ValueError(f"unexpected C handover counts: {wire}")
     cookies = {}
     expected = []
-    for barrier, link in ((10, 0), (12, 1), (23, 1)):
+    steps = ((10, 0), (20, 0), (22, 1), (33, 1)) if blocked else ((10, 0), (12, 1), (23, 1))
+    for barrier, link in steps:
         mobile = f"2001:db8:10:{link}:14:4fff:ff20:ee65"
         fixed = "2001:db8:1140:1000:14:4fff:ff20:ee64"
         for role, src, dst in (("client", mobile, fixed), ("server", fixed, mobile)):
@@ -95,7 +96,7 @@ def migration(wire, queries):
             if len(sockets) != 1 or int(next(iter(sockets))) <= 0:
                 raise ValueError(f"unexpected {role} sockets {sockets}")
             cookie = cookies.setdefault(role, next(iter(sockets)))
-            expected.append(dict(barrier=barrier, link=link, role=role, sockets={cookie: ["12", src, dst]}))
+            expected.append(dict(barrier=barrier, link=link, role=role, sockets={cookie: [nonce, src, dst]}))
     if queries != expected:
         raise ValueError(f"unexpected C migration queries: {queries}")
     return {"C": queries, "KVM": wire}

@@ -41,6 +41,12 @@ let
     };
 
   handover = lab enabled;
+  wire = import ./microvms/wire.nix {
+    inherit pkgs mkGoCheck;
+    kernel = kunitKernel;
+    lab = lab kunitKernel;
+    scapy = checks.test-ilnpv6-scapy;
+  };
   kvm =
     contract:
     import ./microvms/kvm.nix {
@@ -118,14 +124,18 @@ in
       handover-enabled = enabled;
       handover-disabled = disabled;
       handover-kunit = kunitKernel;
-      test-ilnp-wire = import ./microvms/wire.nix {
-        inherit pkgs mkGoCheck;
-        kernel = kunitKernel;
+      test-ilnp-wire = wire;
+      test-ilnp-locators = import ./microvms/locators.nix {
+        inherit pkgs wire;
         lab = lab kunitKernel;
-        scapy = checks.test-ilnpv6-scapy;
+      };
+      test-ilnp-sessions = import ./microvms/sessions.nix {
+        inherit pkgs wire handover;
+        lab = lab kunitKernel;
       };
       handover-kasan = sanitizer "kasan";
       handover-kcsan = sanitizer "kcsan";
+      test-handover-kunit = lab kunitKernel;
       test-handover-kasan = lab (sanitizer "kasan");
       test-handover-kcsan = lab (sanitizer "kcsan");
       handover-reference = import ./kernel/reference.nix { inherit pkgs; };

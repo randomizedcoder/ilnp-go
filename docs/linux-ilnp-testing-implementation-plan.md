@@ -35,7 +35,7 @@ infrastructure or verifies other rows.
 | [T13 Acceptance and follow-up](#t13-acceptance-and-follow-up) | T12 | ilnp-go and Linux | 3 | 6 |
 
 Linux owns KUnit and the C networking selftest on the
-[7.4 port](../upstream/patches/linux/commits) through `f5798d201315` (KUnit and C tests on the nine-patch port).
+[7.4 port](../upstream/patches/linux/commits) through `4828221becb5` (patch 13).
 ilnp-go owns Go, [patch exports](../upstream/patches/linux/README.md),
 Nix builds, guests, orchestration and evidence. Review the Linux changes
 as buildable commits and reference them from the packaging PR. Use the
@@ -366,8 +366,16 @@ in the routed lab. The stock IPv6 control is an additional prerequisite.
 **Exit check** — Run the clock matrix under KUnit and compare the C handover and timeout traces. Verify five offers on timeout without relying on exact scheduler timing.
 
 ```sh
-nix run path:.#test-handover-vm -- --mode c-timeout
+nix build path:.#test-ilnp-locators --no-link --print-out-paths -L
 ```
+
+The [T04 check](../nix/README.md#locator-and-time-tests) requires every KUnit
+row on both endpoints in both scenarios. The two live cases use the C
+probe with 12-byte nonces for the move and 4-byte nonces for timeout.
+For LU-001 require both publication records with zero pending locators.
+For LU-005 require the timeout log, no publication and ten subsequent
+echoes on A. Run the timeout alone with
+`nix run path:.#test-handover-vm -- --mode c-timeout --nonce 4`.
 
 ### T04-T01 Candidate collection and selection
 
@@ -481,8 +489,31 @@ poll at the deadline schedules the next attempt one second later.
 **Exit check** — Reconcile counts and reference lifetimes after each row. Confirm the surviving namespace keeps its own payload and that interrupted setup removes every owned resource.
 
 ```sh
+nix build path:.#test-ilnp-sessions --no-link --print-out-paths -L
 nix run path:.#test-handover-vm -- --mode stress
+nix run path:.#test-handover-kunit -- --mode stress
 ```
+
+The [T05 check](../nix/README.md#session-and-isolation-tests) reconciles
+all 22 variants. Require the 15 kernel cases on five boots. Count list
+entries independently of the cache counters and check both after cleanup.
+Wake both readers before each publication and wait for each to observe
+the new generation. For ROUTE-002 install the unreachable rule before
+bringing up B. Require two failed source-specific lookups around ten
+echoes on A and zero updates in both saved capture prefixes. Remove
+the rule and require the same socket cookies through withdrawal of A.
+
+Use the [stress fixture](../nix/microvms/stress.py) with both nonce sizes.
+For NETNS-001 require distinct echoed data and a passing
+`ilnp_test_isolation` on the KUnit guest. For NETNS-002 leave one
+payload unread during teardown and verify that namespace cookies
+distinguish the two new namespaces from all four original namespaces.
+For ROUTE-003 read both socket paths after each retry cycle. Check
+ROUTE-004 against the routed C handover shared with T04. For NETNS-003
+send SIGTERM to the controller with two links configured and again
+in a fresh lab with all five links passing IPv6 pings. Compare the
+guest namespace names before shutdown and the host inventories after
+QEMU exits. Require an interrupted result at the selected stage.
 
 ### T05-T01 Session lifecycle and capacity
 

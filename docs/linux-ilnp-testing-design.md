@@ -435,7 +435,8 @@ and truncated TAP fixtures before accepting a larger suite.
 ### Scenario input and replay
 
 Use the [runner](../nix/README.md#scheduled-handovers) with
-`--scenario FILE` for MOVE-001 through MOVE-005. Other recipes are planned. A scenario selects
+`--scenario FILE` for MOVE-001 through MOVE-005 and
+[MULTI-001](../nix/microvms/scenarios/two.json). Other recipes are planned. A scenario selects
 a catalogue recipe with a finite set of parameters. Resolve defaults and
 write the concrete scenario before guest startup. This reverse traversal
 starts on link 3.
@@ -471,8 +472,9 @@ controller and event IDs to correlate guests without comparing guest clocks.
 1. **Topology and flow identity.** Parameterize the initial link, guest
    addressing, source rules and verifier's initial SYN check together.
    Reconfigure a returned link idempotently and verify its route. Pass the
-   declared port set to probes, capture filtering and reassembly. Currently
-   only 9002 and 9003 are accepted. Use ports starting at 9002 for new
+   declared port set to probes, capture filtering and reassembly. The C
+   selftest accepts 9002 and 9003. Go can use other listener ports
+   outside the ordinary control pair. Use ports starting at 9002 for new
    multi-flow cases, with a distinct client tuple and marker stream per
    listener. Keep the original link and port defaults for baseline runs.
 2. **Controlled impairments.** Add an opt-in queue on the private router

@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
 	"log"
@@ -40,7 +41,26 @@ func verify(dir string, size, initialLink int) (ilnpwire.Evidence, error) {
 		return ilnpwire.Evidence{}, err
 	}
 	defer fixed.Close()
-	return ilnpwire.VerifyFrom(fixed, access, want, size, initialLink)
+	data, err = root.ReadFile("scenario.json")
+	if errors.Is(err, os.ErrNotExist) {
+		return ilnpwire.VerifyFrom(fixed, access, want, size, initialLink)
+	}
+	if err != nil {
+		return ilnpwire.Evidence{}, err
+	}
+	var schedule struct {
+		Version     int      `json:"version"`
+		Ports       []uint16 `json:"ports"`
+		InitialLink int      `json:"initial_link"`
+		Nonce       int      `json:"nonce_bytes"`
+	}
+	if err := json.Unmarshal(data, &schedule); err != nil {
+		return ilnpwire.Evidence{}, err
+	}
+	if schedule.Version != 1 || schedule.InitialLink != initialLink || schedule.Nonce != size {
+		return ilnpwire.Evidence{}, errors.New("scenario version, initial link or nonce mismatch")
+	}
+	return ilnpwire.VerifyPorts(fixed, access, want, size, initialLink, schedule.Ports)
 }
 
 func main() {

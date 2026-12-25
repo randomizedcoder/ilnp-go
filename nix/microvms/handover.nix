@@ -50,7 +50,9 @@ let
           ln -s ${development.probe} /ilnp_tcp
           ln -s ${pkgs.lib.getExe development.binaries.ilnp-probe} /ilnp-probe
           ${pkgs.lib.optionalString (role == "client") ''
-            ${pkgs.lib.getExe' pkgs.knot-dns "knotd"} -c ${knotConfig} &
+            # Serialize early DNS logs with KTAP. Direct ttyS0 writes can
+            # split the kernel's last records while the console drains.
+            ${pkgs.lib.getExe' pkgs.knot-dns "knotd"} -c ${knotConfig} >/dev/kmsg 2>&1 &
           ''}
         ''
       }

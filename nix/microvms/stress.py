@@ -12,6 +12,7 @@ from pathlib import Path
 
 IPV6_ILNP_STRICT = 79
 IPV6_ILNP_INFO = 81
+SO_NETNS_COOKIE = 71
 
 
 def ip(*args):
@@ -83,11 +84,57 @@ def pair(stack, index, size):
     server = stack.enter_context(listener.accept()[0])
     server.settimeout(4)
     listener.close()
-    for conn in (client, server):
-        info = conn.getsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_INFO, 44)
-        if len(info) != 44 or struct.unpack_from("=II32xI", info) != (1, size, size):
-            raise RuntimeError("missing strict session")
+    check_original_path(client, server, size)
     return left, right, client, server
+
+
+def check_original_path(client, server, size):
+    a, b = (socket.inet_pton(socket.AF_INET6, f"2001:db8:1::{suffix}") for suffix in (1, 2))
+    for conn, local, peer in ((client, a, b), (server, b, a)):
+        info = conn.getsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_INFO, 44)
+        if info != struct.pack("=II16s16sI", 1, size, local, peer, size):
+            raise RuntimeError("strict session left the original path")
+
+
+def namespace_ids(pair):
+    return tuple(conn.getsockopt(socket.SOL_SOCKET, SO_NETNS_COOKIE, 8) for conn in pair[2:])
+
+
+def recreate(size):
+    """NETNS-002. Leave a transfer outstanding while replacing the other pair."""
+    with ExitStack() as stack:
+        survivor = pair(stack, 0, size)
+        client, server = survivor[2:]
+        stable = namespace_ids(survivor)
+        with ExitStack() as first:
+            original = pair(first, 1, size)
+            retired = namespace_ids(original)
+            exchange([survivor, original], 0)
+            client.sendall(b"in flight")
+        if any(Path("/run/netns", name).exists() for name in original[:2]):
+            raise RuntimeError("old namespaces still named")
+        replacement = pair(stack, 1, size)
+        if len(set(stable + retired + namespace_ids(replacement))) != 6:
+            raise RuntimeError("expected six distinct network namespaces")
+        receive(server, b"in flight")
+        server.sendall(b"in flight")
+        receive(client, b"in flight")
+        for i in range(10):
+            payloads = [(c, s, f"{name}-{size}-{i}".encode())
+                        for name, (_, _, c, s) in (("survivor", survivor), ("new", replacement))]
+            for c, _, data in payloads:
+                c.sendall(data)
+            for c, s, data in payloads:
+                receive(s, data)
+                s.sendall(data)
+                receive(c, data)
+        if namespace_ids(survivor) != stable:
+            raise RuntimeError("surviving namespace changed")
+        check_original_path(client, server, size)
+        check_original_path(*replacement[2:], size)
+    if subprocess.check_output(["ip", "netns", "list"]).strip():
+        raise RuntimeError("namespace leak after recreation")
+    print(f"NETNS-002 nonce={size} namespaces=6 survivor=10 replacement=10 residual=0", flush=True)
 
 
 def receive(conn, expected):
@@ -228,6 +275,8 @@ def exercise(size):
             wait_for_retry(observer, size)
             observer.close()
             exchange(pairs[1:], 0)
+            check_original_path(client, server, size)
+            print(f"ROUTE-003 nonce={size} cycle={attempt + 1} index=42 path=A", flush=True)
             if attempt == 0:
                 ip("-n", left, "link", "del", "moving")
         # Close the second pair with the replacement interface still pending.
@@ -249,6 +298,9 @@ if __name__ == "__main__":
     elif len(sys.argv) == 1:
         for nonce in (4, 12):
             exercise(nonce)
+            print(f"NETNS-001 nonce={nonce} isolated=2 residual=0", flush=True)
+            print(f"ROUTE-003 nonce={nonce} reset=received residual=0", flush=True)
+            recreate(nonce)
             print(f"namespace stress passed for nonce length {nonce}", flush=True)
     else:
         raise SystemExit("usage: stress.py [abi ID]")

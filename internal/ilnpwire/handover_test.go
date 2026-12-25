@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"slices"
 	"testing"
 )
 
@@ -272,6 +273,73 @@ func TestHandshakeLink(t *testing.T) {
 				}
 			} else if err != nil || result != (Evidence{Flows: 1, Packets: 4, Markers: 1}) {
 				t.Fatalf("got %+v, %v", result, err)
+			}
+		})
+	}
+}
+
+func TestScheduledPorts(t *testing.T) {
+	const first, second = "11112222333344445555666677778888", "88887777666655554444333322221111"
+	flow := func(client, listener uint16, marker string) [][]byte {
+		packets := [][]byte{segment(false, 0, 2, ""), segment(true, 0, 18, ""),
+			segment(false, 1, 24, marker), segment(true, 1, 24, marker)}
+		for i, p := range packets {
+			src, dst := client, listener
+			if i%2 == 1 {
+				src, dst = dst, src
+			}
+			binary.BigEndian.PutUint16(p[48:], src)
+			binary.BigEndian.PutUint16(p[50:], dst)
+			reseal(p)
+		}
+		return packets
+	}
+	plain := func(src, dst uint16) []byte {
+		p := segment(false, 0, 2, "")
+		p[6] = 6
+		binary.BigEndian.PutUint16(p[4:], 20)
+		copy(p[40:], p[48:])
+		binary.BigEndian.PutUint16(p[40:], src)
+		binary.BigEndian.PutUint16(p[42:], dst)
+		return p[:60]
+	}
+	low := flow(40567, 1, first)
+	both := slices.Concat(low, flow(40568, 65535, second))
+	want := []Expectation{{Port: 1, Marker: first}, {Port: 65535, Marker: second}}
+	ports := []uint16{1, 65535}
+	for _, tc := range []struct {
+		class, description string
+		ports              []uint16
+		packets            [][]byte
+		want               []Expectation
+		expected           string
+	}{
+		{"positive", "two distinct streams", ports, both, want, ""},
+		{"lower boundary", "first valid port", ports[:1], low, want[:1], ""},
+		{"upper boundary", "last valid port", ports[1:], both[4:], want[1:], ""},
+		{"corner", "ordinary client uses a listener number", ports, append(both, plain(65535, 9001)), want, ""},
+		{"negative", "plain TCP on declared listener", ports, append(both, plain(40569, 65535)), want, "plain TCP on a strict port"},
+		{"negative", "absent listener", ports, low, want, "unknown flow or stale marker"},
+		{"negative", "missing marker journal entry", ports, both, want[:1], "missing marker for port 65535"},
+		{"negative", "undeclared flow", ports[:1], both, want[:1], "unexpected port 65535"},
+		{"negative", "duplicate listener", []uint16{1, 1}, low, want[:1], "invalid or duplicate scenario port 1"},
+		{"negative", "ordinary listener", []uint16{9001}, low, want[:1], "invalid or duplicate scenario port 9001"},
+		{"negative", "zero listener", []uint16{0}, low, want[:1], "invalid or duplicate scenario port 0"},
+		{"negative", "empty schedule", nil, low, want[:1], "missing scenario ports"},
+	} {
+		t.Run(tc.class+"/"+tc.description, func(t *testing.T) {
+			data := capture(tc.packets...)
+			access := [4]io.Reader{bytes.NewReader(data), bytes.NewReader(capture()), bytes.NewReader(capture()), bytes.NewReader(capture())}
+			got, err := VerifyPorts(bytes.NewReader(data), access, tc.want, 4, 0, tc.ports)
+			if tc.expected != "" {
+				if err == nil || err.Error() != tc.expected {
+					t.Fatalf("got %v, want %s", err, tc.expected)
+				}
+				return
+			}
+			n := len(tc.ports)
+			if err != nil || got != (Evidence{Flows: n, Packets: 4 * n, Markers: n}) {
+				t.Fatalf("got %+v, %v", got, err)
 			}
 		})
 	}

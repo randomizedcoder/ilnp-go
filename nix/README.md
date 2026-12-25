@@ -148,11 +148,22 @@ nix run path:.#test-handover-vm -- --scenario nix/microvms/scenarios/reverse.jso
 nix run path:.#ilnp-trace -- -dir "$run" -nonce 12 -initial-link 3
 ```
 
-The runner checks the declared recipe, events, budgets and expected counts
-before boot. Version 1 uses one flow on port 9002, nonce size 4 or 12 and
-the budgets in the example. The seed identifies the schedule. Each live
-run generates fresh markers. Use [the plan](../docs/linux-ilnp-testing-implementation-plan.md#t08-t01-forward-reverse-and-reuse)
-for the full assertions.
+To move two streams together, run the [two-listener example](microvms/scenarios/two.json).
+
+```sh
+run=$(mktemp -d)/two
+nix run path:.#test-handover-vm -- --scenario nix/microvms/scenarios/two.json --artifacts "$run"
+nix run path:.#ilnp-trace -- -dir "$run" -nonce 12
+```
+
+The runner checks the recipe, ports, events, budgets and expected counts
+before boot. Version 1 accepts one listener for each MOVE recipe and
+two distinct listeners for MULTI-001. Go accepts ports 1 through 65535
+except 9000 and 9001, which serve ordinary IPv6 traffic. The C selftest
+accepts 9002 or 9003. Use a nonce size of 4 or 12 and the budgets in
+the examples. The seed identifies the schedule. Each live run generates
+fresh markers. See [the plan](../docs/linux-ilnp-testing-implementation-plan.md#t08-t01-forward-reverse-and-reuse)
+for the movement assertions.
 
 | Case | Probe | Initial link and successive move targets | Markers | LU/ACK exchanges |
 |---|---|---|---:|---:|
@@ -161,6 +172,13 @@ for the full assertions.
 | MOVE-003 | Go | 0 → 1 → 0 → 1 | 43 | 6 |
 | MOVE-004 | Go | 0 → 1 → 2 → 3 → 0 | 55 | 8 |
 | MOVE-005 | Go | 0 → 3 → 1 → 2 | 43 | 6 |
+| MULTI-001 | Go | 0 → 1 → 2 → 3 | 43 per listener, 86 total | 6 shared |
+
+The runner verifies the marker count for each listener. The verifier
+reads the declared ports from the saved `scenario.json`, checks the
+handshake and echoed stream on each port and rejects undeclared ILNP
+flows or ordinary TCP on a strict listener. Directories without a
+scenario retain the original 9002 and 9003 rules.
 
 For MOVE-004 add `"wait_after_withdrawal_s": 61` and `"extra_markers": 1`
 to the last move object. Set `expect.moves` to 4 and `markers_per_flow`
@@ -188,7 +206,7 @@ jq '.[] | select(.id == "NID-003")' "$out/variants.json"
 
 Nix checks the Scapy byte fixtures and runs the Go tables. The client
 and server boot the same KUnit kernel. Each must report the five
-original cases and 34 named parameters in four groups. The runner checks
+original cases and 120 named parameters in eleven groups. The runner checks
 the suite plan, each parameter, group subtotals and both final totals.
 A missing, skipped, repeated or failed result stops the run.
 
@@ -201,6 +219,78 @@ rows with their required layers and writes `variants.json`. Check
 `go.jsonl`, `scapy.log`, `kernel.config`, `kernel.sha256` and
 `handover/{client.log,server.log,queries.jsonl,result.json}` for the
 underlying records. Use `--keep-failed` to retain a failed Nix build.
+
+### Locator and time tests
+
+Run the [T04 matrix](../docs/linux-ilnp-testing-implementation-plan.md#t04-locators-and-time)
+on an x86_64 Linux builder with KVM.
+
+```sh
+out=$(nix build path:.#test-ilnp-locators --no-link --print-out-paths -L)
+jq '.[] | select(.id == "LU-001" or .id == "LU-005")' "$out/variants.json"
+```
+
+Each endpoint runs 22 locator, 19 update and delivery, and 30 clock
+cases at boot. Disposable interfaces in fresh namespaces supply address
+flags, creation ticks and duplicate prefixes. The tests check the active
+path and generation after each ACK. For confirmation, candidate expiry
+and retry decisions the kernel tests supply ticks immediately before,
+at and after each deadline, including unsigned wrap.
+
+The [report builder](microvms/locators.py) checks all 71 IDs on both
+endpoints in each run and adds two live results. Both use the same
+kernel and the real delayed worker.
+
+- `handover/` links to the C move from the wire check. Require 21 marked
+  echoes, two acknowledged updates and the client's two publication
+  records. Each must show the new address and zero pending locators.
+  The advertised count drops from two to one after withdrawal.
+- `timeout/` uses 4-byte nonces and blocks the server's update replies.
+  Require five offers and no ACKs in `timeout.json`, one timeout in
+  `client.log`, no publication and ten further echoes on the original
+  link. Both endpoint queries must still report the original path.
+
+The output also links to the plan, kernel config and hashes. Use
+`--keep-failed` to retain failed builds for inspection.
+
+### Session and isolation tests
+
+Run the [T05 matrix](../docs/linux-ilnp-testing-implementation-plan.md#t05-session-ownership-and-isolation)
+on an x86_64 Linux builder with KVM.
+
+```sh
+out=$(nix build path:.#test-ilnp-sessions --no-link --print-out-paths -L)
+jq '.[] | select(.id == "ROUTE-002")' "$out/variants.json"
+```
+
+The [report builder](microvms/sessions.py) checks 22 plan rows against
+the run logs and artifact hashes. It requires all 125 KUnit results
+on each of five endpoint boots. The 15 new cases check lookup, duplicate
+operations, the 32 pending and 256 total session limits, slot recovery,
+shared flows, concurrent readers and stale writes. Each case has a
+fresh namespace. After releasing caller references the test drains
+the worker and compares the counters with the remaining list entries.
+The reader test waits for both kernel threads to see every generation
+across 100 changes. KUnit endpoints have three virtual CPUs.
+
+- `handover/` reuses the normal C move. The router must lose its old
+  return route, and both socket queries must show link 1.
+- `route/` runs `--mode c-route --nonce 4`. A source rule makes link 1
+  unreachable before its address comes up. Two failed route lookups
+  bracket ten echoes on link 0. Replay `blocked-r0.pcap` and
+  `blocked-rs.pcap` through `ilnp-trace` on stdin to check for zero
+  offers and ACKs. Removing the rule must allow the same flow to move.
+  The full captures must show 31 marked echoes and two exchanges.
+- `stress-kunit/` and `stress-enabled/` run the namespace tests with
+  both nonce sizes. See `client.jsonl` for interface reuse, reset,
+  isolation and namespace recreation results.
+- `cancel/` runs `--mode cancel` on the stock router. The controller
+  sends itself SIGTERM after two of five links are ready and again
+  in a fresh guest after all five pass IPv6 pings. Each nested
+  `result.json` must record an interruption at the requested stage.
+  The outer test requires the original guest namespace inventory
+  before shutdown and matching host child processes, pipes and private
+  network sockets after shutdown.
 
 ### Socket contract tests
 
@@ -271,6 +361,7 @@ nix run path:.#test-handover-vm -- --mode strict-errors
 nix run path:.#test-handover-vm -- --mode c-timeout
 nix run path:.#test-handover-vm -- --mode c-two
 nix run path:.#test-handover-vm -- --mode stress
+nix run path:.#test-handover-kunit -- --mode stress
 for kind in kasan kcsan; do
   nix run "path:.#test-handover-$kind" -- --mode stress
   nix run "path:.#test-handover-$kind" -- --mode c-handover
@@ -285,7 +376,16 @@ over the original path. `c-two` moves two C streams from 0 to 1.
 identical TCP tuples in disjoint namespace pairs and checks distinct
 payloads. It forces retransmission, lowers the MTU from 1500 to 1280,
 exercises MSS boundaries, FIN, TIME_WAIT and early port reuse, then
-recycles interface index 42 during retries and checks reset delivery.
+recycles interface index 42 during retries. Both socket queries must
+still show the original path after each retry cycle. An abortive close
+must deliver a reset.
+
+The recreation case leaves a payload unread on one pair while deleting
+the other pair. It reuses the original namespace names, addresses and
+ports. Linux namespace cookies must distinguish all six namespaces.
+Both the surviving and replacement pairs must complete ten fresh,
+distinct echoes before the final check for leftover namespaces.
+The KUnit runner also checks the kernel's lookup isolation test.
 The sanitizer variants include lockdep and KUnit. Inspect `client.log`
 for the TAP results and `client.jsonl` for the stress output.
 See the [status record](../docs/linux-ilnp-implementation-status.md)

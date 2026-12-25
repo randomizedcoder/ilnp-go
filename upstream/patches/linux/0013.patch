@@ -1,0 +1,399 @@
+From 4828221becb5f3384638df227449e9bc1a99384c Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Fri, 25 Dec 2026 11:49:03 -0800
+Subject: [PATCH] ipv6: test ILNP session capacity, flow refs and path readers
+
+Exercise both session limits in a fresh namespace per parameter.
+Compare counters against membership and drain the table after callers
+release their references. Verify that detaching a flow leaves the
+other one attached and that a stale writer cannot revert a path.
+
+Wake two readers before each publication and wait for both to see
+the complete new path before advancing to the next generation.
+
+OpenAI Codex generated the KUnit changes and this message from the
+user's request to continue the table-driven ILNP test plan, phase T05.
+---
+ net/ipv6/ilnp_test.c | 335 +++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 322 insertions(+), 13 deletions(-)
+
+diff --git a/net/ipv6/ilnp_test.c b/net/ipv6/ilnp_test.c
+index 54d1d27e3c6f3ec3ac55e1626969378ccd7f8458..a88f9b00c70d5561c60797986daa42f917d9976e 100644
+--- a/net/ipv6/ilnp_test.c
++++ b/net/ipv6/ilnp_test.c
+@@ -2,6 +2,7 @@
+ #include <kunit/test.h>
+ #include <net/checksum.h>
+ #include <linux/etherdevice.h>
++#include <linux/kthread.h>
+ #include <linux/unaligned.h>
+ #include <linux/user_namespace.h>
+ 
+@@ -427,32 +428,41 @@ static void expect_lookup(struct kunit *test, struct net *net, const struct ilnp
+ 		ilnp_put(found);
+ }
+ 
+-static void ilnp_test_path_change(struct kunit *test)
++static struct sock *test_attach(struct kunit *test, struct ilnp_session *s, u16 port)
+ {
+-	const struct path_case *tc = test->param_value;
+-	struct net *net = ilnp_test_net(test);
+-	struct ilnp_path initial = { .local = wire_src, .peer = wire_dst, .ifindex = 1 };
+-	struct ilnp_session *s = test_begin(test, net, &initial);
+-	struct ilnp_path next, active;
+-	struct ilnp_flow *flow;
+ 	struct socket *sock;
+ 	struct sock *sk;
+ 	int err;
+ 
+-	kunit_info(test, "%s %s", tc->id, tc->description);
+-	KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
+-	KUNIT_ASSERT_EQ(test, sock_create_kern(net, AF_INET6, SOCK_STREAM, IPPROTO_TCP, &sock), 0);
++	err = sock_create_kern(s->owner->net, AF_INET6, SOCK_STREAM, IPPROTO_TCP, &sock);
++	KUNIT_ASSERT_EQ(test, err, 0);
+ 	KUNIT_ASSERT_EQ(test, kunit_add_action_or_reset(test, test_sock_release, sock), 0);
+ 	sk = sock->sk;
+-	sk->sk_v6_rcv_saddr = initial.local;
+-	sk->sk_v6_daddr = initial.peer;
+-	inet_sk(sk)->inet_sport = htons(40000);
++	sk->sk_v6_rcv_saddr = wire_src;
++	sk->sk_v6_daddr = wire_dst;
++	inet_sk(sk)->inet_sport = htons(port);
+ 	inet_sk(sk)->inet_dport = htons(9002);
+ 	refcount_inc(&s->refs);
+ 	err = ilnp_attach(sk, s);
+ 	if (err)
+ 		ilnp_put(s);
+ 	KUNIT_ASSERT_EQ(test, err, 0);
++	return sk;
++}
++
++static void ilnp_test_path_change(struct kunit *test)
++{
++	const struct path_case *tc = test->param_value;
++	struct net *net = ilnp_test_net(test);
++	struct ilnp_path initial = { .local = wire_src, .peer = wire_dst, .ifindex = 1 };
++	struct ilnp_session *s = test_begin(test, net, &initial);
++	struct ilnp_path next, active;
++	struct ilnp_flow *flow;
++	struct sock *sk;
++
++	kunit_info(test, "%s %s", tc->id, tc->description);
++	KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++	sk = test_attach(test, s, 40000);
+ 	flow = inet6_sk(sk)->ilnp_flow;
+ 	ilnp_read_path(s, &initial);
+ 	KUNIT_ASSERT_EQ(test, initial.generation, 1);
+@@ -990,6 +1000,303 @@ static void ilnp_test_deadline(struct kunit *test)
+ 	}
+ }
+ 
++static void expect_cache(struct kunit *test, struct ilnp_net *in,
++			 unsigned int total, unsigned int pending)
++{
++	unsigned int count, unconfirmed, members = 0, waiting = 0;
++	struct ilnp_session *s;
++
++	spin_lock_bh(&in->lock);
++	count = in->count;
++	unconfirmed = in->pending;
++	list_for_each_entry(s, &in->sessions, node) {
++		members++;
++		if (!s->rx.len)
++			waiting++;
++	}
++	spin_unlock_bh(&in->lock);
++	KUNIT_EXPECT_EQ(test, count, total);
++	KUNIT_EXPECT_EQ(test, members, total);
++	KUNIT_EXPECT_EQ(test, unconfirmed, pending);
++	KUNIT_EXPECT_EQ(test, waiting, pending);
++}
++
++/* Registered before the caller refs so cleanup checks the cache last. */
++static void test_drain(void *data)
++{
++	struct kunit *test = data;
++	struct ilnp_net *in = test->priv;
++
++	cancel_delayed_work_sync(&in->gc);
++	spin_lock_bh(&in->lock);
++	ilnp_reap(in);
++	spin_unlock_bh(&in->lock);
++	expect_cache(test, in, 0, 0);
++}
++
++static struct ilnp_net *test_cache(struct kunit *test)
++{
++	struct net *net = ilnp_test_net(test);
++
++	test->priv = net_generic(net, ilnp_net_id);
++	KUNIT_ASSERT_EQ(test, kunit_add_action_or_reset(test, test_drain, test), 0);
++	return test->priv;
++}
++
++static void test_shared(struct kunit *test, struct ilnp_session *s, struct ilnp_path *path)
++{
++	struct sock *a = test_attach(test, s, 40000);
++	struct sock *b = test_attach(test, s, 40001);
++	struct ilnp_flow *second = inet6_sk(b)->ilnp_flow;
++
++	KUNIT_EXPECT_EQ(test, refcount_read(&s->refs), 4);
++	ilnp_detach(a);
++	KUNIT_EXPECT_PTR_EQ(test, inet6_sk(a)->ilnp_session, NULL);
++	KUNIT_EXPECT_PTR_EQ(test, inet6_sk(a)->ilnp_flow, NULL);
++	KUNIT_EXPECT_EQ(test, refcount_read(&s->refs), 3);
++	KUNIT_ASSERT_TRUE(test, list_is_singular(&s->flows));
++	KUNIT_EXPECT_PTR_EQ(test, inet6_sk(b)->ilnp_session, s);
++	KUNIT_EXPECT_PTR_EQ(test, s->flows.next, &second->node);
++	KUNIT_EXPECT_EQ(test, second->sport, htons(40001));
++	expect_lookup(test, s->owner->net, path, s);
++	ilnp_detach(b);
++	KUNIT_EXPECT_TRUE(test, list_empty(&s->flows));
++	KUNIT_EXPECT_EQ(test, refcount_read(&s->refs), 2);
++}
++
++static const struct session_case {
++	const char *id, *description;
++	enum { MISS, FIRST, BEGIN_AGAIN, CONFIRM_AGAIN, FILL, RECOVER, SHARED } op;
++	unsigned int initial, total, pending;
++	int expected;
++} session_cases[] = {
++	{ "SESSION-001/empty", "Unknown pair", MISS, 0, 0, 0, 0 },
++	{ "SESSION-001/first", "Lookup after confirm", FIRST, 0, 1, 0, 0 },
++	{ "SESSION-002/begin", "Duplicate begin", BEGIN_AGAIN, 0, 1, 1, -EEXIST },
++	{ "SESSION-002/confirm", "Duplicate confirm", CONFIRM_AGAIN, 0, 1, 0, -EALREADY },
++	{ "SESSION-003/31", "Below pending limit", FILL, 30, 31, 31, 0 },
++	{ "SESSION-003/32", "At pending limit", FILL, 31, 32, 32, 0 },
++	{ "SESSION-003/33", "Above pending limit", FILL, 32, 32, 32, -ENOSPC },
++	{ "SESSION-003/recovery", "Expire and replace", RECOVER, 32, 32, 32, 0 },
++	{ "SESSION-004/255", "Below total limit", FILL, 254, 255, 0, 0 },
++	{ "SESSION-004/256", "At total limit", FILL, 255, 256, 0, 0 },
++	{ "SESSION-004/257", "Above total limit", FILL, 256, 256, 0, -ENOSPC },
++	{ "SESSION-004/recovery", "Release and replace", RECOVER, 256, 256, 0, 0 },
++	{ "SESSION-005", "Detach shared flows", SHARED, 0, 1, 0, 0 },
++};
++
++KUNIT_ARRAY_PARAM_DESC(session, session_cases, id);
++
++static void expect_begin_error(struct kunit *test, struct net *net,
++			       struct ilnp_path *path, int expected)
++{
++	struct ilnp_session *s = ilnp_begin(net, path, &test_tx);
++
++	KUNIT_EXPECT_EQ(test, PTR_ERR_OR_ZERO(s), expected);
++	if (!IS_ERR_OR_NULL(s))
++		ilnp_put(s);
++}
++
++static void test_capacity(struct kunit *test, const struct session_case *tc,
++			  struct ilnp_net *in, struct ilnp_path *path)
++{
++	struct ilnp_session *s = NULL;
++	unsigned int i;
++
++	for (i = 0; i < tc->initial; i++) {
++		path->peer.s6_addr32[3] = cpu_to_be32(i + 1);
++		s = test_begin(test, in->net, path);
++		if (!tc->pending)
++			KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++	}
++	cancel_delayed_work_sync(&in->gc);
++	expect_cache(test, in, i, tc->pending ? i : 0);
++	if (tc->op == RECOVER) {
++		if (!tc->pending)
++			kunit_release_action(test, ilnp_test_put, s);
++		spin_lock_bh(&in->lock);
++		if (tc->pending)
++			s->expires = jiffies;
++		ilnp_reap(in);
++		spin_unlock_bh(&in->lock);
++		if (tc->pending) {
++			KUNIT_EXPECT_EQ(test, refcount_read(&s->refs), 1);
++			KUNIT_EXPECT_EQ(test, ilnp_confirm(s, &test_rx), -ETIMEDOUT);
++		}
++		expect_lookup(test, in->net, path, NULL);
++		expect_cache(test, in, i - 1, tc->pending ? i - 1 : 0);
++	}
++	path->peer.s6_addr32[3] = cpu_to_be32(i + 1);
++	if (tc->expected) {
++		expect_begin_error(test, in->net, path, tc->expected);
++		expect_lookup(test, in->net, path, NULL);
++		return;
++	}
++	s = test_begin(test, in->net, path);
++	if (!tc->pending)
++		KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++	expect_lookup(test, in->net, path, tc->pending ? NULL : s);
++	KUNIT_EXPECT_EQ(test, refcount_read(&s->refs), 2);
++}
++
++static void ilnp_test_session(struct kunit *test)
++{
++	const struct session_case *tc = test->param_value;
++	struct ilnp_path path = { .local = wire_src, .peer = wire_dst, .ifindex = 1 };
++	struct ilnp_net *in = test_cache(test);
++	struct ilnp_session *s;
++
++	kunit_info(test, "%s %s", tc->id, tc->description);
++	expect_cache(test, in, 0, 0);
++	expect_lookup(test, in->net, &path, NULL);
++	if (tc->op == FILL || tc->op == RECOVER) {
++		test_capacity(test, tc, in, &path);
++	} else if (tc->op != MISS) {
++		s = test_begin(test, in->net, &path);
++		expect_cache(test, in, 1, 1);
++		expect_lookup(test, in->net, &path, NULL);
++		if (tc->op == BEGIN_AGAIN) {
++			expect_begin_error(test, in->net, &path, tc->expected);
++		} else {
++			KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++			expect_cache(test, in, 1, 0);
++			if (tc->op == CONFIRM_AGAIN)
++				KUNIT_EXPECT_EQ(test, ilnp_confirm(s, &test_tx), tc->expected);
++			KUNIT_EXPECT_MEMEQ(test, &s->rx, &test_rx, sizeof(test_rx));
++			expect_lookup(test, in->net, &path, s);
++			if (tc->op == SHARED)
++				test_shared(test, s, &path);
++		}
++		KUNIT_EXPECT_EQ(test, refcount_read(&s->refs), 2);
++	}
++	expect_cache(test, in, tc->total, tc->pending);
++}
++
++struct path_reader {
++	struct ilnp_session *session;
++	struct completion observed;
++	wait_queue_head_t wait;
++	unsigned int target;
++	bool invalid;
++};
++
++static struct ilnp_path test_generation(unsigned int gen)
++{
++	u8 link = (gen - 1) % 2;
++
++	return (struct ilnp_path) {
++		.local = test_address(link), .peer = wire_dst,
++		.ifindex = link + 1, .generation = gen,
++	};
++}
++
++static bool path_matches(const struct ilnp_path *path, unsigned int gen)
++{
++	struct ilnp_path want = test_generation(gen);
++
++	return path->generation == gen && path->ifindex == want.ifindex &&
++	       ipv6_addr_equal(&path->local, &want.local) &&
++	       ipv6_addr_equal(&path->peer, &want.peer);
++}
++
++static int test_read_paths(void *data)
++{
++	struct path_reader *r = data;
++	unsigned int last = 0;
++	struct ilnp_path p;
++
++	while (!kthread_should_stop()) {
++		wait_event(r->wait, kthread_should_stop() || READ_ONCE(r->target) > last);
++		if (kthread_should_stop())
++			break;
++		ilnp_read_path(r->session, &p);
++		if (path_matches(&p, last + 1)) {
++			last++;
++			complete(&r->observed);
++		} else if (!last || !path_matches(&p, last)) {
++			r->invalid = true;
++			complete(&r->observed);
++			break;
++		}
++		cond_resched();
++	}
++	/* Keep the task alive until the cleanup action joins it. */
++	wait_event(r->wait, kthread_should_stop());
++	return 0;
++}
++
++KUNIT_DEFINE_ACTION_WRAPPER(stop_reader, kthread_stop, struct task_struct *);
++
++static const struct snapshot_case {
++	const char *id, *description;
++	unsigned int changes;
++	int stale_result;
++} snapshot_cases[] = {
++	{ "SESSION-006", "Two concurrent path readers", 100, 0 },
++	{ "ROUTE-001", "Reject stale publication", 1, -EAGAIN },
++};
++
++KUNIT_ARRAY_PARAM_DESC(snapshot, snapshot_cases, id);
++
++static void ilnp_test_snapshot(struct kunit *test)
++{
++	const struct snapshot_case *tc = test->param_value;
++	struct ilnp_path path = test_generation(1), active;
++	struct ilnp_net *in = test_cache(test);
++	struct ilnp_session *s = test_begin(test, in->net, &path);
++	struct path_reader *readers;
++	struct task_struct *task;
++	unsigned int gen, i;
++	int err;
++
++	kunit_info(test, "%s %s", tc->id, tc->description);
++	KUNIT_ASSERT_EQ(test, ilnp_confirm(s, &test_rx), 0);
++	if (tc->stale_result) {
++		path = test_generation(2);
++		path.generation = 1;
++		KUNIT_ASSERT_EQ(test, ilnp_replace_path(s, &path), 0);
++		ilnp_read_path(s, &active);
++		KUNIT_EXPECT_TRUE(test, path_matches(&active, 2));
++		path = test_generation(1);
++		KUNIT_EXPECT_EQ(test, ilnp_replace_path(s, &path), tc->stale_result);
++		ilnp_read_path(s, &active);
++		KUNIT_EXPECT_TRUE(test, path_matches(&active, 2));
++		return;
++	}
++
++	readers = kunit_kcalloc(test, 2, sizeof(*readers), GFP_KERNEL);
++	KUNIT_ASSERT_NOT_NULL(test, readers);
++	for (i = 0; i < 2; i++) {
++		readers[i].session = s;
++		init_completion(&readers[i].observed);
++		init_waitqueue_head(&readers[i].wait);
++		task = kthread_run(test_read_paths, &readers[i], "ilnp-reader-%u", i);
++		KUNIT_ASSERT_NOT_ERR_OR_NULL(test, task);
++		err = kunit_add_action_or_reset(test, stop_reader, task);
++		KUNIT_ASSERT_EQ(test, err, 0);
++	}
++
++	/* Wake before publication, then require both readers to catch up. */
++	for (gen = 1; gen <= tc->changes + 1; gen++) {
++		for (i = 0; i < 2; i++) {
++			WRITE_ONCE(readers[i].target, gen);
++			wake_up(&readers[i].wait);
++		}
++		if (gen > 1) {
++			path = test_generation(gen);
++			path.generation--;
++			KUNIT_ASSERT_EQ(test, ilnp_replace_path(s, &path), 0);
++		}
++		for (i = 0; i < 2; i++) {
++			struct path_reader *r = &readers[i];
++
++			KUNIT_ASSERT_NE(test, wait_for_completion_timeout(&r->observed, HZ), 0);
++			KUNIT_ASSERT_FALSE(test, r->invalid);
++		}
++	}
++	expect_cache(test, in, 1, 0);
++}
++
+ static struct kunit_case ilnp_cases[] = {
+ 	KUNIT_CASE(ilnp_test_reordering),
+ 	KUNIT_CASE(ilnp_test_ack),
+@@ -1005,6 +1312,8 @@ static struct kunit_case ilnp_cases[] = {
+ 	KUNIT_CASE_PARAM(ilnp_test_reply, reply_gen_params),
+ 	KUNIT_CASE_PARAM(ilnp_test_delivery, delivery_gen_params),
+ 	KUNIT_CASE_PARAM(ilnp_test_deadline, deadline_gen_params),
++	KUNIT_CASE_PARAM(ilnp_test_session, session_gen_params),
++	KUNIT_CASE_PARAM(ilnp_test_snapshot, snapshot_gen_params),
+ 	{}
+ };
+ 

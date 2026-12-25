@@ -12,7 +12,9 @@ import runner
 
 DATA = Path(__file__).parent / "testdata"
 BASELINE = (DATA / "ilnp-cache.ktap").read_text()
-GOOD = (DATA / "ilnp-cache-v2.ktap").read_text()
+WIRE = (DATA / "ilnp-cache-v2.ktap").read_text()
+LOCATORS = (DATA / "ilnp-cache-v3.ktap").read_text()
+GOOD = (DATA / "ilnp-cache-v4.ktap").read_text()
 
 
 class KUnitTest(unittest.TestCase):
@@ -20,8 +22,14 @@ class KUnitTest(unittest.TestCase):
         self.assertEqual(runner.check_kunit(BASELINE, version=1), list(runner.KUNIT_BASE))
         with self.assertRaises(ValueError):
             runner.check_kunit(BASELINE)
+        self.assertEqual(len(runner.check_kunit(WIRE, version=2)), 39)
         with self.assertRaises(ValueError):
-            runner.check_kunit(GOOD, version=3)
+            runner.check_kunit(WIRE)
+        with self.assertRaises(ValueError):
+            runner.check_kunit(LOCATORS)
+        self.assertEqual(len(runner.check_kunit(LOCATORS, version=3)), 110)
+        with self.assertRaises(ValueError):
+            runner.check_kunit(GOOD, version=5)
 
     def test_saved_log(self):
         self.assertEqual(runner.check_kunit(GOOD), list(runner.KUNIT_CASES))
@@ -33,20 +41,26 @@ class KUnitTest(unittest.TestCase):
     def test_reject_incomplete_or_inconsistent_results(self):
         cases = [
             ("missing suite", GOOD, "unrelated boot messages"),
-            ("wrong plan", "1..9", "1..8"),
+            ("wrong plan", "1..16", "1..15"),
             ("missing parameter", "ok 1 WIRE-001/4", ""),
             ("failed parameter", "ok 2 WIRE-001/12", "not ok 2 WIRE-001/12"),
             ("skipped parameter", "ok 3 NID-003", "ok 3 NID-003 # SKIP"),
             ("duplicate parameter", "ok 2 NID-002/peer", "ok 2 NID-002/local"),
             ("wrong subtotal", "ilnp_test_update: pass:27", "ilnp_test_update: pass:26"),
             ("wrong group", "Subtest: ilnp_test_nonce", "Subtest: ilnp_test_update"),
+            ("missing address case", "ok 15 LOC-004", ""),
+            ("wrong ACK attempt", "ok 13 LU-006/6", "ok 13 LU-006/5"),
+            ("missing wrap test", "ok 30 TIME-004/retry-after", ""),
+            ("missing capacity check", "ok 11 SESSION-004/257", ""),
+            ("missing reader", "ok 1 SESSION-006", ""),
+            ("stale writer", "ok 2 ROUTE-001", "not ok 2 ROUTE-001"),
             ("missing result", "ok 2 ilnp_test_ack", ""),
             ("wrong number", "ok 2", "ok 1"),
             ("duplicate name", "ilnp_test_limit", "ilnp_test_wire"),
             ("failure", "ok 3", "not ok 3"),
             ("skipped", "ilnp_test_wire", "ilnp_test_wire # SKIP"),
-            ("bad suite totals", "ilnp-cache: pass:9", "ilnp-cache: pass:4"),
-            ("bad overall totals", "Totals: pass:39", "Totals: pass:4"),
+            ("bad suite totals", "ilnp-cache: pass:16", "ilnp-cache: pass:4"),
+            ("bad overall totals", "Totals: pass:125", "Totals: pass:4"),
             ("failed suite", "ok 1 ilnp-cache", "not ok 1 ilnp-cache"),
             ("truncated", "ok 1 ilnp-cache", ""),
             ("two boots", GOOD, GOOD + GOOD),
@@ -147,7 +161,14 @@ class ScenarioTest(unittest.TestCase):
             ("unknown case", dict(case="MOVE-999")),
             ("unsupported probe", dict(probe="c")),
             ("invalid nonce size", dict(nonce_bytes=8)),
-            ("duplicate port", dict(ports=[9002, 9002])),
+            ("too many ports", dict(ports=[9002, 9003])),
+            ("no ports", dict(ports=[])),
+            ("boolean port", dict(ports=[True])),
+            ("string port", dict(ports=["9002"])),
+            ("zero port", dict(ports=[0])),
+            ("above maximum port", dict(ports=[65536])),
+            ("ordinary stream port", dict(ports=[9000])),
+            ("ordinary control port", dict(ports=[9001])),
             ("out of range", dict(initial_link=4)),
             ("wrong starting path", dict(initial_link=0)),
             ("unknown action", dict(events=[dict(action="skip", to=2)])),
@@ -158,6 +179,41 @@ class ScenarioTest(unittest.TestCase):
             with self.subTest(description), self.assertRaises(ValueError):
                 runner.resolve_scenario({**self.reverse, **changes})
 
+    def test_scheduled_listeners(self):
+        for description, case, probe, ports, expected in [
+            ("minimum port", "MOVE-002", "go", [1], "go-handover"),
+            ("maximum port", "MOVE-002", "go", [65535], "go-handover"),
+            ("second C port", "MOVE-001", "c", [9003], "c-handover"),
+            ("unsupported C port", "MOVE-001", "c", [9004], None),
+            ("two listeners", "MULTI-001", "go", [9016, 9017], "go-two"),
+            ("duplicate listener", "MULTI-001", "go", [9002, 9002], None),
+            ("one listener missing", "MULTI-001", "go", [9002], None),
+            ("wrong probe", "MULTI-001", "c", [9002, 9003], None),
+        ]:
+            with self.subTest(description, expected=expected):
+                data = runner.path_schedule(case, probe, 4, 17, ports)
+                if expected is None:
+                    with self.assertRaises(ValueError):
+                        runner.resolve_scenario(data)
+                else:
+                    args = runner.scheduled_args(argparse.Namespace(), runner.resolve_scenario(data))
+                    self.assertEqual((args.mode, args.schedule["ports"]), (expected, ports))
+
+    def test_each_scheduled_listener_needs_its_own_markers(self):
+        data = json.loads((Path(__file__).parent / "scenarios/two.json").read_text())
+        schedule = runner.resolve_scenario(data)
+        self.assertEqual(schedule, runner.path_schedule("MULTI-001", "go", 12, 17))
+        wire = dict(Flows=2, Markers=86, Exchanges=6)
+        for first, second, expected in [(43, 43, "pass"), (44, 42, "fail"), (86, 0, "fail")]:
+            with self.subTest(first=first, second=second, expected=expected):
+                ports = [9002] * first + [9003] * second
+                journal = [dict(Port=p, Marker=str(i)) for i, p in enumerate(ports)]
+                if expected == "pass":
+                    runner.check_schedule(schedule, wire, journal)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "marker count per port"):
+                        runner.check_schedule(schedule, wire, journal)
+
     def test_schedule_and_counts(self):
         args = argparse.Namespace(mode="go-handover", kernel="stock", images=["r", "c", "s"],
                                   nonce="12", schedule=runner.resolve_scenario(self.reverse))
@@ -167,6 +223,8 @@ class ScenarioTest(unittest.TestCase):
         for markers, verdict in [(43, "pass"), (42, "fail")]:
             with self.subTest(markers=markers), tempfile.TemporaryDirectory() as directory:
                 out = Path(directory)
+                entries = [dict(Port=9002, Marker=str(i)) for i in range(markers)]
+                (out / "expectations.json").write_text(json.dumps(entries))
 
                 def boot(stack, role, kernel, image, tmp, artifacts):
                     self.assertEqual(json.loads((artifacts / "scenario.json").read_text()), self.reverse)

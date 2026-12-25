@@ -3,7 +3,6 @@ package ilnpnet
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/netip"
 )
@@ -13,10 +12,11 @@ import (
 // serve ordinary clients from a separate listener on another port.
 type ListenConfig struct {
 	// NonceSize is the length in bytes, 4 or 12, of the nonce the
-	// listener's connections send; zero means DefaultNonceSize. A client
-	// may still send a nonce of the other length: the experimental kernel
-	// neither rejects nor reports it (see Info.NonceSize).
+	// listener's connections send; zero means DefaultNonceSize.
 	NonceSize int
+	// PeerNonceSize, when 4 or 12, rejects a client that sends a nonce
+	// of any other length. Zero accepts either, as RFC 6744 allows.
+	PeerNonceSize int
 	// OnReject, when set, is told about each accepted connection that
 	// failed the ILNP check and was closed. Accept then waits for the next
 	// one rather than returning an error, which would stop a server.
@@ -39,12 +39,9 @@ func (lc *ListenConfig) Listen(ctx context.Context, network, address string) (*L
 	if network != "tcp" && network != "tcp6" {
 		return fail(net.UnknownNetworkError(network))
 	}
-	size := lc.NonceSize
-	if size == 0 {
-		size = DefaultNonceSize
-	}
-	if size != 4 && size != 12 {
-		return fail(fmt.Errorf("ilnpnet: invalid nonce size %d", size))
+	size, err := sizes(lc.NonceSize, lc.PeerNonceSize)
+	if err != nil {
+		return fail(err)
 	}
 	host, service, err := net.SplitHostPort(address)
 	if err != nil {
@@ -72,15 +69,16 @@ func (lc *ListenConfig) Listen(ctx context.Context, network, address string) (*L
 	if err != nil {
 		return fail(err)
 	}
-	return &Listener{Listener: l, size: size, info: info, onReject: lc.OnReject}, nil
+	return &Listener{Listener: l, size: size, peer: lc.PeerNonceSize, info: info, onReject: lc.OnReject}, nil
 }
 
 // A Listener is a strict ILNPv6 TCP listener. Accept returns only
-// connections on which the kernel reports ILNP negotiated, with this end
-// sending a nonce of the configured size.
+// connections on which the kernel reports ILNP negotiated with the
+// configured nonce sizes.
 type Listener struct {
 	net.Listener
 	size     int
+	peer     int
 	info     func(net.Conn) (Info, error)
 	onReject func(net.Addr, error)
 }
@@ -101,8 +99,8 @@ func (l *Listener) AcceptILNP() (net.Conn, Info, error) {
 			return nil, Info{}, err
 		}
 		i, err := l.info(c)
-		if err == nil && i.NonceSize != l.size {
-			err = fmt.Errorf("%w: nonce size %d, expected %d", ErrNotNegotiated, i.NonceSize, l.size)
+		if err == nil {
+			err = i.check(l.size, l.peer)
 		}
 		if err == nil {
 			return c, i, nil

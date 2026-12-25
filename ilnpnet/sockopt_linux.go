@@ -14,18 +14,18 @@ import (
 // Private to the experimental Linux 7.4 ABI in upstream/patches/linux.
 const (
 	optStrict = 79 // IPV6_ILNP_STRICT: int nonce size, before connect or listen
-	// IPV6_ILNP_INFO: struct info. 80 is also netfilter's
-	// IP6T_SO_ORIGINAL_DST. Without ILNP, a conntracked socket answers it
-	// with a sockaddr_in6, whose leading family and port never read as 0
-	// or 1, and others fail with ENOENT.
-	optInfo = 80
+	// IPV6_ILNP_INFO: struct info. Not 80, which is netfilter's
+	// IP6T_SO_ORIGINAL_DST; a kernel without ILNP rejects 81 with
+	// ENOPROTOOPT.
+	optInfo = 81
 )
 
-// info is the 40-byte IPV6_ILNP_INFO result: two native-endian fields,
-// then the current addresses in network order.
+// info is the 44-byte IPV6_ILNP_INFO result: two native-endian fields,
+// the current addresses in network order, then the peer's nonce size.
 type info struct {
 	Negotiated, Size uint32
 	Local, Peer      [16]byte
+	PeerSize         uint32
 }
 
 func unsupported(op string, err error) error {
@@ -94,9 +94,6 @@ func ConnInfo(c net.Conn) (Info, error) {
 	}); e != nil {
 		return Info{}, e
 	}
-	if errno == syscall.ENOENT {
-		return Info{}, ErrUnsupported
-	}
 	if errno != 0 {
 		return Info{}, unsupported("getsockopt", errno)
 	}
@@ -110,5 +107,10 @@ func ConnInfo(c net.Conn) (Info, error) {
 	default:
 		return Info{}, ErrUnsupported
 	}
-	return Info{NonceSize: int(v.Size), Local: netip.AddrFrom16(v.Local), Peer: netip.AddrFrom16(v.Peer)}, nil
+	return Info{
+		NonceSize:     int(v.Size),
+		PeerNonceSize: int(v.PeerSize),
+		Local:         netip.AddrFrom16(v.Local),
+		Peer:          netip.AddrFrom16(v.Peer),
+	}, nil
 }

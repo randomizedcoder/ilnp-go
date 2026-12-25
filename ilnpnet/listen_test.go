@@ -29,6 +29,7 @@ func TestListen(t *testing.T) {
 		network     string
 		address     string
 		nonceSize   int
+		peerSize    int
 		listenErr   error
 		// opened is the "addr/size" the strict socket was asked for.
 		opened   string
@@ -51,12 +52,15 @@ func TestListen(t *testing.T) {
 		{description: "port out of range", address: "[::1]:65536", expected: anyErr},
 		{description: "nonce size 8", address: "[::1]:0", nonceSize: 8, expected: anyErr},
 		{description: "negative nonce size", address: "[::1]:0", nonceSize: -12, expected: anyErr},
+		{description: "required peer nonce size", address: "[::1]:0", peerSize: 4, opened: "[::1]:0/12"},
+		{description: "peer nonce size 8", address: "[::1]:0", peerSize: 8, expected: anyErr},
+		{description: "negative peer nonce size", address: "[::1]:0", peerSize: -4, expected: anyErr},
 		{description: "udp", network: "udp", address: "[::1]:0", expected: unknownNetwork},
 		{description: "tcp4", network: "tcp4", address: "[::1]:0", expected: unknownNetwork},
 	} {
 		t.Run(tc.description, func(t *testing.T) {
 			var opened string
-			lc := &ListenConfig{NonceSize: tc.nonceSize}
+			lc := &ListenConfig{NonceSize: tc.nonceSize, PeerNonceSize: tc.peerSize}
 			lc.listen = func(_ context.Context, addr netip.AddrPort, size int) (net.Listener, error) {
 				opened = fmt.Sprintf("%v/%d", addr, size)
 				if tc.listenErr != nil {
@@ -90,9 +94,10 @@ func TestListen(t *testing.T) {
 
 func TestAcceptILNP(t *testing.T) {
 	peer := netip.MustParseAddr(n10)
-	ok := func(size int) func() (Info, error) {
-		return func() (Info, error) { return Info{NonceSize: size, Peer: peer}, nil }
+	sent := func(size, peerSize int) func() (Info, error) {
+		return func() (Info, error) { return Info{NonceSize: size, PeerNonceSize: peerSize, Peer: peer}, nil }
 	}
+	ok := func(size int) func() (Info, error) { return sent(size, size) }
 	fails := func(err error) func() (Info, error) {
 		return func() (Info, error) { return Info{}, err }
 	}
@@ -101,6 +106,7 @@ func TestAcceptILNP(t *testing.T) {
 	for _, tc := range []struct {
 		description string
 		nonceSize   int
+		peerSize    int
 		// infos answers each accepted connection in turn.
 		infos    []func() (Info, error)
 		onReject bool
@@ -116,6 +122,10 @@ func TestAcceptILNP(t *testing.T) {
 		{description: "several rejected in a row", infos: []func() (Info, error){fails(ErrNotNegotiated), ok(4), fails(other), ok(12)}, onReject: true, rejected: 3},
 		{description: "rejects without a hook", infos: []func() (Info, error){fails(ErrNotNegotiated), ok(12)}, rejected: 1},
 		{description: "kernel cannot report ILNP", infos: []func() (Info, error){fails(ErrUnsupported)}, onReject: true, rejected: 1, expected: func(err error) bool { return errors.Is(err, ErrUnsupported) }},
+		{description: "client nonce of the other length accepted by default", infos: []func() (Info, error){sent(12, 4)}},
+		{description: "required client nonce size", peerSize: 4, infos: []func() (Info, error){sent(12, 4)}},
+		{description: "client nonce size mismatch skipped", peerSize: 12, infos: []func() (Info, error){sent(12, 4), ok(12)}, onReject: true, rejected: 1},
+		{description: "client nonce size unreported", peerSize: 4, infos: []func() (Info, error){sent(4, 0), sent(4, 4)}, nonceSize: 4, onReject: true, rejected: 1},
 		{description: "listener closed", expected: func(err error) bool { return errors.Is(err, net.ErrClosed) }},
 	} {
 		t.Run(tc.description, func(t *testing.T) {
@@ -125,7 +135,7 @@ func TestAcceptILNP(t *testing.T) {
 				reports []error
 				closed  []net.Conn
 			)
-			lc := &ListenConfig{NonceSize: tc.nonceSize}
+			lc := &ListenConfig{NonceSize: tc.nonceSize, PeerNonceSize: tc.peerSize}
 			if tc.onReject {
 				lc.OnReject = func(remote net.Addr, err error) {
 					mu.Lock()
@@ -149,7 +159,7 @@ func TestAcceptILNP(t *testing.T) {
 				if want == 0 {
 					want = DefaultNonceSize
 				}
-				if err != nil || i.NonceSize != want {
+				if err != nil || i.NonceSize != want || tc.peerSize != 0 && i.PeerNonceSize != tc.peerSize {
 					closed = append(closed, c)
 				}
 				return i, err

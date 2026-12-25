@@ -8,6 +8,7 @@
 package dnstest
 
 import (
+	"bytes"
 	"encoding/binary"
 	"io"
 	"net"
@@ -29,7 +30,8 @@ type Reply struct {
 	Drop bool
 }
 
-// Handler answers req, which arrived over network ("udp" or "tcp").
+// Handler answers req, which arrived over network ("udp" or "tcp"). It may
+// be called from several goroutines at once.
 type Handler func(network string, req dnsmessage.Message) Reply
 
 // Server is a running fake DNS server.
@@ -111,9 +113,14 @@ func (s *Server) serveUDP(t testing.TB) {
 		if err != nil {
 			return
 		}
-		if b, ok := s.answer(t, "udp", buf[:n]); ok {
-			_, _ = s.udp.WriteTo(b, from)
-		}
+		// One goroutine per datagram, as TCP has per connection, so a
+		// Handler that blocks on one query does not hold up the rest.
+		q := bytes.Clone(buf[:n])
+		s.wg.Go(func() {
+			if b, ok := s.answer(t, "udp", q); ok {
+				_, _ = s.udp.WriteTo(b, from)
+			}
+		})
 	}
 }
 

@@ -12,6 +12,10 @@
     "branch": "experiment/ilnp-dns",
     "hash": "sha256-4ExAxFF8Q/kKUc05FPRBy9I6O1SgojSi5qfrXAs+aSM="
   },
+  "pdns": {
+    "version": "5.1.7",
+    "url": "https://downloads.powerdns.com/releases/pdns-5.1.7.tar.bz2"
+  },
   "linux": {
     "version": "7.4",
     "rev": "87b69755cfd30f028f8f8822a7f1ea88036f7d88",

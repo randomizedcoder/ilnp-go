@@ -232,7 +232,8 @@ Source read on 25 December 2026.
 | PowerDNS Authoritative Server (development tree of September 2026, `PacketHandler::doAdditionalProcessing`) | Adds nothing | Adds nothing | Adds nothing |
 
 All three know the four ILNP record types. We found no server that adds
-ILNP records to AAAA replies. Knot DNS is the server this repository tests
+ILNP records to AAAA replies. PowerDNS 5.1.7 is also checked by
+test, see [patched PowerDNS](#a-server-that-does-the-same-patched-powerdns). Knot DNS is the server this repository tests
 against.
 
 ### Additional data is the least dependable part of a reply
@@ -437,23 +438,47 @@ Two costs follow, both stated in the package documentation:
   resolver's order and races the two address families as `net.Dialer`
   does (RFC 6555), held by `TestDialOrdinary`.
 
-### Follow-up: a server that does the same
+### A server that does the same: patched PowerDNS
 
 No surveyed server implements the additional section processing that
-RFC 6742 does allow, apart from BIND 9 for LP queries. A server that does
-would show both halves of option 1 working together.
+RFC 6742 does allow, apart from BIND 9 for LP queries. Two patches to
+PowerDNS Authoritative Server 5.1.7 add it, so both halves of option 1 run
+together: the server sends the records RFC 6742 allows and the resolver
+uses them. The patches are in
+[`upstream/patches/pdns/`](../upstream/README.md#powerdns). The flake
+takes the PowerDNS source from nixpkgs and applies them.
 
-To do, after phases A to D of the development plan:
+| Query type | The patched server adds |
+|---|---|
+| NID, L32 or L64 | The other three ILNP record sets of the owner name |
+| LP | The L32 and L64 record sets of the owner name and of each LP target in the same zone |
+| Anything else, A and AAAA included | Nothing |
 
-- Patch PowerDNS Authoritative Server so that a reply to an NID, L64, L32
-  or LP query carries the owner's other ILNP record sets, and a reply to
-  an LP query carries the L32 and L64 records of the LP target. Replies to
-  A and AAAA queries stay unchanged.
-- Take the PowerDNS source from nixpkgs and apply the patches in the
-  flake, as the Linux and Go patch series do, under
-  `upstream/patches/pdns/`.
-- Run the resolver's integration tests against that server and check that
-  one NID query is enough for a node with records in the same zone.
+- Only records the zone is authoritative for are added.
+- When the added records do not fit the client's buffer they are all left
+  out, with their signatures, and the reply is not marked truncated.
+- A setting, `ilnp-additional-processing`, turns the processing off.
+
+The flake check `test-pdns-ilnp` runs the resolver's integration tests
+against four servers: patched, patched with the setting off, stock, and
+patched with a signed zone. Stock PowerDNS adds nothing, which confirms
+the survey above by test.
+
+Queries `LookupILNP` sends for a name in the test zone
+[`rfc6742.test.`](../testdata/zones/rfc6742.test.zone):
+
+| Name | Stock server | Patched server |
+|---|---|---|
+| `multi`: NID, L32, L64 and an LP record | 6 | 3 |
+| `mobile`: NID and an LP record | 6 | 5 |
+| `big`: NID and 40 L64 records | 4 | 3 |
+
+The records found are the same in both cases. The patched server saves
+least for `mobile`: RFC 6742 §3.1 has the resolver ask for a type that is
+missing from the additional section, since a missing type may have been
+left out for space.
+
+The patches are not sent to the PowerDNS project.
 
 ## Draft note to the authors
 

@@ -1,0 +1,8 @@
+// BIND-style zone list for the PowerDNS bind backend. @RFC6742_ZONE@ is
+// filled in by nix/upstream/pdns.nix. ilnp.test.zone is not served: it
+// uses RFC 3597 generic syntax, which this backend rejects for the ILNP
+// types.
+zone "rfc6742.test" {
+    type native;
+    file "@RFC6742_ZONE@";
+};

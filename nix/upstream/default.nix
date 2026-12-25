@@ -11,6 +11,8 @@
 #   ilnp-go this module's tests with the patched dnsmessage swapped into
 #          its vendor tree (checks.test-go-xnet-patched): the module must
 #          work with either codec.
+#   pdns   the nixpkgs PowerDNS Authoritative Server with
+#          upstream/patches/pdns applied; see ./pdns.nix.
 {
   pkgs,
   lib,
@@ -44,13 +46,26 @@ let
       pname = "go-ilnp";
       patches = (old.patches or [ ]) ++ patchesIn ../../upstream/patches/go;
     });
+  pdns = import ./pdns.nix {
+    inherit
+      pkgs
+      lib
+      mkGoCheck
+      patchesIn
+      pins
+      ;
+  };
 in
 {
   inherit xnetPatched goPatched;
+  inherit (pdns) pdnsPatched;
+  pdnsNamedConf = pdns.namedConf;
 
   # vendor/ holds x/net at the same pin (go.mod), so the patched package
   # files replace the vendored ones one for one.
   checks = {
+    test-pdns-ilnp = pdns.check;
+
     test-go-xnet-patched = mkGoCheck {
       name = "test-go-xnet-patched";
       script = ''

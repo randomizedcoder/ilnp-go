@@ -48,7 +48,7 @@ The full engineering plan is in
 | B | Native resolver API: `LookupILNP` | done in `resolver` (own DNS client; ILNP support decided by NID query, uses NID-reply additional records, [RFC 6742 over RFC 6740](docs/ilnp-dns-additional-section-conflict.md)) |
 | C | Test DNS server and integration tests (no ILNP kernel) | done: in-process fake server, knotd zone, integration check |
 | D | [TCP handover across four links](#tcp-handover) | C and Go handovers passed under KVM, [implementation status](docs/linux-ilnp-implementation-status.md) |
-| Later | [PowerDNS patches](docs/ilnp-dns-additional-section-conflict.md#follow-up-a-server-that-does-the-same): a server that adds ILNP records to replies for ILNP queries only | not started; after phases A–D |
+| Later | [PowerDNS patches](docs/ilnp-dns-additional-section-conflict.md#a-server-that-does-the-same-patched-powerdns): a server that adds ILNP records to replies for ILNP queries only | done in [`upstream/patches/pdns/`](upstream/README.md#powerdns) against PowerDNS 5.1.7; tested against the resolver, not sent upstream |
 
 ## Linux kernels
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -52,8 +53,11 @@ func (r *Resolver) exchange(ctx context.Context, cfg Config, name string, typ dn
 			if err == nil {
 				return resp, nil
 			}
-			if ctx.Err() != nil {
-				return response{}, ctx.Err()
+			// tryServer turns its own timeout into timeoutError, so a
+			// context error here is the caller's, even if ctx has not
+			// noticed its deadline yet.
+			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				return response{}, ctxErr(ctx, err)
 			}
 			last = err
 		}
@@ -75,11 +79,27 @@ func (r *Resolver) tryServer(parent context.Context, timeout time.Duration, serv
 	if err == nil && truncated {
 		resp, _, err = r.roundTrip(ctx, "tcp", server, id, q, msg)
 	}
-	if errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil {
-		// The per-query timeout, not the caller's deadline: retryable.
-		err = timeoutError{}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		err = blameDeadline(parent, ctx)
 	}
 	return resp, err
+}
+
+// blameDeadline names the deadline behind a timeout of a query run under
+// ctx, a per-query child of parent. The socket deadline is ctx's, the
+// earlier of parent's deadline and the per-query timeout, and the socket
+// can expire before either context's timer fires: compare the deadlines
+// rather than ask parent.Err().
+func blameDeadline(parent, ctx context.Context) error {
+	if err := parent.Err(); err != nil {
+		return err
+	}
+	pd, ok := parent.Deadline()
+	if cd, _ := ctx.Deadline(); ok && !pd.After(cd) {
+		return context.DeadlineExceeded
+	}
+	// The per-query timeout: retryable.
+	return timeoutError{}
 }
 
 // timeoutError is a per-query timeout, as a net.Error.

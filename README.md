@@ -33,7 +33,7 @@ and the [four-link handover test](docs/ilnp-handover-test.md).
 | A | DNS codec: NID (104), L32 (105), L64 (106), LP (107) | done in `dnsrr` (on `UnknownResource`, no x/net fork); x/net Patch 1 in `upstream/patches/x-net/`, Go vendor integration (Patch 2) in `upstream/patches/go/` |
 | B | Native resolver API: `LookupILNP` | done in `resolver` (own DNS client; uses NID-reply additional records, RFC 6742 §3) |
 | C | Test DNS server and integration tests (no ILNP kernel) | done: in-process fake server, knotd zone, integration check |
-| D | Connection integration (needs an ILNP-capable kernel) | not started |
+| D | Connection integration (needs an ILNP-capable kernel) | in progress: `ilnpv6` decodes the Nonce option, Locator Updates and ILNP checksums from captures (L04 userspace decoder); kernel port tracked in the [port design](docs/linux-ilnp-port.md) |
 
 ## Layout
 
@@ -41,6 +41,7 @@ and the [four-link handover test](docs/ilnp-handover-test.md).
 |---|---|
 | `ilnp.go` | `NodeID`, `Locator64`, `Locator32`, I-LV assembly |
 | `dnsrr/` | NID/L32/L64/LP RDATA codec |
+| `ilnpv6/` | ILNPv6 wire decoder: Nonce option, ICMPv6 Locator Update, identifier-only checksums, packet walker; scapy-checked fixtures |
 | `resolver/` | `LookupILNP`: resolv.conf search, CNAMEs, LP chase, UDP→TCP, owner-scoped results |
 | `cmd/ilnp-lookup/` | dig-like CLI printing the records and ILNPv6 I-LVs |
 | `internal/dnstest/` | In-process fake DNS server for tests |

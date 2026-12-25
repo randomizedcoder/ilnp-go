@@ -50,7 +50,9 @@ type Info struct {
 // resolver.DefaultResolver, uses DefaultNonceSize and never falls back.
 type Dialer struct {
 	// Resolver looks up the ILNP records. Nil means
-	// resolver.DefaultResolver.
+	// resolver.DefaultResolver. Its StrictErrors setting is ignored: the
+	// Dialer always looks up strictly, so a failed query is never
+	// mistaken for a host without ILNP records.
 	Resolver *resolver.Resolver
 	// NonceSize is the nonce length in bytes, 4 or 12. Zero means
 	// DefaultNonceSize.
@@ -120,10 +122,15 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 	if _, err := netip.ParseAddr(host); err == nil {
 		return fallback(fmt.Errorf("%w: %s is an IP address", ErrNotILNP, host))
 	}
-	r := d.Resolver
-	if r == nil {
-		r = resolver.DefaultResolver
+	// A non-strict lookup skips a search-list candidate whose query failed
+	// and may then report a later candidate's negative answer. Treating
+	// that as "not ILNP" would turn a server failure into a downgrade, so
+	// the lookup always runs with StrictErrors.
+	r := *resolver.DefaultResolver
+	if d.Resolver != nil {
+		r = *d.Resolver
 	}
+	r.StrictErrors = true
 	set, err := r.LookupILNP(ctx, host)
 	if err != nil {
 		var dnsErr *net.DNSError

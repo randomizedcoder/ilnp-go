@@ -54,8 +54,9 @@ func l32RR(name string, l string) dnsmessage.Resource {
 	return ilnpRR(name, dnsrr.L32Resource{Preference: 10, Locator: v})
 }
 
-func aRR(name, addr string) dnsmessage.Resource {
-	return dnstest.RR(name, 60, &dnsmessage.AResource{A: netip.MustParseAddr(addr).As4()})
+// loopbackRR is an A record for 127.0.0.1, where the fallback listener runs.
+func loopbackRR(name string) dnsmessage.Resource {
+	return dnstest.RR(name, 60, &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}})
 }
 
 func aaaaRR(name, addr string) dnsmessage.Resource {
@@ -67,7 +68,7 @@ var zone = []dnsmessage.Resource{
 	nidRR("node.ilnp.test.", nid),
 	l64RR("node.ilnp.test.", 20, "2001:db8:2140:2000"),
 	l64RR("node.ilnp.test.", 10, "2001:db8:1140:1000"),
-	aRR("node.ilnp.test.", "127.0.0.1"),
+	loopbackRR("node.ilnp.test."),
 
 	nidRR("mobile.ilnp.test.", nid),
 	ilnpRR("mobile.ilnp.test.", dnsrr.LPResource{Preference: 20, FQDN: dnsmessage.MustNewName("site2.ilnp.test.")}),
@@ -78,9 +79,12 @@ var zone = []dnsmessage.Resource{
 	nidRR("v4.ilnp.test.", nid),
 	l32RR("v4.ilnp.test.", "192.0.2.1"),
 	nidRR("noloc.ilnp.test.", nid),
-	aRR("plain.ilnp.test.", "127.0.0.1"),
+	loopbackRR("plain.ilnp.test."),
 	aaaaRR("plain.ilnp.test.", "2001:db8::1"),
-	aRR("broken.ilnp.test.", "127.0.0.1"),
+	loopbackRR("broken.ilnp.test."),
+	// The search list turns broken.ilnp.test into this NODATA name after
+	// the as-is query fails.
+	loopbackRR("broken.ilnp.test.ilnp.test."),
 }
 
 const (
@@ -112,7 +116,7 @@ type outcome struct {
 
 func TestDialContext(t *testing.T) {
 	dns := dnstest.NewServer(t, handler())
-	r := &resolver.Resolver{Config: &resolver.Config{Servers: []string{dns.Addr}, Ndots: 1, Timeout: 2 * time.Second, Attempts: 1}}
+	r := &resolver.Resolver{Config: &resolver.Config{Servers: []string{dns.Addr}, Search: []string{"ilnp.test."}, Ndots: 1, Timeout: 2 * time.Second, Attempts: 1}}
 	viaDNS := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, network, dns.Addr)
@@ -209,6 +213,7 @@ func TestDialContext(t *testing.T) {
 		{description: "L32 only", host: "v4.ilnp.test", expected: is(ErrNotILNP)},
 		{description: "NID without locators", host: "noloc.ilnp.test", expected: is(ErrNotILNP)},
 		{description: "server failure never falls back", host: "broken.ilnp.test", fallback: true, expected: serverFailure},
+		{description: "server failure is not hidden by a NODATA search name", host: "broken.ilnp.test", expected: serverFailure},
 		{description: "lookup out of time", host: "node.ilnp.test", fallback: true, timeout: time.Nanosecond, expected: timeout},
 		{description: "nonce size 8", host: "node.ilnp.test", nonceSize: 8, expected: anyErr},
 		{description: "negative nonce size", host: "node.ilnp.test", nonceSize: -4, expected: anyErr},

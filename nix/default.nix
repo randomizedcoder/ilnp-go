@@ -11,9 +11,25 @@
 let
   versions = import ./versions.nix { inherit pkgs; };
   stock = import ./kernel/ilnp.nix { inherit pkgs; };
+  variant =
+    args:
+    import ./kernel/ilnp.nix (
+      {
+        inherit pkgs;
+        packaged = true;
+      }
+      // args
+    );
+  enabled = variant { enabled = true; };
+  disabled = variant { };
   handover = import ./microvms/handover.nix {
     inherit pkgs;
     kernel = stock;
+    development = {
+      inherit binaries disabled;
+      kernel = enabled;
+      probe = import ./kernel/selftest.nix { inherit pkgs; };
+    };
   };
 
   # The tree less the files no Go build reads, so a docs- or Nix-only change
@@ -64,8 +80,33 @@ in
     binaries
     // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
       handover-stock = stock;
+      handover-enabled = enabled;
+      handover-disabled = disabled;
+      handover-kunit = variant {
+        enabled = true;
+        kunit = true;
+      };
+      handover-kasan = variant {
+        enabled = true;
+        kunit = true;
+        debug = "kasan";
+      };
+      handover-kcsan = variant {
+        enabled = true;
+        kunit = true;
+        debug = "kcsan";
+      };
       handover-reference = import ./kernel/reference.nix { inherit pkgs; };
       test-handover-vm = handover;
+      test-handover-kvm = import ./microvms/kvm.nix {
+        inherit
+          pkgs
+          handover
+          stock
+          enabled
+          disabled
+          ;
+      };
     }
     // {
       default = binaries.ilnp-lookup;

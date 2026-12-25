@@ -1,6 +1,8 @@
 """Guest PID 1. Commands arrive over ttyS1, diagnostics go to ttyS0."""
+import errno
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -84,15 +86,15 @@ def command(op, *args):
         smoke(2)
         smoke()
     elif op == "strict":
-        dest, size = args
+        dest, size, probe, port = args
         for knob in ("tcp_syncookies", "tcp_fastopen"):
             Path("/proc/sys/net/ipv4", knob).write_text("0")
-        streams["strict"] = subprocess.Popen(
-            ["/ilnp_tcp", role, dest, size], stdin=subprocess.PIPE,
+        streams[port] = subprocess.Popen(
+            [probe, role, dest, size, str(port)], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, text=True)
-        return streams["strict"].stdout.readline().strip()
+        return streams[port].stdout.readline().strip()
     elif op == "marker":
-        probe = streams["strict"]
+        probe = streams[args[1]]
         probe.stdin.write(args[0] + "\n")
         probe.stdin.flush()
         return probe.stdout.readline().strip()
@@ -126,6 +128,10 @@ def command(op, *args):
                 print(knob, knob.read_text())
     elif op == "ip":
         return ip(*args)
+    elif op == "stop-ra":
+        proc = streams.pop(args[0])
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=3)
     elif op == "advertise":
         dev, prefix = args
         conf = Path(f"/run/{dev}.conf")
@@ -135,7 +141,8 @@ def command(op, *args):
             MaxRtrAdvInterval 4;
             prefix {prefix}/64 {{ AdvOnLink on; AdvAutonomous on; }};
         }};""")
-        run("radvd", "-C", str(conf), "-p", f"/run/{dev}.pid", "-m", "stderr")
+        streams[dev] = subprocess.Popen(["radvd", "-n", "-C", str(conf),
+                                         "-p", f"/run/{dev}.pid", "-m", "stderr"])
     elif op == "ready":
         dev, address = args
         for _ in range(100):
@@ -144,7 +151,46 @@ def command(op, *args):
                 return result
             time.sleep(.1)
         raise RuntimeError(result)
+    elif op == "ordinary-listener":
+        listen(args[0], 9002)
+    elif op == "reject-plain":
+        proc = subprocess.Popen(["/ilnp_tcp", "client", *args], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE)
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.wait(timeout=2)
+        if proc.stdout.read() or proc.returncode != -signal.SIGTERM:
+            raise RuntimeError("strict negotiation did not stay pending against plain peer")
+        return "rejected"
+    elif op == "disabled":
+        with socket.socket(socket.AF_INET6) as conn:
+            conn.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            try:
+                conn.setsockopt(socket.IPPROTO_IPV6, 79, 4)
+            except OSError as error:
+                if error.errno == errno.ENOPROTOOPT:
+                    return "ENOPROTOOPT"
+                raise
+            raise RuntimeError("strict mode available on disabled kernel")
+    elif op == "udp":
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as conn:
+            conn.settimeout(3)
+            conn.bind((args[0], 0))
+            conn.connect((args[1], 9001))
+            conn.send(args[2].encode())
+            return conn.recv(1024).decode()
     elif op == "listen":
+        udp = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        udp.bind((args[0], 9001))
+
+        def serve_udp():
+            while True:
+                data, peer = udp.recvfrom(1024)
+                udp.sendto(data, peer)
+
+        threading.Thread(target=serve_udp, daemon=True).start()
         for port in (9000, 9001):
             listen(args[0], port)
     elif op == "dial":

@@ -21,6 +21,7 @@ let
   };
   names = [
     "ilnp-lookup"
+    "ilnp-probe"
     "ilnp-trace"
   ];
 in

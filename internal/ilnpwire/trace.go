@@ -31,50 +31,7 @@ type direction struct {
 func Inspect(r io.Reader) (Trace, error) {
 	var trace Trace
 	var sides [2]direction
-	reader := bufio.NewReader(r)
-	order := binary.LittleEndian
-	var hdr [24]byte
-	if _, err := io.ReadFull(reader, hdr[:]); err != nil {
-		return trace, err
-	}
-	if order.Uint32(hdr[:4]) != 0xa1b2c3d4 || order.Uint32(hdr[20:]) != 1 {
-		return trace, fmt.Errorf("unsupported pcap")
-	}
-	for {
-		if _, err := io.ReadFull(reader, hdr[:16]); err == io.EOF {
-			break
-		} else if err != nil {
-			return trace, err
-		}
-		n := order.Uint32(hdr[8:])
-		if n < 14 || n > 65535 || n != order.Uint32(hdr[12:]) {
-			return trace, fmt.Errorf("invalid capture size %d", n)
-		}
-		frame := make([]byte, n)
-		if _, err := io.ReadFull(reader, frame); err != nil {
-			return trace, err
-		}
-		if binary.BigEndian.Uint16(frame[12:]) != 0x86dd {
-			continue
-		}
-		ip := frame[14:]
-		if len(ip) < 40 {
-			return trace, errInvalid
-		}
-		if ip[6] != 60 {
-			continue
-		}
-		size := 40 + int(binary.BigEndian.Uint16(ip[4:]))
-		if size > len(ip) {
-			return trace, errInvalid
-		}
-		p, err := Decode(ip[:size])
-		if err != nil {
-			return trace, err
-		}
-		if len(p.Nonce) == 0 {
-			return trace, fmt.Errorf("missing nonce")
-		}
+	err := walk(r, func(p Packet, _ []byte) error {
 		trace.Packets++
 		if p.Operation != 0 {
 			if p.Operation == 1 {
@@ -82,7 +39,7 @@ func Inspect(r io.Reader) (Trace, error) {
 			} else {
 				trace.Acks++
 			}
-			continue
+			return nil
 		}
 		tcp := p.TCP
 		syn, ack := tcp[13]&2 != 0, tcp[13]&16 != 0
@@ -95,21 +52,83 @@ func Inspect(r io.Reader) (Trace, error) {
 		side := &sides[idx]
 		if !side.syn {
 			if !syn || ack != (idx == 1) {
-				return trace, fmt.Errorf("missing initial handshake")
+				return fmt.Errorf("missing initial handshake")
 			}
 			if idx == 1 && (peer != sides[0].local || dst != sides[0].src || binary.BigEndian.Uint32(tcp[8:]) != sides[0].isn+1) {
-				return trace, fmt.Errorf("unrelated SYN-ACK")
+				return fmt.Errorf("unrelated SYN-ACK")
 			}
 			*side = direction{p.Nonce, true, binary.BigEndian.Uint32(tcp[4:]), src, dst, local, peer}
 			trace.NonceSize[idx] = len(p.Nonce)
 		}
 		if side.local != local || side.peer != peer || side.src != src || side.dst != dst || !bytes.Equal(side.nonce, p.Nonce) || (syn && binary.BigEndian.Uint32(tcp[4:]) != side.isn) {
-			return trace, fmt.Errorf("connection identity changed")
+			return fmt.Errorf("connection identity changed")
 		}
 		trace.Payload[idx] += len(tcp) - int(tcp[12]>>4)*4
+		return nil
+	})
+	if err != nil {
+		return trace, err
 	}
 	if trace.Payload[0] == 0 || trace.Payload[1] == 0 {
 		return trace, fmt.Errorf("missing bidirectional data")
 	}
 	return trace, nil
+}
+
+func labPort(port uint16) bool { return port == 9002 || port == 9003 }
+
+func walk(r io.Reader, visit func(Packet, []byte) error) error {
+	reader := bufio.NewReader(r)
+	order := binary.LittleEndian
+	var hdr [24]byte
+	if _, err := io.ReadFull(reader, hdr[:]); err != nil {
+		return err
+	}
+	if order.Uint32(hdr[:4]) != 0xa1b2c3d4 || order.Uint32(hdr[20:]) != 1 {
+		return fmt.Errorf("unsupported pcap")
+	}
+	for {
+		if _, err := io.ReadFull(reader, hdr[:16]); err == io.EOF {
+			break
+		} else if err != nil {
+			return err
+		}
+		n := order.Uint32(hdr[8:])
+		if n < 14 || n > 65535 || n != order.Uint32(hdr[12:]) {
+			return fmt.Errorf("invalid capture size %d", n)
+		}
+		frame := make([]byte, n)
+		if _, err := io.ReadFull(reader, frame); err != nil {
+			return err
+		}
+		if binary.BigEndian.Uint16(frame[12:]) != 0x86dd {
+			continue
+		}
+		ip := frame[14:]
+		if len(ip) < 40 {
+			return errInvalid
+		}
+		if ip[6] != 60 {
+			if ip[6] == 6 && len(ip) >= 44 &&
+				(labPort(binary.BigEndian.Uint16(ip[40:])) || labPort(binary.BigEndian.Uint16(ip[42:]))) {
+				return fmt.Errorf("plain TCP on a strict port")
+			}
+			continue
+		}
+		size := 40 + int(binary.BigEndian.Uint16(ip[4:]))
+		if size > len(ip) {
+			return errInvalid
+		}
+		p, err := Decode(ip[:size])
+		if err != nil {
+			return err
+		}
+		if len(p.Nonce) == 0 {
+			return fmt.Errorf("missing nonce")
+		}
+		if err := visit(p, ip[:size]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

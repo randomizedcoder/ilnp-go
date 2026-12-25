@@ -8,6 +8,15 @@
 }:
 let
   build = import ./ilnp.nix;
+  binaries = import ../binaries.nix {
+    inherit pkgs;
+    inherit (pkgs) lib;
+    src = import ../lib/goSource.nix {
+      inherit (pkgs) lib;
+      src = ../..;
+    };
+    inherit (import ../versions.nix { inherit pkgs; }) goVendorHash;
+  };
   candidate =
     if kernel != null then
       kernel
@@ -34,6 +43,6 @@ import ../microvms/handover.nix {
   kernel = build { inherit pkgs; };
   development = {
     kernel = candidate;
-    inherit probe;
+    inherit probe binaries;
   };
 }

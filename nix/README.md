@@ -32,6 +32,7 @@ below. Modelled on xtcp2's layout.
 | `test-go-unit` | `go test ./...` |
 | `test-go-race` | `go test -race ./...` (cgo) |
 | `test-fuzz-smoke` | Every fuzz target for 5s |
+| `test-ilnpv6-scapy` | scapy rebuilds `ilnpv6/testdata/fixtures.txt`, the Nonce, Locator Update and checksum bytes the Go tests decode |
 | `test-dns-zone` | `kzonecheck`, then knotd on sandbox loopback and the `integration`-tagged tests (`dnsrr`, `resolver`) against it |
 | `test-upstream-x-net` | x/net at its pin with `upstream/patches/x-net` applied: gofmt, vet, `dns/dnsmessage` tests, 5s of each fuzz target |
 | `test-upstream-go` | Patched Go toolchain: gofmt and vet of the changes, the ILNP `net` tests, `go test -short net go/build`, `-race` on the DNS tests |

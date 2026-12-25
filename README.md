@@ -113,6 +113,7 @@ built with ILNP disabled and ordinary TCP and UDP traffic during handover.
 |---|---|
 | `ilnp.go` | `NodeID`, `Locator64`, `Locator32`, I-LV assembly |
 | `dnsrr/` | NID/L32/L64/LP RDATA codec |
+| `ilnpv6/` | ILNPv6 wire decoder: Nonce option, ICMPv6 Locator Update, identifier-only checksums, packet walker; scapy-checked fixtures |
 | `resolver/` | `LookupILNP`: resolv.conf search, CNAMEs, LP chase, UDP→TCP, owner-scoped results |
 | `cmd/ilnp-lookup/` | dig-like CLI printing the records and ILNPv6 I-LVs |
 | `internal/dnstest/` | In-process fake DNS server for tests |

@@ -8,6 +8,7 @@
   fuzzCheck,
   knotConf,
   zoneFile,
+  ilnpv6Testdata,
 }:
 
 let
@@ -26,6 +27,13 @@ in
   };
 
   test-fuzz-smoke = fuzzCheck;
+
+  # scapy rebuilds every ilnpv6 wire fixture from its fields and must get
+  # the bytes the Go tests read, so checksums and lengths come from an
+  # implementation other than the one under test.
+  test-ilnpv6-scapy = pkgs.runCommand "ilnp-go-test-ilnpv6-scapy" {
+    nativeBuildInputs = [ versions.scapy ];
+  } "python3 -I ${ilnpv6Testdata}/scapy_fixtures.py check ${ilnpv6Testdata}/fixtures.txt > $out";
 
   # knotd serves the fixture zone on loopback inside the sandbox; the
   # `integration`-tagged tests query it. kzonecheck first, so a broken zone

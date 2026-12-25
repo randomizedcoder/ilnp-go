@@ -9,6 +9,15 @@ if [[ ! -f upstream/pins.json ]]; then
 fi
 
 mkdir -p build
+# A go.mod here makes build/ its own module, so go list/vet/test ./... and
+# golangci-lint from the repo root stop at it instead of walking into the go
+# tree (build/go/test has no go.mod of its own). gofmt ignores module
+# boundaries: use gofmt -l $(git ls-files '*.go') from the root instead.
+cat >build/go.mod <<'GOMOD'
+// Written by upstream-checkout: a module boundary that keeps the ilnp-go
+// module's ./... patterns out of the go and x/net checkouts below.
+module ilnp-go-build
+GOMOD
 for key in go x-net; do
   url=$(jq -r ".\"$key\".url" upstream/pins.json)
   rev=$(jq -r ".\"$key\".rev" upstream/pins.json)

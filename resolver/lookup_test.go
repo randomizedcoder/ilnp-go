@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -402,7 +403,9 @@ func TestLookupILNPUnrelatedOwners(t *testing.T) {
 	}
 	r, _ := newResolver(t, func(network string, req dnsmessage.Message) dnstest.Reply {
 		rep := zone(network, req)
-		rep.Msg.Answers = append(extra, rep.Msg.Answers...)
+		// A fresh slice: Pack writes into the records, and replies
+		// are built concurrently.
+		rep.Msg.Answers = slices.Concat(extra, rep.Msg.Answers)
 		return rep
 	})
 	got, err := r.LookupILNP(context.Background(), "node.ilnp.test")

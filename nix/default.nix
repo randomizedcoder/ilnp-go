@@ -66,6 +66,7 @@ let
       fuzzCheck = fuzzAll.check;
       knotConf = ./scripts/knot.conf.in;
       zoneFile = "${src}/testdata/zones/ilnp.test.zone";
+      ilnpv6Testdata = "${goSrc}/ilnpv6/testdata";
     }
     // upstream.checks;
 

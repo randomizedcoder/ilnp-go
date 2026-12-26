@@ -5,6 +5,7 @@ from pathlib import Path
 
 import routed_mtu
 import tcp_matrix
+from probe_log import probe_log
 from contract import records
 from runner import (KUNIT_VERSION, MATRICES, SERVER, SHARED, c_records, check_kunit, check_schedule,
                     go_cookies, membership, path_schedule)
@@ -200,7 +201,7 @@ def stream_run(path, kernel, case, size):
                 raise ValueError(f"missing {role} clean close")
             observed["close"] = expected
         if c:
-            source, hashes = c_records(log, role, ports)[ports[0]]
+            source, hashes = c_records(probe_log(path, role).read_text(), role, ports)[ports[0]]
             summary = dict(ClientPort=source, Records=len(hashes), FNV64=hashes[-1])
             if (summary != journal[-1]["Stream"] or summary != run["c_streams"][str(ports[0])]
                     or summary["Records"] != journal[-1]["Sequence"]):

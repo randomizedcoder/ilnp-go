@@ -6,6 +6,8 @@ import threading
 import time
 from itertools import groupby
 
+from probe_log import probe_log
+
 CANCEL = "MOVE-007"
 RETRY = "MOVE-008"
 TIMEOUT = "MOVE-013"
@@ -124,7 +126,7 @@ def check_queries(path):
             if query["role"] == role:
                 for cookie, state in query["sockets"].items():
                     expected.append((cookie, *state))
-        log = (path / f"{role}.log").read_text(errors="replace")
+        log = probe_log(path, role).read_text(errors="replace")
         samples = re.findall(r"cookie=(\d+)[^\n]*?nonce_size=(\d+) local=([0-9:a-f]+) peer=([0-9:a-f]+)", log)
         transitions = [state for state, _ in groupby(samples)]
         if len(transitions) != 2 or transitions != [state for state, _ in groupby(expected)]:

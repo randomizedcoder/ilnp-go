@@ -19,6 +19,7 @@ import cycles
 import delivery
 import path_matrix
 import recovery
+from probe_log import probe_log
 import routed_mtu
 import soak
 import tcp_matrix
@@ -356,19 +357,31 @@ def membership(log, role, schedule):
     return observed
 
 
-def run_paths(args, out, cases=PATHS):
-    failures = []
+def schedules(cases, size=None):
     for case in cases:
         for probe in probes(case):
-            for nonce in ([int(args.nonce)] if args.nonce else [4, 12]):
-                schedule = path_schedule(case, probe, nonce, 17)
+            for nonce in ([int(size)] if size else [4, 12]):
                 key = conditions.key(case, nonce) if case in conditions.CASES else f"{case}/{probe}-{nonce}"
-                target = out / key.replace("/", "-")
-                target.mkdir()
-                try:
-                    scenario(scheduled_args(args, schedule), target, None)
-                except Exception as error:
-                    failures.append((target.name, str(error)))
+                yield key.replace("/", "-"), path_schedule(case, probe, nonce, 17)
+
+
+def variant(name):
+    """Select one matrix entry using its existing output directory name."""
+    for key, schedule in schedules(RECIPES):
+        if name == key:
+            return schedule
+    raise ValueError(f"unknown variant {name}")
+
+
+def run_paths(args, out, cases=PATHS):
+    failures = []
+    for name, schedule in schedules(cases, args.nonce):
+        target = out / name
+        target.mkdir()
+        try:
+            scenario(scheduled_args(args, schedule), target, None)
+        except Exception as error:
+            failures.append((name, str(error)))
     if failures:
         raise RuntimeError(failures)
 
@@ -390,13 +403,31 @@ def stop(proc):
             proc.wait()
 
 
+def console_devices(role, out, legacy):
+    args = ["-serial", f"file:{out}/{role}.log"]
+    if legacy:
+        return args + ["-serial", "stdio"]
+    # Debug endpoints need no keyboard or mouse. Avoid booting the PS/2
+    # driver that raced in KCSAN before the network tests started.
+    if role != "router" and os.environ.get("ILNP_DEBUG_KERNEL"):
+        args += ["-machine", "pc,i8042=off"]
+    # Collecting three complete kernel logs over UART can exhaust the
+    # server's five-second read deadline after the client pauses.
+    args += ["-device", "virtio-serial-pci", "-chardev", "stdio,id=control,signal=off",
+             "-device", "virtserialport,chardev=control,nr=2,name=ilnp-control"]
+    if role != "router":
+        # Keep concurrent socket queries separate from printk and RPCs.
+        args += ["-chardev", f"file,id=probe,path={out}/{role}.probe",
+                 "-device", "virtserialport,chardev=probe,nr=1,name=ilnp-probe"]
+    return args
+
+
 class Guest:
-    def __init__(self, stack, role, kernel, image, tmp, out, queue=None):
+    def __init__(self, stack, role, kernel, image, tmp, out, queue=None, legacy=False):
         self.role = role
         args = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "2048",
                 "-nodefaults", "-no-reboot", "-display", "none", "-kernel", kernel,
-                "-initrd", image, "-append", "console=ttyS0 panic=1",
-                "-serial", f"file:{out}/{role}.log", "-serial", "stdio"]
+                "-initrd", image, "-append", "console=ttyS0 panic=1", *console_devices(role, out, legacy)]
         if role != "router" and os.environ.get("ILNP_EXPECT_KUNIT") == "1":
             args += ["-smp", "3"]  # Allow both path readers to run alongside the writer.
         for local, remote, mac in interfaces(role):
@@ -462,7 +493,7 @@ def verify(out, nonce, timeout=3, initial_link=0):
 def endpoint_queries(path, offset, count, cookies, expected, timeout=1):
     """Require fresh, newline-terminated records from every active socket.
 
-    The guest replies over ttyS1 while QEMU may still be writing ttyS0.
+    The guest replies over the control port while QEMU may still be writing the probe log.
     Exclude the line straddling the marker barrier and any unfinished tail.
     """
     deadline = time.monotonic() + timeout
@@ -532,7 +563,7 @@ def c_records(log, role, ports):
 
 def check_c_streams(out, ports, *, replay=False):
     """Bind the final replay to both endpoints after the serial logs close."""
-    client, server = (c_records((out / f"{role}.log").read_text(errors="replace"), role, ports)
+    client, server = (c_records(probe_log(out, role).read_text(errors="replace"), role, ports)
                       for role in ("client", "server"))
     path = out / "expectations.json"
     journal = json.loads(path.read_text())
@@ -589,7 +620,7 @@ def control_sequence(reply, action):
 
 def idle_query(guest, out, port, seq, cookies, expected):
     """Require a fresh serial query on the idle port, even if other flows log ticks."""
-    path = out / f"{guest.role}.log"
+    path = probe_log(out, guest.role)
     offset = path.stat().st_size
     if control_sequence(guest.call("marker", "query", port), "idle") != seq:
         raise ValueError("idle sequence changed")
@@ -612,7 +643,7 @@ def idle_query(guest, out, port, seq, cookies, expected):
 
 def go_cookies(out, role, ports, identities):
     """Bind each listener to its original cookie before changing the live set."""
-    log = (out / f"{role}.log").read_text(errors="replace")
+    log = probe_log(out, role).read_text(errors="replace")
     rows = re.findall(r"frame=0 cookie=(\d+) socket=\[.+?\]:(\d+) remote=\[.+?\]:(\d+) ", log)
     cookies = {int(dst if role == "client" else src): cookie for cookie, src, dst in rows}
     if (len(rows) != len(ports) or set(cookies) != set(ports)
@@ -740,7 +771,7 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
 
     def markers(link, count, idle=None):
         progress(f"r{link} markers and endpoint queries")
-        offsets = {role: (out / f"{role}.log").stat().st_size for role in ("client", "server")}
+        offsets = {role: probe_log(out, role).stat().st_size for role in ("client", "server")}
         for _ in range(count):
             for port in ports:
                 if idle and port == idle[0]["Port"]:
@@ -758,7 +789,7 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
         check()
         mobile = LINKS[link][2][:-2] + ":" + TOKEN[2:]
         for role, local, peer in (("client", mobile, SERVER), ("server", SERVER, mobile)):
-            current = endpoint_queries(out / f"{role}.log", offsets[role], len(ports),
+            current = endpoint_queries(probe_log(out, role), offsets[role], len(ports),
                                        identities.get(role), (strict, local, peer))
             identities.setdefault(role, set(current))
             with (out / "queries.jsonl").open("a") as journal:
@@ -795,7 +826,7 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             # still needs the live server-side capture before teardown.
             time.sleep(.25)
         check(paused=True)
-        log = (out / "client.log").read_text(errors="replace")
+        log = probe_log(out, "client").read_text(errors="replace")
         gap = max(map(int, re.findall(r"gap_us=(\d+)", log))) / 1e6
         timing = dict(switch_seconds=switches, max_echo_gap_seconds=gap)
         (out / "timing.json").write_text(json.dumps(timing))
@@ -1191,7 +1222,7 @@ def scenario(args, out, reference, cancel=None):
                              or schedule["case"] in conditions.QUEUED or schedule["case"] == soak.SEEDED):
                 queue = stack.enter_context(delivery.link(tmp, out, schedule["case"]))
             guests = [Guest(stack, role, args.kernel if role == "router" else endpoint, image, tmp, out,
-                            queue=queue)
+                            queue=queue, legacy=bool(reference and role != "router"))
                       for role, image in zip(ROLES, [args.images[0], *args.old_images] if reference else args.images)
                       if (args.mode not in ("smoke", "cancel") or role == "router")
                       and (args.mode not in NAMESPACE_MODES or role == "client")]
@@ -1256,7 +1287,7 @@ def scenario(args, out, reference, cancel=None):
                     result.setdefault("membership", {})[guest.role] = membership(log, guest.role, schedule)
             if guest.role != "router" and args.mode == "go-ilnpnet":
                 progress(f"{guest.role} public Go API")
-                check_ilnpnet(log, guest.role)
+                check_ilnpnet(probe_log(out, guest.role).read_text(), guest.role)
         if args.mode == "ipv6":
             progress("ordinary control captures")
             for dev, _, _ in LINKS:
@@ -1353,20 +1384,22 @@ def main():
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument("--mode", choices=modes)
     selection.add_argument("--scenario", type=Path)
+    selection.add_argument("--variant", help="one matrix entry, e.g. MOVE-001-go-4")
     parser.add_argument("--nonce", choices=["4", "12"])
     parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
-    if args.scenario:
+    if args.scenario or args.variant is not None:
         if args.nonce or "ILNP_DEV_KERNEL" not in os.environ:
-            parser.error("--scenario requires a development kernel and supplies its own nonce size")
+            parser.error("--scenario or --variant requires a development kernel and supplies its own nonce size")
         try:
-            args = scheduled_args(args, resolve_scenario(json.loads(args.scenario.read_text())))
+            plan = variant(args.variant) if args.variant is not None else json.loads(args.scenario.read_text())
+            args = scheduled_args(args, resolve_scenario(plan))
         except (ValueError, OSError) as error:
             parser.error(str(error))
     out = (args.artifacts or Path(tempfile.mkdtemp(prefix="handover-"))).resolve()
     if args.artifacts:
         out.mkdir(parents=True)
-    if (args.mode == "shared" or (args.scenario and args.schedule["case"] in GROUPS)) and os.getenv("ILNP_EXPECT_KUNIT") != "1":
+    if (args.mode == "shared" or (hasattr(args, "schedule") and args.schedule["case"] in GROUPS)) and os.getenv("ILNP_EXPECT_KUNIT") != "1":
         parser.error("session counts require test-handover-kunit")
     if args.mode in ("endurance", "seeded") and args.nonce:
         parser.error("endurance scenarios supply their own nonce size")

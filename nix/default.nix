@@ -131,6 +131,40 @@ let
     // upstream.checks
     // cross.checks;
 
+  suites = {
+    test-ilnp-contract = kvm true;
+    test-ilnp-wire = wire;
+    test-ilnp-unit = import ./microvms/unit.nix {
+      inherit pkgs mkGoCheck wire;
+    };
+    test-ilnp-locators = import ./microvms/locators.nix {
+      inherit pkgs wire;
+      lab = lab kunitKernel;
+    };
+    test-ilnp-sessions = import ./microvms/sessions.nix {
+      inherit pkgs wire handover;
+      lab = lab kunitKernel;
+    };
+    test-ilnp-delivery = import ./microvms/paths.nix {
+      queued = true;
+      inherit pkgs enabled handover;
+      trace = binaries.ilnp-trace;
+    };
+    test-ilnp-paths = import ./microvms/paths.nix {
+      inherit pkgs enabled handover;
+      trace = binaries.ilnp-trace;
+    };
+    test-ilnp-tcp = import ./microvms/tcp.nix {
+      inherit
+        pkgs
+        enabled
+        kunitKernel
+        handover
+        ;
+      lab = lab kunitKernel;
+    };
+  };
+
   mkApp = drv: {
     type = "app";
     program = lib.getExe drv;
@@ -140,33 +174,13 @@ in
   packages =
     binaries
     // cross.packages
+    // lib.optionalAttrs kvmLab suites
     // lib.optionalAttrs kvmLab {
       handover-stock = stock;
       handover-enabled = enabled;
       handover-disabled = disabled;
       handover-kunit = kunitKernel;
-      test-ilnp-wire = wire;
-      test-ilnp-unit = import ./microvms/unit.nix {
-        inherit pkgs mkGoCheck wire;
-      };
-      test-ilnp-locators = import ./microvms/locators.nix {
-        inherit pkgs wire;
-        lab = lab kunitKernel;
-      };
-      test-ilnp-sessions = import ./microvms/sessions.nix {
-        inherit pkgs wire handover;
-        lab = lab kunitKernel;
-      };
-      test-ilnp-delivery = import ./microvms/paths.nix {
-        queued = true;
-        inherit pkgs enabled handover;
-        trace = binaries.ilnp-trace;
-      };
-      test-ilnp-paths = import ./microvms/paths.nix {
-        inherit pkgs enabled handover;
-        trace = binaries.ilnp-trace;
-      };
-      test-ilnp-tcp = import ./microvms/tcp.nix {
+      test-ilnp-fast = import ./microvms/fast.nix {
         inherit
           pkgs
           enabled
@@ -174,9 +188,18 @@ in
           handover
           ;
         lab = lab kunitKernel;
+        trace = binaries.ilnp-trace;
+      };
+      test-ilnp-extended = import ./microvms/extended.nix {
+        inherit pkgs handover suites;
+        trace = binaries.ilnp-trace;
       };
       handover-kasan = debugBuilds.kasan.kernel;
       handover-kcsan = debugBuilds.kcsan.kernel;
+      test-ilnp-soak = import ./microvms/soak.nix {
+        inherit pkgs enabled handover;
+        trace = binaries.ilnp-trace;
+      };
       test-ilnp-debug = import ./microvms/debug.nix {
         inherit pkgs debugBuilds;
         trace = binaries.ilnp-trace;
@@ -187,7 +210,6 @@ in
       handover-reference = import ./kernel/reference.nix { inherit pkgs; };
       test-handover-vm = handover;
       test-handover-kvm = kvm false;
-      test-ilnp-contract = kvm true;
     }
     # The baselines unpack Linux trees, which need a case-sensitive file
     # system; nixpkgs marks PowerDNS broken on macOS.

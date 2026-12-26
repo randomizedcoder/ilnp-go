@@ -134,3 +134,55 @@ class SoakTest(unittest.TestCase):
                         result = soak.replay_chunks(path, plan, journal, wire)
                         self.assertEqual(result, dict(chunks=18, sha256=final["SHA256"]))
                         self.assertEqual([e for call in send.call_args_list for e in call.args[1]], journal)
+
+    def test_campaign_boundaries(self):
+        import soak_run
+
+        for description, failure, expected in [
+            ("full run", None, [1, 2, 3, 4]),
+            ("seeded lab failed", "seeded", [1, 2]),
+        ]:
+            with self.subTest(description=description, expected=expected), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                started = []
+
+                def invoke(args, check):
+                    mode = args[2]
+                    self.assertTrue(check)
+                    self.assertEqual(args, ["test-handover-vm", "--mode", mode, "--artifacts", root / mode])
+                    started.append(mode)
+                    if mode == failure:
+                        raise RuntimeError("stopped")
+
+                with (patch("soak_run.subprocess.run", side_effect=invoke),
+                      patch("soak_run.time.monotonic", side_effect=[1, 2, 3, 4])):
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, "stopped"):
+                            soak_run.run(root)
+                    else:
+                        soak_run.run(root)
+                self.assertEqual(started, ["endurance", "seeded", "cycles"][:min(len(expected), 3)])
+                self.assertEqual(json.loads((root / "timing.json").read_text()), expected)
+
+    def test_campaign_time(self):
+        from soak_report import BUDGET, check_times
+
+        intervals = [(2*i, 2*i+1) for i in range(34)]
+        for description, times, runs, expected in [
+            ("serial run", [0, 1, 65, 67], intervals, None),
+            ("exact four-hour limit", [0, 1, 65, BUDGET], intervals, None),
+            ("one millisecond over", [0, 1, 65, BUDGET+.001], intervals, "four-hour"),
+            ("missing stop", [0, 1, 65], intervals, "incomplete"),
+            ("missing last run", [0, 1, 65, 67], intervals[:-1], "incomplete"),
+            ("cycle outside campaign", [0, 1, 65, 66], intervals, "cycles"),
+            ("endurance outside campaign", [.01, 1, 65, 67], intervals, "endurance"),
+            ("seed before boot", [0, 3, 65, 67], intervals, "seeded"),
+            ("overlapping seeds", [0, 1, 65, 67], intervals[:2]+[(2.5, 5)]+intervals[3:], "seeded"),
+            ("clock runs backwards", [0, 1, 65, 67], intervals[:-1]+[(67, 66)], "cycles"),
+        ]:
+            with self.subTest(description=description, expected=expected or "pass"):
+                if expected:
+                    with self.assertRaisesRegex(ValueError, expected):
+                        check_times(times, runs)
+                else:
+                    check_times(times, runs)

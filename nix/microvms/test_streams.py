@@ -3,7 +3,9 @@
 import argparse
 import io
 import json
+import os
 import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,16 +17,96 @@ import tcp_report
 
 class GuestLogTest(unittest.TestCase):
     def setUp(self):
+        self.guest = self.boot("client", False)
+
+    def boot(self, role, legacy):
         # Emulate the guest's serial control channel with no requests.
-        with (patch("sys.argv", ["guest.py", "client"]), patch("os.open", return_value=7),
-              patch("tty.setraw"), patch("os.write", side_effect=lambda fd, data: len(data)),
+        with (patch("sys.argv", ["guest.py", role]), patch.object(Path, "exists", return_value=legacy),
+              patch("os.open", return_value=7) as opened, patch("tty.setraw") as raw,
+              patch("os.write", side_effect=lambda fd, data: len(data)),
               patch("os.fdopen", return_value=[])):
-            self.guest = runpy.run_path(str(Path(__file__).with_name("guest.py")))
+            guest = runpy.run_path(str(Path(__file__).with_name("guest.py")))
+            self.assertEqual(opened.call_args.args[0], "/dev/ttyS1" if legacy else "/dev/vport0p2")
+            self.assertEqual(raw.called, legacy)
+            return guest
+
+    def test_channels(self):
+        for role, legacy, expected in [
+            ("client", False, ["control", "probe"]),
+            ("server", False, ["control", "probe"]),
+            ("router", False, ["control"]),
+            ("client", True, []),
+            ("server", True, []),
+        ]:
+            with self.subTest(description=f"{role} reference={legacy}", expected=expected):
+                self.boot(role, legacy)
+                args = runner.console_devices(role, "/out", legacy)
+                self.assertEqual(args[:2], ["-serial", f"file:/out/{role}.log"])
+                self.assertEqual("stdio" in args, legacy)
+                self.assertEqual([arg.split("name=ilnp-")[1] for arg in args if arg.startswith("virtserialport,")],
+                                 expected)
+                if not legacy:
+                    self.assertIn("virtserialport,chardev=control,nr=2,name=ilnp-control", args)
+                if "probe" in expected:
+                    self.assertIn("virtserialport,chardev=probe,nr=1,name=ilnp-probe", args)
+
+    def test_debug_console(self):
+        for role, legacy, kind, headless in [
+            ("client", False, "kcsan", True),
+            ("server", False, "kasan", True),
+            ("router", False, "kcsan", False),
+            ("client", True, "kasan", False),
+            ("client", False, "", False),
+        ]:
+            with (self.subTest(description=f"{role} {kind} reference={legacy}", expected=headless),
+                  patch.dict(os.environ, ILNP_DEBUG_KERNEL=kind)):
+                args = runner.console_devices(role, "/out", legacy)
+                self.assertEqual("pc,i8042=off" in args, headless)
+                self.assertEqual("-machine" in args, headless)
 
     def test_one_write_per_command(self):
         with patch("subprocess.check_output"), patch("sys.stdout") as console:
             self.guest["run"]("ip", "-6", "-o", "addr", "show", "dev", "c1", "scope", "global")
             console.write.assert_called_once_with("+ ip -6 -o addr show dev c1 scope global\n")
+
+    def test_private_router_addresses(self):
+        command = self.guest["command"]
+        for role, name, skip in [
+            ("router", "r0", True), ("router", "r3", True), ("router", "rs", False),
+            ("client", "c0", False), ("client", "c1", False), ("server", "s0", False),
+        ]:
+            with (self.subTest(description=f"configure {role}/{name}", expected="router shortcut" if skip else "normal DAD"),
+                  patch.dict(command.__globals__, role=role, ip=Mock(), run=Mock()),
+                  patch.object(Path, "glob", return_value=[Path("/sys/class/net/eth0/address")]),
+                  patch.object(Path, "read_text", return_value="mac"),
+                  patch.object(Path, "exists", return_value=False),
+                  patch.object(Path, "write_text", autospec=True) as writes):
+                command("setup", [name, "mac"])
+                expected = [call(Path("/proc/sys/net/ipv6/conf/all/forwarding"), str(int(role == "router")))]
+                if skip:
+                    expected.append(call(Path("/proc/sys/net/ipv6/conf", name, "dad_transmits"), "0"))
+                self.assertEqual(writes.call_args_list, expected)
+
+    def test_probe_destination(self):
+        command = self.guest["command"]
+        for op, probe, description, pipe in [
+            ("strict", "/ilnp-probe", "synchronous Go queries under load", False),
+            ("ilnpnet", "/ilnp-probe", "public API uses same serial channel", False),
+            ("strict", "/ilnp_tcp", "reassemble split libc writes", True),
+        ]:
+            output = Mock()
+            with (self.subTest(description=description, expected="pipe" if pipe else "direct"),
+                  patch.dict(command.__globals__, streams={}),
+                  patch.object(Path, "write_text"), patch("os.open", return_value=8) as opened,
+                  patch("tty.setraw"), patch("os.fdopen", return_value=output),
+                  patch("subprocess.Popen") as start, patch("threading.Thread") as thread):
+                start.return_value.stderr = Mock() if pipe else None
+                for port in (9002, 9003):
+                    command(op, "server", "4", probe, port)
+                    self.assertEqual(start.call_args.kwargs["stderr"], subprocess.PIPE if pipe else output)
+                opened.assert_called_once()
+                self.assertEqual(opened.call_args.args[0], "/dev/vport0p1")
+                self.assertEqual(thread.call_count, 2 if pipe else 0)
 
     def test_private_probe_output(self):
         # Reproduce a second probe reporting its digest after the first
@@ -36,12 +118,14 @@ class GuestLogTest(unittest.TestCase):
         class SplitQuery(io.BytesIO):
             def read1(self, size):
                 if self.tell() == 128:
-                    forward(io.StringIO(digest))
+                    forward(io.StringIO(digest), output)
                 return super().read1(128)
 
+        output = Mock()
         with patch("sys.stdout") as console:
-            forward(io.TextIOWrapper(SplitQuery(query.encode())))
-            self.assertEqual(console.write.call_args_list, [call(digest), call(query)])
+            forward(io.TextIOWrapper(SplitQuery(query.encode())), output)
+            self.assertEqual(output.write.call_args_list, [call(digest), call(query)])
+            console.write.assert_not_called()
 
 
 class StreamTest(unittest.TestCase):

@@ -1,7 +1,8 @@
 """Offline reconciliation of T11 captures, guest transcripts and schedules."""
+import argparse
+import hashlib
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import cycles
@@ -9,7 +10,46 @@ import soak
 from contract import records
 from runner import SERVER, check_schedule, go_cookies, resolve_scenario
 from sessions import read, result
+from soak_run import BUDGET, MODES, run
 from wire import plan_rows
+
+
+def check_times(times, intervals):
+    if (len(times) != len(MODES) + 1 or not 0 < times[-1] - times[0] <= BUDGET
+            or len(intervals) != 34):
+        raise ValueError("incomplete campaign or four-hour limit exceeded")
+    groups = ([intervals[0]], intervals[1:-1], [intervals[-1]])
+    for mode, group, lower, upper in zip(MODES, groups, times[:-1], times[1:], strict=True):
+        for start, end in group:
+            if not lower <= start < end <= upper:
+                raise ValueError(f"overlapping or misplaced transcript in {mode}")
+            lower = end
+
+
+def manifest(out):
+    files = [out / name for name in ("plan.md", "enabled.config", "kernel.sha256", "timing.json",
+                                      "variants.json", "ilnp-trace")]
+    files.extend(sorted((out / "series").iterdir()))
+    files.extend(sorted(out.rglob("result.json")))
+    lines = []
+    for path in files:
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        lines.append(f"{digest}  {path.relative_to(out)}\n")
+    return "".join(lines)
+
+
+def check_campaign(out):
+    paths = [out / "endurance", *(out / "seeded" / f"seed-{i:02}" for i in range(32)), out / "cycles"]
+    if set((out / "seeded").iterdir()) != set(paths[1:-1]):
+        raise ValueError("expected exactly 32 seed directories")
+    intervals = []
+    for path in paths:
+        entries = records(path / "client.jsonl")
+        intervals.append((entries[0][0], entries[-1][0]))
+    check_times(read(out / "timing.json"), intervals)
+    if read(paths[0] / "result.json")["kernel"] != (out / "kernel.sha256").read_text().split()[1]:
+        raise ValueError("unexpected endurance kernel")
 
 
 def sockets(path, plan, positions):
@@ -26,7 +66,8 @@ def sockets(path, plan, positions):
             if (len(cookies) != len(plan["ports"]) or any(int(c) <= 0 for c in cookies)
                     or row != dict(role=role, link=link, barrier=barrier, sockets=expected)):
                 raise ValueError(f"socket changed at {role} barrier {barrier}")
-    return {role: go_cookies(path, role, plan["ports"], identities) for role in identities}
+    return {role: {str(port): cookie for port, cookie in go_cookies(path, role, plan["ports"], identities).items()}
+            for role in identities}
 
 
 def replay(path, trace="ilnp-trace", kernel=None):
@@ -63,7 +104,9 @@ def replay(path, trace="ilnp-trace", kernel=None):
 
 
 def report(out, trace="ilnp-trace"):
-    document = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
+    document = out / "plan.md"
+    if not document.exists():
+        document = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
     rows = plan_rows(document.read_text(), ("| SOAK-001 ", "| SOAK-002/", "| SOAK-003 "), 34)
     kernel = read(out / "endurance/result.json")["kernel"]
     seen = set()
@@ -89,8 +132,29 @@ def report(out, trace="ilnp-trace"):
 
 
 if __name__ == "__main__":
-    root = Path(sys.argv[1])
-    if (root / "scenario.json").exists():
-        print(json.dumps(replay(root)))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--run", action="store_true")
+    action.add_argument("--package", action="store_true")
+    action.add_argument("--verify", action="store_true")
+    args = parser.parse_args()
+    root = args.out.resolve()
+    trace = root / "ilnp-trace" if args.run or args.package or args.verify else "ilnp-trace"
+    if args.run:
+        run(root)
+    if args.run or args.package or args.verify:
+        check_campaign(root)
+    if args.verify:
+        if manifest(root) != (root / "SHA256SUMS").read_text():
+            raise ValueError("incomplete or changed soak manifest")
+        subprocess.run(["sha256sum", "--check", "--quiet", "kernel.sha256"], cwd=root, check=True)
+        if report(root, trace) != read(root / "variants.json"):
+            raise ValueError("saved soak report differs from replay")
+        print("Verified all 34 soak variants")
+    elif (root / "scenario.json").exists():
+        print(json.dumps(replay(root, trace)))
     else:
-        (root / "variants.json").write_text(json.dumps(report(root), indent=2) + "\n")
+        (root / "variants.json").write_text(json.dumps(report(root, trace), indent=2) + "\n")
+        if args.run or args.package:
+            (root / "SHA256SUMS").write_text(manifest(root))

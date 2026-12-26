@@ -8,6 +8,7 @@
   contract ? false,
 }:
 let
+  inherit (import ./matrix.nix { inherit pkgs handover; }) mode;
   variants = { inherit stock enabled disabled; };
   metadata = pkgs.writeText "ilnp-build.json" (
     builtins.toJSON {
@@ -20,10 +21,10 @@ let
   );
 in
 pkgs.runCommand (if contract then "ilnp-contract-kvm" else "ilnp-handover-kvm")
-  {
+  (pkgs.lib.optionalAttrs (!contract) {
     requiredSystemFeatures = [ "kvm" ];
     nativeBuildInputs = [ handover ];
-  }
+  })
   ''
     mkdir -p "$out"
     cp ${metadata} "$out/build.json"
@@ -39,18 +40,20 @@ pkgs.runCommand (if contract then "ilnp-contract-kvm" else "ilnp-handover-kvm")
     for variant in disabled enabled; do
       sed '/CONFIG_IPV6_ILNP/d' "$out/$variant.config" | diff -u "$out/stock.config" -
     done
-    test-handover-vm --mode ipv6 --artifacts "$out/ipv6"
     ${
       if contract then
         ''
           cp ${../../docs/linux-ilnp-testing-implementation-plan.md} "$out/plan.md"
-          for mode in abi disabled strict-errors c-handover; do
-            test-handover-vm --mode "$mode" --nonce 12 --artifacts "$out/$mode"
-          done
+          cp -r ${mode "ipv6" null} "$out/ipv6"
+          cp -r ${mode "abi" null} "$out/abi"
+          cp -r ${mode "disabled" null} "$out/disabled"
+          cp -r ${mode "strict-errors" "12"} "$out/strict-errors"
+          cp -r ${mode "c-handover" "12"} "$out/c-handover"
           ${pkgs.python3}/bin/python3 ${./.}/contract.py "$out"
         ''
       else
         ''
+          test-handover-vm --mode ipv6 --artifacts "$out/ipv6"
           test-handover-vm --mode ilnp --artifacts "$out/ilnp"
         ''
     }

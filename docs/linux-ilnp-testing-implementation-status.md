@@ -1,12 +1,17 @@
 # Linux ILNPv6 testing implementation status
 
-**34 of 39 tasks complete · 12 of 14 phases complete · 336 of 336 variants verified**
+**36 of 39 tasks complete · 13 of 14 phases complete · 336 of 336 variants verified**
 
 All 336 variants have passed across development builds. The
-[debug kernels](#debug-kernel-evidence) passed the last 16 P2 cases
-with both nonce sizes. The [unit target](#unit-target-evidence)
-now checks 77 Go results and both KUnit logs. Packaging the extended
-and endurance targets and accepting a single candidate remain open.
+[extended suite](#extended-target-evidence) covers 286 P0 and P1
+variants, including 77 Go results and both KUnit logs. The
+[34-case soak](#packaged-soak-evidence) took 21 minutes 25 seconds,
+down from 35 minutes 9 seconds. All 16 [debug variants](#debug-kernel-evidence)
+passed in 6 minutes 19 seconds. The [fast subset](#development-test-timings)
+took about 90 seconds with prebuilt images.
+
+Use one build job for timing. A two-job repeat hit an echo timeout
+during MOVE-004 (F018). Acceptance on a single candidate remains open.
 
 The last eight
 [link condition runs](#link-condition-evidence) kept the original sockets
@@ -115,7 +120,7 @@ is historical evidence. See the [testing design](linux-ilnp-testing-design.md) a
 | Variant implementation verified / passed / failed / inconclusive / skipped | 336 / 336 / 0 / 0 / 0 |
 | Required P0 and P1 variants awaiting results | 0 |
 | Scheduled P2 variants awaiting results | 0 |
-| Open findings | 1 lab timing issue under concurrent load (F008) |
+| Open findings | 3 including concurrent lab timing (F008), a PS/2 driver race (F017) and a handover timeout (F018) |
 
 ### Coverage by test class
 
@@ -151,7 +156,7 @@ T07 and T10 passed their exit checks on D16. T06 passed on D21, T09 on D25 and T
 | [T09 Controlled changes and recovery](linux-ilnp-testing-implementation-plan.md#t09-controlled-changes-and-recovery) | [3/3](#t09-register) | 20/20 | Complete |
 | [T10 Ordinary IPv6 and Go clients](linux-ilnp-testing-implementation-plan.md#t10-ordinary-ipv6-and-go-clients) | [2/2](#t10-register) | 17/17 | Complete |
 | [T11 Endurance and debug kernels](linux-ilnp-testing-implementation-plan.md#t11-endurance-and-debug-kernels) | [3/3](#t11-register) | 50/50 | Complete |
-| [T12 Nix packaging](linux-ilnp-testing-implementation-plan.md#t12-nix-packaging) | [0/2](#t12-register) | — | In progress |
+| [T12 Nix packaging](linux-ilnp-testing-implementation-plan.md#t12-nix-packaging) | [2/2](#t12-register) | — | Complete |
 | [T13 Acceptance and follow-up](linux-ilnp-testing-implementation-plan.md#t13-acceptance-and-follow-up) | [0/3](#t13-register) | — | Not started |
 
 ## Updating this record
@@ -215,6 +220,13 @@ T07 and T10 passed their exit checks on D16. T06 passed on D21, T09 on D25 and T
 | D27 | D26 plus [incremental verification](../internal/ilnpwire/chunks.go) and [endurance schedules](../nix/microvms/soak.py) | Same as D20 | Same as D09 | Same toolchain as B01 | Direct development runs on D26 guest images, then final Nix replay and fresh guests for the saved schedule |
 | D28 | D27 plus [debug builds and replay](../nix/microvms/debug_report.py) | Same as D20 | Same as D09 | Same toolchain as B01 | KASAN and KCSAN separately, each with lockdep and KUnit |
 | D29 | D28 plus [the unit target](../nix/microvms/unit.nix) | Same as D20 | Same as D09 | Same toolchain as B01 | Combine the T02 wire build with Go client and trace results |
+| D30 | `423c415dd785` plus the [soak package](../nix/microvms/soak.nix) and [extended package](../nix/microvms/extended.nix) | Same as D20 | Same as D09 | Same toolchain as B01 | T12 development builds, one KVM job at a time |
+| D31 | `5f4b1c4b9332` plus the [fast target](../nix/microvms/fast.nix), per-case Nix builds and dedicated probe port | Same as D20 | Same as D09 | Same toolchain as B01 | First timing comparison, both C and Go records forwarded by threads |
+| D32 | D31 with synchronous Go diagnostics on ttyS2 | Same as D20 | Same as D09 | Same toolchain as B01 | [Separate probe and console logs](../nix/microvms/guest.py), C record assembly retained |
+| D33 | D32 with a [virtio serial port](../nix/microvms/runner.py) for probe writes | Same as D20 | Same as D09 | Same toolchain as B01 | Five handovers passed. Separate guest module paths broke TCP-006 startup |
+| D34 | D33 with [both guest modules in one directory](../nix/microvms/handover.nix) | Same as D20 | Same as D09 | Same toolchain as B01 | Development timing runs with prebuilt kernels |
+| D35 | D34 with a [virtio control port](../nix/microvms/runner.py) for modern guests | Same as D20 | Same as D09 | Same toolchain as B01 | Reference endpoints keep ttyS1 |
+| D36 | D35 with the emulated PS/2 controller removed from debug endpoints | Same as D20 | Same as D09 | Same toolchain as B01 | Non-debug guests retain their usual device lists |
 
 The ordered patch hashes for B01 through D02 (first nine entries of the
 [current manifest](../upstream/patches/linux/SHA256SUMS)) have
@@ -262,12 +274,12 @@ with L11 on the same revisions.
 
 | Target | Required result | State | Run ID |
 |---|---|---|---|
-| `test-ilnp-unit` | All selected Go rows and TAP names pass with no skips | Pass on development build | W04 |
-| `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Pass on development build | S13 |
-| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K11 |
-| `test-ilnp-extended` | Every required flow and scheduled event accounted for, clean teardown | Not run | — |
-| `test-ilnp-soak` | 100 continuous moves, 32 schedules, 100 clean cycles within four hours | Not run | — |
-| `test-ilnp-debug` | All required KUnit, stress, C handover and SOAK-004 cases pass without diagnostics | Pass on development build | E06 |
+| `test-ilnp-unit` | All selected Go rows and TAP names pass with no skips | Pass on development build | W04, X07 |
+| `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Pass on development build | S13, X07 |
+| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K11, K12 |
+| `test-ilnp-extended` | Every required flow and scheduled event accounted for, clean teardown | Pass on development build | X01, X07 |
+| `test-ilnp-soak` | 100 continuous moves, 32 schedules, 100 clean cycles within four hours | Pass on development build | E08, E11 |
+| `test-ilnp-debug` | All required KUnit, stress, C handover and SOAK-004 cases pass without diagnostics | Pass on development build | E06, E13 |
 
 ## Findings and regressions
 
@@ -290,6 +302,11 @@ original run even after resolution. Reopen on recurrence.
 | F011 | Medium, harness, fixed | D20 MULTI-004/16, 12 B | Verify the overlap update with every echo accounted for | Live comparison timed out with a packet in transit. Closed captures matched across links but contained unfinished echoes | N04, 16 ports from 9002 | Drain all clients before comparing captures and release them afterwards | N05, all six scaled runs plus the 16-flow repeat |
 | F012 | Medium, verifier, fixed | Intermediate D21 MTU-004/1281, 12 B | Verify timestamped segments including retransmissions | Rejected the last reverse segment on A with a timestamp and a duplicate SACK | One 4096-byte block, repeated final segment | Accept a timestamp followed by one to three aligned SACK blocks with exact lengths | [Option table](../internal/ilnpwire/controls_test.go), 39-packet prefix replay and N05 |
 | F013 | Medium, harness, fixed | Initial D23 calibration, 4 and 12 B | Only the marked request is lost | The server stopped before the final TCP ACK arrived. The queue reported connection refused | Q01, pause immediately after the last marker | [Keep the server capture open for 250 ms after pausing](../nix/microvms/runner.py) | Q02 and Q03, exactly one missing packet each at both sizes |
+| F014 | Medium, harness, fixed | D30 KASAN MOVE-008, 4 B | Complete peer address in every socket query | Kernel messages interrupted frame 89 after `peer=2001:`. The live check treated the fragment as a separate address | E09, client.log during the cut | Separate probe records from kernel console output and preserve every query | E10 and E13, both KASAN sizes |
+| F015 | Medium, harness, fixed | D31 MULTI-004/16, both sizes | Current socket queries at each marker barrier | Probe readers still forwarded old queries after the kernel committed the new address | X02, concurrent 16-stream labs | Write Go records directly to a private virtio port. Retain the pipe for split C writes | H23, X04 and [probe destination tests](../nix/microvms/test_streams.py) |
+| F016 | Medium, harness, fixed | D34 KCSAN MOVE-008, both sizes | No FIN during final verification | The server read deadline expired while the controller collected three kernel logs over UART | E10, after the last echo | Move guest commands and log collection to a separate virtio port | E13 and [control channel tests](../nix/microvms/test_streams.py) |
+| F017 | Medium, outside ILNP, open | D34 and D35 KCSAN boots | No kernel diagnostics | KCSAN reported a PS/2 driver race in `ps2_do_sendbyte / ps2_interrupt` during boot | E10 and E12, records 390 and 388 | Omit the unused device on debug endpoints and retain all diagnostic checks | [Debug kernel evidence](#debug-kernel-evidence) |
+| F018 | High, handover, open | D35 MOVE-004-go-12 | Echo on link 3 before withdrawing link 2 | Client timed out after frame 148. Server saw frame 149, then sent and retransmitted its echo on link 2 | X05, two jobs, seed 17 | Preserve both router captures and retry the same case in isolation | [Extended target evidence](#extended-target-evidence) |
 
 ## Execution history
 
@@ -395,6 +412,28 @@ Record actual results per layer in the linked artifact.
 | E06 · 2026-12-26 | D28 | T11-T03 | `test-ilnp-debug` with an output link | 16 variants, 4 C controls, 28 endpoint boots and 12 stock router boots. All passed | [Kernel logs and recovery](#debug-kernel-evidence) |
 | W04 · 2026-12-26 | D29 | T12-T01 | `test-ilnp-unit` | 77 Go results and 125 KUnit names on each endpoint. 170 distinct plan rows | [Unit report](#unit-target-evidence) |
 | H21 · 2026-12-26 | D28, D29 | T11-T03, T12-T02 | 100 host tests, targeted Go tests, Nix format, Statix, deadnix and replay | Both reports reproduced twice. Rejected 26 altered debug copies and four incomplete Go logs. Eight archived link conditions and 34 endurance cases replayed | [Debug tests](../nix/microvms/test_debug.py), [unit report tests](../nix/microvms/test_unit_report.py) |
+| E07 · 2026-12-26 | D30 development | T12-T02 | Initial `test-ilnp-soak` | Inconclusive. Stopped after 12 moves when archived replay exposed an integer versus string port key mismatch | [Replay correction](#packaged-soak-evidence) |
+| E08 · 2026-12-26 | D30 | T12-T01, T12-T02 | `test-ilnp-soak`, fresh guests | All 34 variants passed in 2109.174 s. Read-only replay passed, seven altered copies rejected | [Packaged soak evidence](#packaged-soak-evidence) |
+| X01 · 2026-12-26 | D30 | T12-T01, T12-T02 | `test-ilnp-extended`, one build job | 286 variants passed. Repeated replay matched byte for byte and rejected 14 modified copies | [Extended target evidence](#extended-target-evidence) |
+| E09 · 2026-12-26 | D30 | T12-T02 | Serial `test-ilnp-debug` repeat | Inconclusive. The KASAN client log split a peer address. KCSAN and the subsequent L11 run did not start | F014, `kasan/MOVE-008-4/client.log` |
+| H22 · 2026-12-26 | D31 | T12 | Five live fast scenarios, offline replay and report rebuild | All passed. Nine truncated copies rejected. Rebuilding the report reused all five runs | [Development test timings](#development-test-timings) |
+| X02 · 2026-12-26 | D31 | T12 | First two-job extended comparison | Stopped after both 16-stream runs returned stale client queries. The two endpoint logs and the marker barriers are separate data sources | F015, MULTI-004/16 |
+| H23 · 2026-12-26 | D32 | T12 | Isolated MULTI-004/16 retries | Passed both nonce sizes. Echo gaps peaked at 2.084104 and 0.729573 s | F015 |
+| X03 · 2026-12-26 | D33 | T12 | Fast and extended targets | Fast passed. TCP-006 stopped before traffic because Python resolved the guest script outside the directory containing stress.py | [Guest module layout](../nix/microvms/handover.nix) |
+| H24 · 2026-12-26 | D34 | T12 | Fast build and offline replay | Six flows, 225 markers and 22 exchanges. Rejected nine damaged copies | [Development test timings](#development-test-timings) |
+| H25 · 2026-12-26 | D34 | T12 | Ordinary flake checks and all-system evaluation | All 23 x86_64 Linux checks passed, including 114 runner tests. Evaluated both ARM platforms without builds | [Host checks](../nix/README.md#checks) |
+| X04 · 2026-12-26 | D34 | T12 | Two-job extended run after H24 | All 286 variants passed. The combined report matched on replay. Rejected 14 altered copies | [Extended target evidence](#extended-target-evidence) |
+| E10 · 2026-12-26 | D34 | T12 | Serial debug repeat | Failed both KCSAN MOVE-008 traces after the last echo and one KCSAN stress boot. KASAN MOVE-008 passed at both sizes | F016, F017 |
+| E11 · 2026-12-26 | D35 | T12 | Serial soak and replay | All 34 cases passed in 1284.850 s. Seven modified copies rejected | [Packaged soak evidence](#packaged-soak-evidence) |
+| K12 · 2026-12-26 | D35 | L11 | `test-handover-kvm` and independent replay | Nine checks passed in the regression suite. All five strict traces matched both recorded verdicts | [Development test timings](#development-test-timings) |
+| H26 · 2026-12-26 | D35 | T12 | Fast, host and offline verification | Five runs in 91.135 s with prebuilt images. Offline replay took 0.30 s and rejected nine damaged copies. 115 host tests passed | [Development test timings](#development-test-timings) |
+| E12 · 2026-12-26 | D35 | T12 | Debug repeat using virtio control | The server deadline held. KCSAN reported the PS/2 race during the 12-byte MOVE-008 boot and failed the run | F017 |
+| X05 · 2026-12-26 | D35 | T12 | Extended with two jobs | One of 73 fresh labs failed. The client timed out on the third move before delayed reuse | F018 |
+| H27 · 2026-12-26 | D36 | T12 | Ordinary flake checks and all-system evaluation | All 23 checks passed, including 116 runner tests. All three systems evaluated | [Channel and device tables](../nix/microvms/test_streams.py) |
+| E13 · 2026-12-26 | D36 | T12 | Serial debug run and offline replay | All 16 variants passed. Verified all 40 kernel logs and rejected 26 altered copies | [Debug kernel evidence](#debug-kernel-evidence) |
+| X06 · 2026-12-26 | D35 | T12 | Isolated retry of X05 | Rebuilt one lab and two reports in 77.795 s. All 286 variants passed and replay matched | F018 remains open |
+| H28 · 2026-12-26 | D36 | T12 | Serial fast run and replay | Five fresh runs in 95.798 s. Replay took 0.29 s and rejected nine damaged copies | [Development test timings](#development-test-timings) |
+| X07 · 2026-12-26 | D36 | T12 | Serial extended run after H28 | All 286 variants passed in 1124.747 s. Replayed 78 runs and rejected 14 modified copies | [Extended target evidence](#extended-target-evidence) |
 
 K02 output is `/nix/store/vj4mav02pya1k4a311bgcwccxcrpm2bf-ilnp-handover-kvm`.
 The kernel and config hashes matched B01. The same manifest procedure
@@ -927,7 +966,236 @@ nanosecond below the minimum. Replay rejected each change separately.
 | Trace verifier | `/nix/store/h1zknqqlfls584m42mj1js017fy0iqan-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
 | `delivery.json` | `e9d28c7e10148071ed54c58b5bb4affe73c9d2fe5585316ee5f8e38748c72135` |
 
+### Development test timings
+
+Measured on the development host with one Nix job and prebuilt kernels.
+The fast, extended and debug runs also used prebuilt guest images.
+Each row includes Nix startup and report generation. Replay reads
+the saved results without starting guests.
+
+| Target | Run | Build time | Offline replay | Live work |
+|---|---|---:|---:|---|
+| [Fast](../nix/README.md#fast-handovers) | H28 | 1m36s | 0.29 s | Five fresh handovers |
+| [Extended](#extended-target-evidence) | X07 | 18m45s | 1.19 s | 73 more labs plus the five H28 results |
+| [Debug](#debug-kernel-evidence) | E13 | 6m19s | 0.57 s | 16 variants and four C controls |
+| [Soak](#packaged-soak-evidence) | E11 | 21m58s | 1.44 s | 21m25s in the live campaign, including guest startup and teardown |
+
+Running fast followed by extended took 20m21s for all 78 labs.
+For a change to a report, start with offline replay. To reproduce
+a timing failure, [run that variant in fresh guests](../nix/README.md#fast-handovers).
+
+H22 ran [the fast target](../nix/README.md#fast-handovers) with
+`--max-jobs 1` and prebuilt guest images. The five labs took 107.086 s
+including Nix startup, guest boot, teardown and report generation.
+Replay took 0.45 s. A report-only change rebuilt two derivations in
+12.865 s with no guest boots and a byte-identical report. Truncating
+each of the five results, the kernel manifest, a capture, the recovery
+queue or a probe log in separate copies caused replay to fail.
+
+For the same five scenarios in X01 and H22, time from starting
+advertisements to address readiness fell from 76.9 to 55.4 s across
+16 activations. Median readiness went from 5.24 to 3.34 s. All 16 H22
+captures show one solicitation before the first advertisement.
+The router skips duplicate address detection for its own fixed access
+interfaces. The client still waits for a usable address. MOVE-010
+retains the two-second tentative interval and checks for premature
+locator updates.
+
+H24 repeated the five runs in 132.980 s, including rebuilding the client
+and server images. The combined client transcripts spanned 76.0 s,
+down from 97.5 s in X01. The same 16 readiness intervals totaled
+53.5 s, with a median of 3.17 s and one solicitation per activation.
+The longest echo gap was 0.311 s. Offline verification took 0.42 s.
+The [replay command](../nix/README.md#fast-handovers) reproduced
+`fast.json` byte for byte.
+
+| H24 evidence | Location or SHA-256 |
+|---|---|
+| Output | `/nix/store/wz70c7pgmdcm4rkls3cy7bxv53dx7lv8-ilnp-fast` |
+| `fast.json` | `904f38edc96ce679e8cb9faf24aaa123f00158394a111903beba727c9d082538` |
+
+H26 used prebuilt guest images and a second virtio port for commands.
+It ran all five labs in 91.135 s with one job. The 225 markers and
+22 exchanges matched H24. The five client transcripts spanned 70.8 s
+and replay of the six flows took 0.30 s.
+
+H28 repeated those five labs in 95.798 s. The six flows delivered
+225 markers with a maximum gap of 0.101388 s. Address readiness
+totaled 55.9 s across 16 activations. Replay matched in 0.29 s.
+
+K12 took 165.811 s with one build job. On stock IPv6, the original
+stream timed out after the cut and a new probe worked on each link.
+All five strict replays matched the recorded verdicts. The TCP and
+UDP markers agreed on both the access and fixed segments.
+
+| K12 evidence | Location or SHA-256 |
+|---|---|
+| Output | `/nix/store/ljz50w3blhcpmkxiqp05acdbqngz6mq6-ilnp-handover-kvm` |
+| Sorted 35-capture manifest | `ea5479135b1c10b811d81f9985457ff22c1b6a55951bed2181bc915459976346` |
+
+### Extended target evidence
+
+X01 combined [eight suites and two Go controls](../nix/README.md#extended-tests)
+across 78 guest runs. The 185 P0 and 101 P1 variants required 319
+observations across Go (77), KUnit (121), C (31), namespaces (26) and
+KVM (64). Each of the 33 variants with two layers passed both.
+Replay checked 1,654 artifact hashes and 68 strict traces with 124
+flows, 3,245 marked echoes and 202 exchanges. The plan, patch manifest
+and enabled kernel matched E08.
+
+Replaying the saved output took 2.5 seconds on this host. Removing one
+case from each suite in turn failed verification. Six further copies
+changed the kernel hash, config, patch list, plan or one of the two Go
+control transcripts. All six failed.
+
+| X01 evidence | Location or SHA-256 |
+|---|---|
+| Output | `/nix/store/inz6x0rz1yhyj66ksp9lzkpfnl7mma2m-ilnp-extended-kvm` |
+| `extended.json` | `00d66042e1ec97d4c870e4a5b0b4667e094101c4efc83bd061dbca20f7355282` |
+
+X04 ran with `--max-jobs 2` and the same prebuilt kernels as H24.
+It reused all five H24 results byte for byte and ran 73 more labs in
+692.173 s including report generation. The 78 guest transcript spans
+totaled 1087.0 s, down from 1336.9 s in X01. This sum counts concurrent
+labs separately and excludes time outside the transcripts. The longest
+recorded echo gap was 1.137214 s. Both 16-stream cases passed with
+direct writes to the probe port. The maximum gaps were 0.407814 s
+with 4-byte nonces and 0.762706 s with 12-byte nonces.
+
+Replay took 5.05 s and checked 1,801 artifact hashes. All 68 strict
+traces passed with the same counts of flows, markers and exchanges as
+X01. The same 14 changes to copies of the output each failed verification.
+
+| X04 evidence | Location or SHA-256 |
+|---|---|
+| Output | `/nix/store/z0v1scsh1y3yq0d9l9hg6nna3vy7rscv-ilnp-extended-kvm` |
+| `extended.json` | `63cbe0e1258c37e390cea4012a90c549e6e054f1d4efb69889c04d561e76e03f` |
+
+X05 stopped at `r3 markers and endpoint queries` in MOVE-004-go-12.
+The last client query was frame 148 on link 2. The server received
+frame 149 and sent its echo on link 2 after the Locator Update ACK.
+The fixed-segment and link 2 captures both show the echo and its
+retransmissions. The client timed out and sent a FIN over link 3.
+The cause remains open. The original failed `result.json` has SHA-256
+`fec255e7f77c44bd02958b89aab5a108684370a92f3cd049aa03b2fd0ec38d44`.
+Copy failed output before retrying. Nix reuses the same output path.
+To repeat the schedule in fresh guests, run
+`nix run path:.#test-handover-vm -- --variant MOVE-004-go-12`.
+
+X06 rebuilt the same extended derivation with `--max-jobs 1`. Nix
+reused the other 77 labs. The fresh MOVE-004-go-12 run delivered 55
+marked echoes through four moves. The longest gap was 0.101121 s.
+The lab, path report and combined report took 77.795 s together.
+All 286 cases passed and offline replay matched `extended.json`.
+This result includes cached observations from X05.
+
+X07 ran with one job after H28 and passed all 286 variants. The five
+H28 results matched byte for byte. Both MOVE-004 cases passed with
+all 55 markers and maximum gaps of 0.101117 s and 0.101537 s.
+Across all 78 runs the transcript spans totaled 986.8 s, down from
+1336.9 s in X01. The largest recorded echo gap was 1.020622 s.
+Replay checked 1,801 artifact hashes and the same 68 strict traces,
+124 flows, 3,245 markers and 202 exchanges as X01. It rejected the same
+14 altered copies. The plan, patch series and enabled image matched E11.
+
+| H28 and X07 evidence | Location or SHA-256 |
+|---|---|
+| Fast output | `/nix/store/8izx2mb0lrz5kbpf804ifcs9sxy89gb5-ilnp-fast` |
+| `fast.json` | `770fdf4e65557f895d695bddc1d8c89a21282582d104bb299c762b7baaf2357f` |
+| Extended output | `/nix/store/6lacjayhpgh7phnvnlxi7x4lcslmsck0-ilnp-extended-kvm` |
+| `extended.json` | `3d5bb9d6421f3b068088dc3607024cfe4be323dc6c0138f1d95b2a5298cbde07` |
+
+### Packaged soak evidence
+
+E07 stopped during the first route. The live socket map used integer
+port keys and JSON decoded them as strings. The [report](../nix/microvms/soak_report.py)
+now emits string keys before comparison. The [round-trip test](../nix/microvms/test_extended.py)
+checks that saving and reloading keeps the map unchanged. All 34 archived
+cases matched after the change.
+
+E08 restarted from move one with the [packaged command](../nix/README.md#endurance-and-seeded-handovers).
+The three modes took 810.471, 1288.219 and 10.483 seconds including guest
+startup and teardown. Replay checked their order against the serial
+transcripts, 62 manifest entries and 827 per-run artifact hashes.
+
+Across 261 link activations, the interval from the router's `advertise`
+reply to the client's `ready` reply totaled 717.1 seconds for SOAK-001
+and 831.5 seconds for SOAK-002. Together these intervals accounted for
+73% of E08. On 78 activations the capture showed two router solicitations
+before the first advertisement. The median interval from the first
+solicitation to that advertisement was about 3.9 seconds in each mode.
+These intervals include real network setup. Only a live comparison can
+establish how much time a change to router startup saves. Offline
+verification of all 34 saved variants took 5.0 seconds on this host.
+
+| Run | Flows | Moves | Marked echoes | LU/ACK pairs | Checkpoints | Longest move | Maximum echo gap |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SOAK-001 | 1 | 100 | 1,110 | 200 | 402 | 8.440 s | 1.014802 s |
+| SOAK-002, seeds 0–31 | 48 | 128 | 2,592 | 256 | 576 | 12.364 s | 1.433750 s |
+
+The seeded runs delayed 1,581 packets. SOAK-003 completed 100 clean
+cycles in one boot with 200 distinct namespace cookies and 100 echoes.
+The packaged verifier reproduced all results after the output became
+read-only. Separate replays of the long run and seed 31 matched the
+closed traces. Copies with a shortened manifest, excess elapsed time,
+a truncated capture, two changed results, a rehashed empty report or
+a missing seed each failed verification.
+
+| E08 evidence | Location or SHA-256 |
+|---|---|
+| Output | `/nix/store/pgv9b71bdawzfzrh5p8b84zjlxqf4cfa-ilnp-soak-kvm` |
+| `variants.json` | `ad3e10c75bd243e2427e0df86c86f077f15e952e46cffc1d5bbce756adf91717` |
+| `SHA256SUMS` | `2db5af9244d80ce371cb511e51f946e9a3085692a7cfcb6c82560de3617e9bcf` |
+
+E11 ran the same 34 cases with the same enabled kernel in 1284.850 s,
+39.1% less elapsed time than E08. Endurance took 419.404 s, the 32
+seeded routes took 855.123 s and the namespace cycles took 10.323 s.
+The entire Nix build took 1317.536 s. The combined address readiness
+intervals fell from 1548.6 to 872.3 s. Two of the 261 activations needed
+a second solicitation. The client still performed duplicate address
+detection. The longest echo gap was 1.802393 s.
+
+All 228 moves, 3,702 marked echoes, 456 update exchanges and 100
+namespace cycles passed. Offline verification took 1.44 s and checked
+62 manifest entries and 894 per-run hashes. The same seven alterations
+as E08 failed verification.
+
+| E11 evidence | Location or SHA-256 |
+|---|---|
+| Output | `/nix/store/gbi29qkq0q020j756v98ccbysh8app90-ilnp-soak-kvm` |
+| `variants.json` | `14969332859148dc28cd9124785dd11a4398ec1213ad50b17106725656ceefe3` |
+| `SHA256SUMS` | `5e8db77844b642cbada76b6f541cbb05f4487b69b43bb41c63a9944273adb234` |
+
 ### Debug kernel evidence
+
+E10 kept the query stream separate from kernel messages. Both KASAN
+MOVE-008 cases passed. In KCSAN the time from pausing the client to
+receiving the last kernel log reached 5.573 s and 5.524 s at 4 and 12
+bytes respectively. Both server probes reported a read timeout. Both
+fixed-segment captures showed a FIN five seconds after the last echo.
+The final trace check correctly rejected those runs.
+
+A separate KCSAN stress boot reported a PS/2 driver race 1.205 s
+after boot. The harness failed the run. The saved log is
+`/nix/store/bgh67ir6vhv1z5jfqkj97jc3kcvk7kwa-ilnp-stress/client.kmsg`.
+In E12 the same diagnostic occurred at record 388 during the 12-byte
+KCSAN MOVE-008 boot. The time from pause to log collection was
+0.280 s in this run and 0.318 s in the 4-byte run. D36 removes the
+unused PS/2 device from both sanitizer endpoints. The driver issue
+remains open. No diagnostic filter was added.
+
+
+E13 passed all 16 debug cases with both nonces and all four C controls
+in 379.494 s. All 28 endpoint boots used serial consoles with no
+emulated PS/2 controller. All 12 routers retained the stock devices.
+In the two KCSAN MOVE-008 cases, the controller received the final
+log within 0.277 s of pausing the client. Replay checked 40 kernel
+logs, reproduced the report in 0.57 s and rejected 26 altered copies.
+
+| E13 evidence | Location or SHA-256 |
+|---|---|
+| Output | `/nix/store/gp6qpmdr4w9q1c98x3y0cw3230jpqnb4-ilnp-debug-kvm` |
+| `debug.json` | `57f5dfa202ae39e4f8e566c4cd3455628ee7c5f8d72e09097df1b40aead8d9ee` |
 
 E06 ran the [serial debug target](../nix/README.md#debug-kernel-regressions)
 on both seventeen-patch kernels. Each build ran one namespace stress
@@ -1333,6 +1601,8 @@ kernel cases. Each observed one session and zero pending negotiations.
 | Task or finding | Blocker or decision | Owner and next action | Resolution and evidence |
 |---|---|---|---|
 | F008 | Concurrent labs exceeded the echo budget once | Compare r0 and rs timestamps on recurrence and record host scheduling data | Isolated S11 passed. The source of the forwarding delay is open |
+| F017 | PS/2 race during two KCSAN boots | Track the driver independently | The debug guests use serial consoles |
+| F018 | Echo timeout during parallel MOVE-004 | Compare isolated and concurrent runs | X05 failed on link 3. X06 and X07 passed serially |
 
 ### Limitations
 
@@ -1375,6 +1645,11 @@ Acceptance on a single candidate remains open.
 | 2026-12-26 | T11-T01 | Verified incremental replay, one 100-move connection and all 32 seeded routes. Repeated seed 31 with fresh markers | E02–E04, H20 |
 | 2026-12-26 | T11-T03 | Verified both debug builds with full kernel logs, namespace fixtures, C controls and Go recovery | E05, E06, H21 |
 | 2026-12-26 | T12 | Packaged the Go and KUnit checks and replayed the unit and debug reports | W04, H21 |
+| 2026-12-26 | T12 | Packaged the 34 endurance variants and verified offline replay | E07, E08 |
+| 2026-12-26 | T12 | Verified the combined extended report and measured live address readiness and replay times. Debug repeat stopped on an interrupted query | X01, E08, E09, F014 |
+| 2026-12-26 | T12 | Added the fast subset, reused individual runs and separated probe output from the console. Kept the client address checks and echo limits | H22–H25, X02, X03, F015 |
+| 2026-12-26 | T12 | Moved modern guest commands to virtio and removed the PS/2 device from debug endpoints. Verified debug, endurance and L11 | H26, H27, E10–E13, K12, F016, F017 |
+| 2026-12-26 | T12 | Reused the five fast results, retried one failed parallel run in isolation and timed the full serial suite | X04–X07, H28, F018 |
 
 ## Task and variant registers
 
@@ -2001,8 +2276,8 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T12-T01 | Package the runners | In progress | — | E06, W04 | Unit and debug targets available. Extended and soak targets remain |
-| T12-T02 | Check artifacts and replay | In progress | — | H20, H21 | Unit and debug reports reproduced. Finish cross-suite manifests and packaged endurance replay |
+| T12-T01 | Package the runners | Complete | — | X07, E11, K12, E13 | All six targets passed on development builds. The five-case fast subset is optional |
+| T12-T02 | Check artifacts and replay | Complete | — | H27, H28, X07, E11, E13, K12 | Replayed short and long runs. Missing evidence failed verification. Ordinary checks ran without KVM |
 
 ## T13 register
 

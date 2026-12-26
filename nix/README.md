@@ -71,6 +71,9 @@ x86_64 only.
 | `nix run path:. -- <args>` | `ilnp-lookup <args>` |
 | `nix flake check path:. -L` | Every check below |
 | `nix build path:.#checks.<system>.<name> -L` | One check; `<system>` as in [Platforms](#platforms) |
+| `nix build path:.#test-ilnp-fast --max-jobs 1` | [Five development handovers](#fast-handovers) on x86_64 KVM |
+| `nix build path:.#test-ilnp-extended --max-jobs 1` | [P0 and P1 tests](#extended-tests) on x86_64 KVM |
+| `nix build path:.#test-ilnp-soak --max-jobs 1` | [Endurance, seeded handovers and namespace cycling](#endurance-and-seeded-handovers) on x86_64 KVM |
 | `nix run path:.#dns-test-server` | knotd serving `ilnp.test.` on 127.0.0.1:5353 (`LISTEN=addr@port`) |
 | `nix run path:.#pdns-test-server` | Linux. [Patched PowerDNS](../upstream/README.md#powerdns) serving `rfc6742.test.` on 127.0.0.1:5354 (`LISTEN=addr:port`) |
 | `nix run path:.#fuzz-all` | Every `Fuzz*` target, `FUZZTIME` (30s) each, `FUZZ_FILTER=<regex>` |
@@ -148,6 +151,19 @@ A separate port-9001 echo must work through each of the four prefixes.
 The runner prints its output directory. Use `--artifacts PATH` to select a
 new directory. Each run retains QEMU arguments, consoles, serial exchanges,
 router pcaps and a JSON verdict. Keep the directory outside the flake source.
+QEMU writes the kernel console to `ROLE.log` and probe diagnostics to
+`ROLE.probe`. The runner saves commands and responses to `ROLE.jsonl`.
+Modern guests use separate virtio serial ports for probes and commands.
+This keeps kernel messages from splitting a socket query and lets
+the controller retrieve complete debug logs before the paused server
+times out. Historical endpoints keep ttyS1 for commands. Replay also
+understands older combined logs.
+
+The private router has a unique fixed MAC on each access link. Its
+link-local address skips duplicate address detection just like its static
+global address. This lets it respond to the first router solicitation.
+The client still uses router advertisements and duplicate address
+detection on every move, including the deliberately slow MOVE-010 case.
 
 For timing failures, keep the failed capture and rerun the same build
 with `--max-jobs 1` after other labs exit. Compare the same packet in
@@ -246,7 +262,7 @@ schedule, marker journal and socket queries. It checks every artifact
 hash before adding the verdict to `variants.json`.
 
 ```sh
-out=$(nix build path:.#test-ilnp-paths --no-link --print-out-paths -L)
+out=$(nix build path:.#test-ilnp-paths --max-jobs 1 --no-link --print-out-paths -L)
 cat "$out/variants.json"
 nix run path:.#ilnp-trace -- -dir "$out/overlap/MOVE-006-go-12" -nonce 12
 ```
@@ -355,11 +371,11 @@ Run the T09 queue calibration, ten
 [locator recovery variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t02-cancel-and-retry-updates)
 and ten
 [link condition and reordering variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t03-delay-and-reorder-data)
-on x86_64 Linux with KVM. The build runs both nonce sizes serially,
-using fresh guests for each run.
+on x86_64 Linux with KVM. With one build job, the two nonce sizes
+run serially. Each live run starts fresh guests.
 
 ```sh
-out=$(nix build path:.#test-ilnp-delivery --no-link --print-out-paths -L)
+out=$(nix build path:.#test-ilnp-delivery --max-jobs 1 --no-link --print-out-paths -L)
 cat "$out/delivery.json"
 nix run path:.#ilnp-trace -- -dir "$out/recovery/MOVE-008-c-4" -nonce 4 -delivery
 nix run path:.#ilnp-trace -- -dir "$out/calibrate/T09-T01-go-4" -nonce 4 -delivery
@@ -434,6 +450,83 @@ order and reassembles the echo stream from the delivered packets.
 The [report](microvms/delivery_report.py) also checks artifact hashes,
 the schedule, query positions, socket cookies and timing budgets.
 
+### Fast handovers
+
+Use this subset while editing the runner or kernel. The first build
+also needs the enabled and KUnit kernels and their guest images. With
+those inputs available, five live labs took 91 to 96 seconds on the
+[development host](../docs/linux-ilnp-testing-implementation-status.md#development-test-timings).
+Offline replay took 0.30 seconds. The full extended suite uses the same
+five Nix results. A cached build can return immediately without starting
+any guests.
+
+```sh
+nix build path:.#test-ilnp-fast --out-link result-fast --max-jobs 1 --keep-failed -L
+result-fast/replay result-fast | cmp - result-fast/fast.json
+jq 'map_values(.observed.wire)' result-fast/fast.json
+```
+
+| Variant | Description | Expected outcome |
+|---|---|---|
+| `MOVE-001-c-12` | Move the C flow through links 0, 1, 2 and 3 | One handshake, 43 echoes, six update exchanges |
+| `MOVE-001-go-4` | Repeat the traversal with Go and the shorter nonce | Same socket cookies and counts |
+| `MOVE-008-go-4` | Lose the first locator reply | Echo on the old path, retry and switch once |
+| `MOVE-010-go-12` | Extend duplicate address detection on link 1 | No update while tentative, then one successful move |
+| `MULTI-001-go-12` | Move two streams together under KUnit | One shared session, two stable sockets, 86 marked echoes |
+
+Every [matrix entry](microvms/matrix.nix) builds independently. Nix can
+reuse successful labs when a sibling fails or just the report changes.
+Each live handover gets new guests. Use `--max-jobs 1` for reliable timing.
+Two independent jobs can request 12 GiB of guest RAM. One two-job run
+passed, but another hit an echo timeout during MOVE-004 on link 3
+([F018](../docs/linux-ilnp-testing-implementation-status.md#findings-and-regressions)).
+Preserve the failed evidence before rerunning. Check the build log
+for cache hits when measuring wall time.
+
+To force a single fresh run even with a warm cache, give the runner
+the variant name and a new artifact directory. Use `test-handover-kunit`
+for the shared-session cases.
+
+```sh
+run=$(mktemp -d)/retry
+nix run path:.#test-handover-vm -- --variant MOVE-008-go-4 --artifacts "$run"
+nix run path:.#ilnp-trace -- -dir "$run" -nonce 4 -delivery
+```
+
+### Extended tests
+
+Run the [extended target](microvms/extended.nix) to check the 185 P0 and
+101 P1 variants. Use one Nix job and leave other KVM labs idle. The
+second command replays the saved evidence on the host without booting
+guests. Keep the output link until you finish replay.
+
+```sh
+nix build path:.#test-ilnp-extended --out-link result-extended --max-jobs 1 --keep-failed -L
+result-extended/replay result-extended | cmp - result-extended/extended.json
+jq '.totals, (.runs | length)' result-extended/extended.json
+```
+
+The target links the unit, wire, socket contract, locator, session, TCP,
+path and queued delivery results. It adds the two [Go control runs](#go-api-and-ordinary-ipv6).
+The [control report](microvms/controls_report.py) checks the stock
+connection loss, disabled and enabled TCP and UDP echoes, fixed stream
+and public Go API against the transcripts and captures.
+
+The [combined report](microvms/extended_report.py) checks the plan, patch
+order, four kernel images and their configs across packages. It reruns
+the suite reports, checks the 78 guest runs and verifies closed traces.
+The shared C handover counts once. Each entry in `variants` names the
+source of every required layer. Follow `reports[source].path` to the
+individual report and look up the same ID. The five live T10 results
+are in `controls`. For example, NETNS-001 needs both the unit and
+session reports. A missing or skipped observation fails the build.
+
+Use `--keep-failed` to retain the work directory when a build fails.
+Check the first failed barrier and the guest logs in the individual
+run before repeating it. A successful extended run still requires
+the [unchanged handover suite](#strict-handover-and-replay) for final
+acceptance. The scheduled endurance and debug tests run separately.
+
 ### Go and kernel unit tests
 
 The [unit target](microvms/unit.nix) reuses the two endpoint boots and
@@ -477,7 +570,7 @@ both ends, 21 marked echoes and two acknowledged updates across five
 captures. The [report builder](microvms/wire.py) reconciles the 51 plan
 rows with their required layers and writes `variants.json`. Check
 `go.jsonl`, `scapy.log`, `kernel.config`, `kernel.sha256` and
-`handover/{client.log,server.log,queries.jsonl,result.json}` for the
+`handover/{client.log,server.log,client.probe,server.probe,queries.jsonl,result.json}` for the
 underlying records. Use `--keep-failed` to retain a failed Nix build.
 
 ### Locator and time tests
@@ -486,7 +579,7 @@ Run the [T04 matrix](../docs/linux-ilnp-testing-implementation-plan.md#t04-locat
 on an x86_64 Linux builder with KVM.
 
 ```sh
-out=$(nix build path:.#test-ilnp-locators --no-link --print-out-paths -L)
+out=$(nix build path:.#test-ilnp-locators --max-jobs 1 --no-link --print-out-paths -L)
 jq '.[] | select(.id == "LU-001" or .id == "LU-005")' "$out/variants.json"
 ```
 
@@ -519,7 +612,7 @@ Run the [T05 matrix](../docs/linux-ilnp-testing-implementation-plan.md#t05-sessi
 on an x86_64 Linux builder with KVM.
 
 ```sh
-out=$(nix build path:.#test-ilnp-sessions --no-link --print-out-paths -L)
+out=$(nix build path:.#test-ilnp-sessions --max-jobs 1 --no-link --print-out-paths -L)
 jq '.[] | select(.id == "ROUTE-002")' "$out/variants.json"
 ```
 
@@ -556,13 +649,13 @@ across 100 changes. KUnit endpoints have three virtual CPUs.
 
 Run the [T06 TCP and MTU tests](../docs/linux-ilnp-testing-implementation-plan.md#t06-tcp-and-mtu)
 on x86_64 Linux with KVM. The target runs the enabled and KUnit kernels
-in sequence for the namespace cases, then boots 24 fresh routed labs.
+for the namespace cases and includes 24 routed labs.
 The report covers 36 plan rows. To run a subset, choose the namespace
 (`tcp`), routed MTU (`mtu`), shutdown (`streams`) or shared-session
 (`shared`) command.
 
 ```sh
-out=$(nix build path:.#test-ilnp-tcp --no-link --print-out-paths -L)
+out=$(nix build path:.#test-ilnp-tcp --max-jobs 1 --no-link --print-out-paths -L)
 jq '.[] | select(.id == "TCP-006")' "$out/variants.json"
 nix run path:.#test-handover-vm -- --mode tcp
 nix run path:.#test-handover-vm -- --mode mtu
@@ -657,7 +750,7 @@ Run the [T03 matrix](../docs/linux-ilnp-testing-implementation-plan.md#t03-socke
 on an x86_64 Linux builder with KVM.
 
 ```sh
-out=$(nix build path:.#test-ilnp-contract --no-link --print-out-paths -L)
+out=$(nix build path:.#test-ilnp-contract --max-jobs 1 --no-link --print-out-paths -L)
 jq '.[] | select(.id == "ABI-008/45")' "$out/variants.json"
 ```
 
@@ -714,6 +807,32 @@ and six update exchanges. The stock and disabled controls are included
 in `test-handover-kvm`.
 
 ### Endurance and seeded handovers
+
+Use the [soak target](microvms/soak.nix) to run SOAK-001, all 32
+SOAK-002 seeds and [SOAK-003](#namespace-cycling) in order. It limits
+the campaign to four hours, including guest startup and teardown.
+The [measured campaign](../docs/linux-ilnp-testing-implementation-status.md#packaged-soak-evidence)
+took 21 minutes 25 seconds and verified all 228 moves.
+All 34 live cases share a single [timed build](microvms/soak_run.py)
+so every timestamp belongs to the same monotonic clock. The report
+build can reuse the campaign after an offline verification change.
+The second command uses the pinned Python and GNU coreutils to check
+the evidence offline without writing to the output or using KVM.
+
+```sh
+nix build path:.#test-ilnp-soak --out-link result-soak --max-jobs 1 --keep-failed -L
+nix shell --offline --inputs-from path:. nixpkgs#coreutils nixpkgs#python3 -c \
+  python3 -B result-soak/replay/soak_report.py result-soak --verify
+jq '.[-1] - .[0]' result-soak/timing.json
+```
+
+The output keeps the ordered patches in `series/`, the enabled config,
+kernel hash, trace verifier and the plan. The four monotonic timestamps
+in `timing.json` mark the start and the end of each of the three modes.
+[Replay](microvms/soak_report.py) requires each client transcript to
+fit its own interval in order. It checks the top-level `SHA256SUMS`,
+each run's artifact hashes and all 34 entries in `variants.json`.
+For a manual run or a single saved schedule, use the commands below.
 
 [SOAK-001 and SOAK-002](../docs/linux-ilnp-testing-implementation-plan.md#t11-t01-long-lived-and-seeded-flows)
 use the same strict Go probes as the short handovers. Run them serially
@@ -803,7 +922,11 @@ out=$(readlink -f result-debug)
 PATH="$out:$PATH" python3 -B nix/microvms/debug_report.py "$out" | cmp - "$out/debug.json"
 ```
 
-The [runner](microvms/debug_report.py) starts one lab at a time.
+With one build job, the [debug target](microvms/debug.nix) starts one lab at a time.
+The debug endpoints use serial consoles with the emulated PS/2
+controller disabled. Two boots with that device enabled reported a
+KCSAN race in the PS/2 driver before network setup. The stock router
+keeps its usual devices. All kernel diagnostic checks remain enabled.
 Each build runs namespace stress and the TCP matrix. The former recycles
 interface index 42 during locator retries. The latter requires a peer
 reset while an update is pending and checks for leftover namespaces.
@@ -812,7 +935,7 @@ runs hold replies until link 1 disappears or drop only the first reply.
 Replay checks the router and server captures, queue events, socket
 queries, C stream digests, marker counts and timing limits.
 
-Each run retains serial output in `*.log` and the kernel ring buffer in
+Each run retains consoles in `*.log`, probe records in `*.probe` and kernel logs in
 `*.kmsg`. The controller reads from record zero through a role-specific
 end marker before stopping QEMU. It rejects missing records and kernel
 diagnostics, including warnings after the KUnit totals. Every debug

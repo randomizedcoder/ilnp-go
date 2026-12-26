@@ -438,15 +438,33 @@ nix run path:. -- -server 127.0.0.1:5353 mobile.ilnp.test
 
 The first `nix flake check` builds the patched Go toolchain and the
 patched PowerDNS, which takes a while. To run the quick checks alone, build
-them by name, for example `nix build path:.#checks.x86_64-linux.test-go-unit -L`.
+them by name, for example `nix build path:.#checks.x86_64-linux.test-go-unit -L`
+(or `aarch64-linux`, `aarch64-darwin`).
 The [target index](nix/README.md#checks) lists them.
 
-The flake also works on Apple silicon macOS (`aarch64-darwin`): the dev
-shell, the DNS tools and every check except the PowerDNS one. The kernel
-lab needs x86_64 Linux; see [platforms](nix/README.md#platforms).
-`nix build path:.#ilnp-go-linux-riscv64` cross-compiles the binaries; the
-[cross targets](nix/README.md#cross-targets) also cover arm64, big-endian
-s390x and macOS.
+### Platforms and cross builds
+
+| System | What the flake provides |
+|---|---|
+| `x86_64-linux` | Everything, including the patched kernels and the KVM handover lab |
+| `aarch64-linux` | Everything except the kernels and the lab |
+| `aarch64-darwin` (Apple silicon macOS) | Dev shell, `ilnp-lookup`, `ilnp-trace`, the DNS test server, the patched Go and x/net, and every check that runs without Linux |
+
+On macOS there is no `ilnp-probe`, PowerDNS or kernel lab: each needs
+Linux. A target a system cannot run is absent there, so
+`nix flake check path:.` passes on all three.
+
+Each system also cross-compiles the binaries for the others:
+
+```sh
+nix build path:.#ilnp-go-linux-riscv64   # also linux-arm64, linux-s390x, darwin-arm64
+ls result/bin                            # ilnp-lookup  ilnp-probe  ilnp-trace
+```
+
+On a Linux host `nix flake check` runs the unit tests for RISC-V, arm64
+and big-endian s390x under qemu-user as well. See
+[platforms](nix/README.md#platforms) and
+[cross targets](nix/README.md#cross-targets) for the full tables.
 
 `ilnp-lookup` (the default package) follows the LP and prints:
 

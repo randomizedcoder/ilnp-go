@@ -221,6 +221,11 @@ lists the inputs and expected outcomes for each variant. Follow the
 [testing progress tracker](docs/linux-ilnp-testing-implementation-status.md)
 for implementation, run results and findings.
 
+Run `nix build path:.#test-ilnp-unit --out-link result-unit` on
+x86_64 Linux with KVM to check the [Go and kernel tables](nix/README.md#go-and-kernel-unit-tests).
+The report matches 77 Go results to the plan and checks all 125 named
+KUnit results on both endpoints. Use `go test ./...` for Go alone.
+
 Run `nix build path:.#test-ilnp-wire --no-link --print-out-paths` on
 x86_64 Linux with KVM for the [wire and identity tests](nix/README.md#wire-and-identity-tests).
 They check nonce lengths, Locator Update encoding and rejection, checksums,
@@ -297,6 +302,29 @@ server proves they arrived out of order. Both applications must still
 read the records in order and the same connection must move to link 1.
 Calibration delays one request, drops the next once and
 checks that retransmission restores the stream.
+
+The [link condition tests](nix/README.md#link-conditions) keep traffic
+on link 0 while link 1's IPv6 address is tentative. Separate runs delay
+traffic on link 1 by 25 or 100 ms during handover, or pause forwarding
+for 250 ms after link 0 goes down. The tests check when each delay
+occurred and require the original sockets to deliver every echo in order.
+
+The [endurance tests](nix/README.md#endurance-and-seeded-handovers)
+keep one Go connection open through 100 handovers and check 1,110
+distinct echoes. Another 32 runs vary the starting link, route, nonce
+length, flow count and delay. Replay checks the original socket cookies
+and compares each checkpoint with the saved packet captures.
+
+The [namespace cycling test](nix/README.md#namespace-cycling) opens and
+closes 100 strict connections in one guest. Each cycle reuses the same
+addresses and ports in fresh namespaces and checks for leftover
+namespaces and test processes.
+
+The [debug kernel tests](nix/README.md#debug-kernel-regressions) repeat
+locator recovery, interface reuse and resets on separate KASAN and KCSAN
+builds with lockdep. Both nonce sizes use a C handover as a control.
+Run `nix build path:.#test-ilnp-debug --out-link result-debug` to keep
+the captures, kernel logs and per-case results for replay.
 
 The [two-flow scenario](nix/microvms/scenarios/two.json) moves both Go
 streams from link 0 through links 1, 2 and 3. Each socket must retain

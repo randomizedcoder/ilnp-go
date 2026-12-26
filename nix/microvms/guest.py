@@ -99,8 +99,32 @@ def listen(addr, port):
     threading.Thread(target=serve, daemon=True).start()
 
 
+def children():
+    # PID 1 also adopts any children left behind by the cycle worker.
+    pids = set()
+    for status in Path("/proc").glob("[0-9]*/status"):
+        try:
+            if "PPid:\t1" in status.read_text().splitlines():
+                pids.add(int(status.parent.name))
+        except FileNotFoundError:
+            continue
+    return pids
+
+
 def command(op, *args):
-    if op == "smoke":
+    if op == "kernel-log":
+        # ttyS0 also carries probe output. Read whole records from the
+        # ring buffer, including messages below the console log level.
+        marker = f"ILNP end of test {role}"
+        Path("/dev/kmsg").write_text(marker + "\n")
+        messages = []
+        with open("/dev/kmsg", "rb", buffering=0, opener=lambda p, f: os.open(p, f | os.O_NONBLOCK)) as log:
+            while True:
+                record = os.read(log.fileno(), 65536).decode()
+                messages.append(record)
+                if record.partition(";")[2] == marker + "\n":
+                    return messages
+    elif op == "smoke":
         for links in (2, 5):
             with smoke(links):
                 pass
@@ -112,6 +136,15 @@ def command(op, *args):
         return ip("netns", "list")
     elif op == "stress":
         return run(sys.executable, "-u", "/stress.py")
+    elif op == "cycle":
+        _, size, marker = args
+        if ip("netns", "list").strip():
+            raise RuntimeError("namespace present before cycle")
+        before = children()
+        data = subprocess.check_output([sys.executable, "-B", "/stress.py", "cycle", str(size), marker],
+                                       timeout=90)
+        return dict(json.loads(data), boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+                    residual=ip("netns", "list").splitlines(), children=sorted(children() - before))
     elif op == "tcp":
         inputs, = args
         return json.loads(run(sys.executable, "-B", "/tcp_guest.py", json.dumps(inputs)))
@@ -218,6 +251,21 @@ def command(op, *args):
         }};""")
         streams[dev] = subprocess.Popen(["radvd", "-n", "-C", str(conf),
                                          "-p", f"/run/{dev}.pid", "-m", "stderr"])
+    elif op == "extend-dad":
+        # Only the disposable client's candidate interface is affected.
+        knob = Path("/proc/sys/net/ipv6/conf/c1/dad_transmits")
+        knob.write_text("4")
+        return int(knob.read_text())
+    elif op == "tentative":
+        address, = args
+        for _ in range(100):
+            result = ip("-6", "-o", "addr", "show", "dev", "c1", "scope", "global")
+            if address + "/64" in result:
+                if "tentative" not in result or "dadfailed" in result:
+                    raise RuntimeError(result)
+                return result
+            time.sleep(.1)
+        raise RuntimeError("missing tentative address on c1")
     elif op == "ready":
         dev, address = args
         for _ in range(100):

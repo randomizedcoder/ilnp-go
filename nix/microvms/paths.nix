@@ -8,7 +8,7 @@
 }:
 let
   suite = if queued then "delivery" else "paths";
-  modes = if queued then "calibrate reorder recovery" else "overlap paths";
+  modes = if queued then "calibrate reorder recovery conditions" else "overlap paths";
   report = if queued then "delivery_report.py" else "path_report.py";
 in
 pkgs.runCommand "ilnp-${suite}-kvm"

@@ -1,6 +1,7 @@
 """Exercise overlapping namespace tuples, MTU boundaries and pending close in a guest."""
 import ctypes
 import errno
+import json
 import os
 import socket
 import struct
@@ -315,6 +316,20 @@ def pending_reset(stack, connection, size, *, reuse=False):
         raise RuntimeError("reset did not reach client")
 
 
+def cycle(size, marker):
+    with ExitStack() as stack:
+        connection = pair(stack, 0, size)
+        client, server = connection[2:]
+        ids = [int.from_bytes(cookie, sys.byteorder) for cookie in namespace_ids(connection)]
+        data = marker.encode()
+        client.sendall(data)
+        server.sendall(receive(server, data))
+        echo = receive(client, data).decode()
+        check_original_path(client, server, size)
+        orderly_close(client, server)
+    return dict(size=size, namespaces=ids, echo=echo, close="ordered EOFs")
+
+
 def exercise(size):
     with ExitStack() as stack:
         pairs = [pair(stack, i, size) for i in range(2)]
@@ -334,6 +349,8 @@ def exercise(size):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "abi":
         abi(sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == "cycle":
+        print(json.dumps(cycle(int(sys.argv[2]), sys.argv[3])))
     elif len(sys.argv) == 1:
         for nonce in (4, 12):
             exercise(nonce)
@@ -342,4 +359,4 @@ if __name__ == "__main__":
             recreate(nonce)
             print(f"namespace stress passed for nonce length {nonce}", flush=True)
     else:
-        raise SystemExit("usage: stress.py [abi ID]")
+        raise SystemExit("usage: stress.py [abi ID | cycle SIZE MARKER]")

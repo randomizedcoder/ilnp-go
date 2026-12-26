@@ -84,6 +84,18 @@ func recoveryFixture(t *testing.T, scenario string) ([][]byte, [][]byte, []Expec
 	echo(0, 10)
 	target := 2
 	switch scenario {
+	case "SOAK-002":
+		old := 0
+		for _, next := range []int{3, 2, 3, 0} {
+			exchange(old, []int{next, old}, "")
+			echo(next, 1)
+			exchange(next, []int{next}, "")
+			echo(next, 10)
+			old = next
+		}
+		return pre, post, want, nil
+	case "MOVE-011/25ms", "MOVE-011/100ms", "MOVE-014":
+		target = 1
 	case "MOVE-007":
 		exchange(0, []int{1, 0}, "hold")
 		echo(0, 10)
@@ -141,22 +153,7 @@ func TestRecovery(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(pre, events)
 			}
-			var links [4][][]byte
-			for _, ip := range post {
-				p, err := Decode(ip)
-				if err != nil {
-					t.Fatal(err)
-				}
-				_, link, err := directionOf(p)
-				if err != nil {
-					t.Fatal(err)
-				}
-				links[link] = append(links[link], ip)
-			}
-			var access [4]io.Reader
-			for i := range links {
-				access[i] = bytes.NewReader(capture(links[i]...))
-			}
+			access := accessCaptures(t, post)
 			got, err := VerifyDelivery(bytes.NewReader(capture(post...)), bytes.NewReader(capture(pre...)),
 				access, want, 4, []uint16{9002}, tc.scenario, events)
 			if tc.expected != "" {
@@ -168,4 +165,25 @@ func TestRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+func accessCaptures(t *testing.T, packets [][]byte) [4]io.Reader {
+	t.Helper()
+	var links [4][][]byte
+	for _, ip := range packets {
+		p, err := Decode(ip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, link, err := directionOf(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		links[link] = append(links[link], ip)
+	}
+	var access [4]io.Reader
+	for i := range links {
+		access[i] = bytes.NewReader(capture(links[i]...))
+	}
+	return access
 }

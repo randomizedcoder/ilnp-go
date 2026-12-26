@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import conditions
 import delivery
 import path_matrix
 import recovery
@@ -28,6 +29,15 @@ def variants(plan):
     return rows, schedules
 
 
+def check_timing(path, moves):
+    timing = read(path / "timing.json")
+    switches = timing["switch_seconds"]
+    if (len(switches) != moves or any(not 0 < t <= 30 for t in switches)
+            or not 0 < timing["max_echo_gap_seconds"] <= 5):
+        raise ValueError(f"unexpected path timing in {path}")
+    return timing
+
+
 def replay(path, kernel, schedule, trace):
     case = schedule["case"]
     nonce = str(schedule["nonce_bytes"])
@@ -45,17 +55,19 @@ def replay(path, kernel, schedule, trace):
     if case in recovery.CASES:
         recovery.check_run(path, case)
         barriers = recovery.barriers(case, journal)
+    elif case in conditions.CASES:
+        barriers = conditions.barriers(case, journal)
     elif case in delivery.CASES:
         barriers = delivery.barriers(case, journal)
     else:
         barriers = path_matrix.barriers(schedule, journal)
     cookies = single_flow_queries(schedule, records(path / "queries.jsonl"), barriers)
-    timing = read(path / "timing.json")
-    switches = timing["switch_seconds"]
-    if (len(switches) != schedule["expect"]["moves"] or any(not 0 < t <= 30 for t in switches)
-            or not 0 < timing["max_echo_gap_seconds"] <= 5):
-        raise ValueError(f"unexpected path timing in {path}")
+    timing = check_timing(path, schedule["expect"]["moves"])
     observed = dict(wire=wire, cookies=cookies, timing=timing)
+    if case in conditions.CASES:
+        observed["condition"] = conditions.check_run(path, case, trace)
+        if observed["condition"] != run["condition"]:
+            raise ValueError(f"link condition differs in {path}")
     if case in path_matrix.OVERLAP:
         with (path / "rs.pcap").open("rb") as capture:
             counts = json.loads(subprocess.check_output([trace], stdin=capture))

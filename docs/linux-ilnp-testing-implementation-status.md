@@ -1,13 +1,30 @@
 # Linux ILNPv6 testing implementation status
 
-**30 of 39 tasks complete · 10 of 14 phases complete · 278 of 336 variants verified**
+**34 of 39 tasks complete · 12 of 14 phases complete · 336 of 336 variants verified**
+
+All 336 variants have passed across development builds. The
+[debug kernels](#debug-kernel-evidence) passed the last 16 P2 cases
+with both nonce sizes. The [unit target](#unit-target-evidence)
+now checks 77 Go results and both KUnit logs. Packaging the extended
+and endurance targets and accepting a single candidate remain open.
+
+The last eight
+[link condition runs](#link-condition-evidence) kept the original sockets
+through delayed address readiness, delayed forwarding or a brief pause
+after the cut.
+
+The [100-move test](#endurance-and-seeded-evidence) kept one connection
+open for all 1,110 marked echoes. All 32 seeded routes passed, including
+the two-flow runs with a 100 ms delay.
+
+The [first endurance run](#namespace-cycling-evidence) completed 100
+connections in one guest with 200 distinct namespace cookies. No test
+process or named namespace remained after any cycle.
 
 All ten [locator recovery variants](#locator-recovery-evidence) passed.
 After a late reply or a timeout, the connection stayed on A until
 a fresh offer moved it to C. When only the first reply was lost,
-the same connection moved to B on retry. All 185 P0 variants now
-have passing results. The eight remaining P1 cases cover address
-readiness, one-way delay and brief interruption.
+the same connection moved to B on retry.
 
 Both [MOVE-012 variants](#queued-delivery-evidence) passed. The server
 captured two segments in reverse order, read their records in order
@@ -95,9 +112,9 @@ is historical evidence. See the [testing design](linux-ilnp-testing-design.md) a
 | P0 / P1 / P2 templates | 66 / 35 / 4 |
 | P0 / P1 / P2 variants | 185 / 101 / 50 |
 | Exploratory questions / runs | 5 / 6 |
-| Variant implementation verified / passed / failed / inconclusive / skipped | 278 / 278 / 0 / 0 / 0 |
-| Required P0 and P1 variants awaiting results | 8 |
-| Scheduled P2 variants awaiting results | 50 |
+| Variant implementation verified / passed / failed / inconclusive / skipped | 336 / 336 / 0 / 0 / 0 |
+| Required P0 and P1 variants awaiting results | 0 |
+| Scheduled P2 variants awaiting results | 0 |
 | Open findings | 1 lab timing issue under concurrent load (F008) |
 
 ### Coverage by test class
@@ -110,15 +127,15 @@ the original rows so they retain their boundary or behavior classification.
 | Positive | 43 | 43 | 43 | 0 |
 | Negative | 68 | 68 | 68 | 0 |
 | Lower boundary | 36 | 36 | 36 | 0 |
-| Upper boundary | 65 | 63 | 63 | 0 |
-| Corner | 124 | 68 | 68 | 0 |
-| Total | 336 | 278 | 278 | 0 |
+| Upper boundary | 65 | 65 | 65 | 0 |
+| Corner | 124 | 124 | 124 | 0 |
+| Total | 336 | 336 | 336 | 0 |
 
 ### Phase progress
 
 Phase links open the plan. Counts link to the local task and variant
 registers. The six optional observations are listed under T13.
-T07 and T10 passed their exit checks on D16. T06 passed on D21.
+T07 and T10 passed their exit checks on D16. T06 passed on D21, T09 on D25 and T11 on D28.
 
 | Phase and plan | Tasks complete | Variants passed | State |
 |---|---|---|---|
@@ -131,10 +148,10 @@ T07 and T10 passed their exit checks on D16. T06 passed on D21.
 | [T06 TCP and MTU](linux-ilnp-testing-implementation-plan.md#t06-tcp-and-mtu) | [3/3](#t06-register) | 36/36 | Complete |
 | [T07 Scenario runner and trace proof](linux-ilnp-testing-implementation-plan.md#t07-scenario-runner-and-trace-proof) | [3/3](#t07-register) | 20/20 | Complete |
 | [T08 Repeated and overlapping moves](linux-ilnp-testing-implementation-plan.md#t08-repeated-and-overlapping-moves) | [2/2](#t08-register) | 16/16 | Complete |
-| [T09 Controlled changes and recovery](linux-ilnp-testing-implementation-plan.md#t09-controlled-changes-and-recovery) | [2/3](#t09-register) | 12/20 | In progress |
+| [T09 Controlled changes and recovery](linux-ilnp-testing-implementation-plan.md#t09-controlled-changes-and-recovery) | [3/3](#t09-register) | 20/20 | Complete |
 | [T10 Ordinary IPv6 and Go clients](linux-ilnp-testing-implementation-plan.md#t10-ordinary-ipv6-and-go-clients) | [2/2](#t10-register) | 17/17 | Complete |
-| [T11 Endurance and debug kernels](linux-ilnp-testing-implementation-plan.md#t11-endurance-and-debug-kernels) | [0/3](#t11-register) | 0/50 | Not started |
-| [T12 Nix packaging](linux-ilnp-testing-implementation-plan.md#t12-nix-packaging) | [0/2](#t12-register) | — | Not started |
+| [T11 Endurance and debug kernels](linux-ilnp-testing-implementation-plan.md#t11-endurance-and-debug-kernels) | [3/3](#t11-register) | 50/50 | Complete |
+| [T12 Nix packaging](linux-ilnp-testing-implementation-plan.md#t12-nix-packaging) | [0/2](#t12-register) | — | In progress |
 | [T13 Acceptance and follow-up](linux-ilnp-testing-implementation-plan.md#t13-acceptance-and-follow-up) | [0/3](#t13-register) | — | Not started |
 
 ## Updating this record
@@ -193,6 +210,11 @@ T07 and T10 passed their exit checks on D16. T06 passed on D21.
 | D22 | `b9f973f33eb5` plus T08 overlap and stationary schedules | Same as D20 | Same as D09 | Same toolchain as B01 | Serial path matrix with offline replay of each run |
 | D23 | `7d9d651` plus D22 and the private QEMU queue | Same as D20 | Same as D09 | Same toolchain as B01 | Calibration, reordered pair and six-capture replay |
 | D24 | D23 plus the [reply queue](../nix/microvms/recovery.py) and [replay checks](../internal/ilnpwire/recovery.go) | Same as D20 | Same as D09 | Same toolchain as B01 | Ten cancellation, retry and timeout variants with periodic socket queries |
+| D25 | `c5f99c9fdf6b` plus the [link conditions](../nix/microvms/conditions.py) and [FIFO replay](../internal/ilnpwire/conditions.go) | Same as D20 | Same as D09 | Same toolchain as B01 | Extended DAD, forward delays and post-cut interruption |
+| D26 | D25 plus [SOAK-003](../nix/microvms/cycles.py) | Same as D20 | Same as D09 | Same toolchain as B01 | One guest, one request per namespace pair, 90 seconds per request and 1800 seconds overall |
+| D27 | D26 plus [incremental verification](../internal/ilnpwire/chunks.go) and [endurance schedules](../nix/microvms/soak.py) | Same as D20 | Same as D09 | Same toolchain as B01 | Direct development runs on D26 guest images, then final Nix replay and fresh guests for the saved schedule |
+| D28 | D27 plus [debug builds and replay](../nix/microvms/debug_report.py) | Same as D20 | Same as D09 | Same toolchain as B01 | KASAN and KCSAN separately, each with lockdep and KUnit |
+| D29 | D28 plus [the unit target](../nix/microvms/unit.nix) | Same as D20 | Same as D09 | Same toolchain as B01 | Combine the T02 wire build with Go client and trace results |
 
 The ordered patch hashes for B01 through D02 (first nine entries of the
 [current manifest](../upstream/patches/linux/SHA256SUMS)) have
@@ -240,12 +262,12 @@ with L11 on the same revisions.
 
 | Target | Required result | State | Run ID |
 |---|---|---|---|
-| `test-ilnp-unit` | All selected Go rows and TAP names pass with no skips | Not run | — |
+| `test-ilnp-unit` | All selected Go rows and TAP names pass with no skips | Pass on development build | W04 |
 | `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Pass on development build | S13 |
 | `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K11 |
 | `test-ilnp-extended` | Every required flow and scheduled event accounted for, clean teardown | Not run | — |
 | `test-ilnp-soak` | 100 continuous moves, 32 schedules, 100 clean cycles within four hours | Not run | — |
-| `test-ilnp-debug` | All required KUnit, stress, C handover and SOAK-004 cases pass without diagnostics | Not run | — |
+| `test-ilnp-debug` | All required KUnit, stress, C handover and SOAK-004 cases pass without diagnostics | Pass on development build | E06 |
 
 ## Findings and regressions
 
@@ -360,6 +382,19 @@ Record actual results per layer in the linked artifact.
 | Q04 · 2026-12-26 | D24 development | T09-T02 | Seed 17, `--mode recovery` | Ten direct runs passed, 3,804 packets at rs and 274 marked echoes | [Locator recovery evidence](#locator-recovery-evidence) |
 | Q05 · 2026-12-26 | D24 | T09-T01, T09-T02 and MOVE-012 | `nix build path:.#test-ilnp-delivery --no-link --print-out-paths --max-jobs 1 -L` | Fourteen fresh runs passed. Eight replays missing a drop were rejected | [Locator recovery evidence](#locator-recovery-evidence) |
 | H17 · 2026-12-26 | D24 | Host tests and offline replay | Go suite, five targeted race runs, vet, lint, Nix format, Statix, deadnix and 79 runner tests | Passed after making synthetic markers distinct across record boundaries. Replayed Q04 and Q05 twice, rejected 40 additional altered copies per batch and matched all 44 archived N05, P09 and Q03 routed runs | [Go cases](../internal/ilnpwire/recovery_test.go), [runner cases](../nix/microvms/test_recovery.py) |
+| Q06 · 2026-12-26 | D25 development | T09-T03 | Seed 17, `--mode conditions`, both sizes | Eight fresh runs passed with 1,785 packets at rs, 188 marked echoes and 16 exchanges | [Link condition evidence](#link-condition-evidence) |
+| Q07 · 2026-12-26 | D25 | T09 | `nix build path:.#test-ilnp-delivery --no-link --print-out-paths --max-jobs 1 -L` | Both calibrations and 20 variants passed. Replay rejected all eight copies missing a drop | [Link condition evidence](#link-condition-evidence) |
+| H18 · 2026-12-26 | D25 | Host tests and offline replay | Go suite, five targeted race runs, vet, lint, Nix format, Statix, deadnix and 83 runner tests | Passed. Replayed Q06 and Q07 twice, rejected 32 additional edits per batch and reproduced 54 archived N05, P09 and Q05 routed runs | [Go cases](../internal/ilnpwire/conditions_test.go), [runner cases](../nix/microvms/test_conditions.py) |
+| E01 · 2026-12-26 | D26 | T11-T02 | `test-handover-vm --mode cycles`, then `--mode stress` in a fresh guest | 100 clean cycles in 7.538 s, then both sizes passed namespace stress | [Namespace cycling evidence](#namespace-cycling-evidence) |
+| H19 · 2026-12-26 | D26 | Cycle replay and host tests | Nix runner, formatting, Statix and deadnix, offline replay | 87 tests passed. Two replays matched and seven altered transcripts failed | [Cycling cases](../nix/microvms/test_cycles.py) |
+| E02 · 2026-12-26 | D27 development | T11-T01 | `--mode endurance` | 100 moves in 791.632 s, 1,110 distinct echoes and 200 acknowledged updates on the original socket pair | [Long run](#endurance-and-seeded-evidence) |
+| E03 · 2026-12-26 | D27 development | T11-T01 | `--mode seeded` | 32 fresh runs, 128 moves and 2,592 distinct echoes across 48 flows | [Seeded runs](#endurance-and-seeded-evidence) |
+| E04 · 2026-12-26 | D27 | T11-T01, T11-T02 | Nix runner with saved seed 31, then `--mode cycles` | 108 new markers on the same route and another 100 clean cycles | [Rerun](#endurance-and-seeded-evidence) |
+| H20 · 2026-12-26 | D27 | Host and replay checks | Go suite, five targeted race runs, vet, lint, Nix format, Statix, deadnix, 91 runner tests | Two complete replays matched. Rejected 35 altered copies and reproduced 62 archived routed runs | [Chunk tests](../internal/ilnpwire/chunks_test.go), [runner tests](../nix/microvms/test_soak.py) |
+| E05 · 2026-12-26 | D28 development | T11-T03 | First serial debug matrix | Passed including in-build replay. The unlinked Nix output was no longer available for further checks | Repeated as E06 |
+| E06 · 2026-12-26 | D28 | T11-T03 | `test-ilnp-debug` with an output link | 16 variants, 4 C controls, 28 endpoint boots and 12 stock router boots. All passed | [Kernel logs and recovery](#debug-kernel-evidence) |
+| W04 · 2026-12-26 | D29 | T12-T01 | `test-ilnp-unit` | 77 Go results and 125 KUnit names on each endpoint. 170 distinct plan rows | [Unit report](#unit-target-evidence) |
+| H21 · 2026-12-26 | D28, D29 | T11-T03, T12-T02 | 100 host tests, targeted Go tests, Nix format, Statix, deadnix and replay | Both reports reproduced twice. Rejected 26 altered debug copies and four incomplete Go logs. Eight archived link conditions and 34 endurance cases replayed | [Debug tests](../nix/microvms/test_debug.py), [unit report tests](../nix/microvms/test_unit_report.py) |
 
 K02 output is `/nix/store/vj4mav02pya1k4a311bgcwccxcrpm2bf-ilnp-handover-kvm`.
 The kernel and config hashes matched B01. The same manifest procedure
@@ -372,8 +407,7 @@ The Nix Go unit, Scapy, runner and Nix formatting checks passed with
 K02. The Go unit log is `/nix/store/n59g20g7icx3dp433famrgrsivdy1l36-ilnp-go-test-go-unit`.
 The affected packages also passed `go test -race -count=1 . ./ilnpv6 ./internal/ilnpwire`.
 H03 changed only debug log parsing and its host test after the K02 and
-P02 builds. These release guests do not enable KUnit. New debug-kernel
-runs and final T13 acceptance remain outstanding.
+P02 builds. These release guests do not enable KUnit. See [D28](#debug-kernel-evidence) for the later debug runs.
 
 ### Wire and identity evidence
 
@@ -849,6 +883,166 @@ or added a query showing an extra switch. All were rejected.
 | Trace verifier | `/nix/store/j8rxv1swl67vzbrlz4w444mzxahl5fi3-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
 | `delivery.json` | `0756e953cc47c75d521657997c046ebaf3ac4d8a8688831a03a539ac96be7511` |
 
+### Link condition evidence
+
+Q06 ran the [conditions matrix](../nix/README.md#link-conditions) directly.
+Q07 repeated it after calibration, reordering and recovery. The eight
+runs below delivered 188 marked echoes and 16 acknowledged exchanges
+across 1,895 ILNP packets at rs. Each endpoint kept one socket
+cookie and reported one path change.
+
+| Q07 run | Packets at rs | Delayed packets | Minimum interval (ms) | Switch (s) | Longest echo gap (ms) | Result SHA-256 prefix |
+|---|---:|---:|---:|---:|---:|---|
+| `MOVE-010/go-4` | 355 | — | 2097.751 | 9.204 | 100.921 | `097a4c2b99e2` |
+| `MOVE-010/go-12` | 356 | — | 2093.103 | 9.200 | 100.345 | `7c07609779ba` |
+| `MOVE-011/go-4-25ms` | 173 | 6 | 25.079 | 4.160 | 589.683 | `766f3f188169` |
+| `MOVE-011/go-4-100ms` | 257 | 11 | 100.113 | 6.714 | 532.079 | `fa0e02e1e4ee` |
+| `MOVE-011/go-12-25ms` | 228 | 6 | 25.079 | 6.231 | 750.431 | `8e2a035137d1` |
+| `MOVE-011/go-12-100ms` | 160 | 12 | 100.069 | 4.136 | 1013.752 | `e757f90739a3` |
+| `MOVE-014/go-4` | 183 | 1 | 250.115 | 3.999 | 311.160 | `21094ab420ce` |
+| `MOVE-014/go-12` | 183 | 1 | 250.117 | 3.997 | 338.690 | `769a38da4ca1` |
+
+For MOVE-010 the interval is the time between two tentative address
+observations. Ten echoes used A between them. Neither saved capture
+prefix contained a locator update or reply. The address became preferred
+before the first B marker. Each run returned 31 marked echoes.
+
+For MOVE-011 the interval is the shortest measured hold per B packet.
+The FIFO delayed the overlap request and the withdrawal, then resumed
+normal forwarding. MOVE-014 held the first marked request after the
+acknowledged withdrawal. The reverse path stayed open. Both captures
+showed a retransmission of that request. The client confirmed one echo
+255.922 ms after the hold started with 4-byte nonces and 256.998 ms
+with 12-byte nonces. All six runs returned 21 marked echoes each.
+
+H18 changed one echo in every transcript. For each readiness run it
+also shortened the interval, marked the address as failed and extended
+the prefix to include an update. For each queued run it removed an
+event, changed a packet occurrence and shortened a hold by one
+nanosecond below the minimum. Replay rejected each change separately.
+
+| Q07 artifact | Location or SHA-256 |
+|---|---|
+| Results and captures | `/nix/store/aynzzwiicl7drjhgl2w17p4qnq9rm0l8-ilnp-delivery-kvm` |
+| Trace verifier | `/nix/store/h1zknqqlfls584m42mj1js017fy0iqan-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+| `delivery.json` | `e9d28c7e10148071ed54c58b5bb4affe73c9d2fe5585316ee5f8e38748c72135` |
+
+### Debug kernel evidence
+
+E06 ran the [serial debug target](../nix/README.md#debug-kernel-regressions)
+on both seventeen-patch kernels. Each build ran one namespace stress
+guest, one TCP guest with 36 inputs, two C controls and four Go
+recovery scenarios. All 14 endpoint boots per build passed 125 KUnit
+checks each. All 40 guest logs, including the 12 stock router logs,
+were contiguous from record zero through the end marker. There was
+no kernel WARN trace, panic, lockdep violation or sanitizer finding.
+The 40 boots shared the same five high-priority messages about the
+host CPU feature combination, ACPI IRQs 3 and 4, the IRC conntrack
+helper and missing regulatory.db. All appeared on the stock routers
+as well. The 14 KCSAN endpoints also reported non-strict mode and
+passed the three KCSAN startup selftests.
+
+Each kernel carried 148 marked echoes over six connections. The C
+controls moved from 0 to 1. The Go probes stayed on 0 after late
+replies for a removed link, then moved to 2. Losing just the first
+reply led to one move to 1. At both nonce sizes the namespace tests
+reused interface index 42 twice and verified reset delivery with
+no residual namespaces.
+
+| Kernel | Longest move | Largest echo gap | Kernel image SHA-256 |
+|---|---:|---:|---|
+| KASAN | 7.789 s | 0.104743 s | `204678147ce8fdd0880739f7f74f353c78588f23fa891ba4a8af2780d95560bd` |
+| KCSAN | 8.009 s | 0.319002 s | `5169f230ce94c679bdac501e3a0c1592696a53b33fabdc4782893d5d060ec656` |
+
+Output `/nix/store/0zwk97c92vh29572zqp07bjnbkwf46k0-ilnp-debug-kvm` includes
+`debug.json` with SHA-256 `137abd9ec4e0c8e26d65a25716bbdb3a9577a60d5ab7081e4a4fb3f320a4beaf`.
+Two read-only replays matched byte for byte. H21 removed a plan row
+or lockdep and changed 12 items separately on each build, including
+a late warning, failed KUnit case, missing drop, truncated capture
+and leftover namespace. All 26 copies failed replay. For changes to
+run artifacts the check recomputed their hashes before replay.
+
+### Unit target evidence
+
+W04 ran [the unit target](../nix/README.md#go-and-kernel-unit-tests).
+The 77 Go observations and 121 KUnit plan rows overlap on 28 IDs.
+The report keeps NID-003's live handover and NETNS-001's namespace
+check separate. See [wire evidence](#wire-and-identity-evidence)
+and [session evidence](#session-and-routing-evidence) for those layers.
+
+Output `/nix/store/r7nrgd6znwbsia6i2hl47vkx9sl2g01j-ilnp-unit` includes
+`unit.json` with SHA-256 `3a23e87cedfa213af44565a30bc1f8b4c823de72623727d54ecf7ad17746b630`.
+Two read-only replays matched. Removing one passing result at a
+time for `WIRE-001/4`, `NID-001/local`, `TRACE-007` or `GO-004`
+made replay exit nonzero and identify the missing case.
+
+### Endurance and seeded evidence
+
+E02 used the [endurance runner](../nix/README.md#endurance-and-seeded-handovers)
+on the seventeen-patch Linux 7.4 kernel. One client and one server
+kept their original cookies and application addresses through 25
+circuits of links 0 → 1 → 2 → 3 → 0. The longest move took 9.042 s
+and the largest echo gap was 1.033402 s. All 402 checkpoints replayed.
+The closed captures contained 25,153 ILNP packets, one TCP handshake,
+200 acknowledged locator changes and 1,110 marked echoes.
+
+E03 started new guests for each seed. Each of the four starting links
+ran with both nonce sizes, both flow counts and both delays. The router
+recorded 43,266 ILNP packets and 256 acknowledged updates across
+the 32 runs. The forward queue delayed 1,533 candidate packets during
+moves 1 and 3. The server received all packets in the expected order.
+No delay was scheduled on moves 2 and 4. The longest move took
+12.154 s and the largest echo gap was 1.719062 s.
+
+E04 read seed 31 from E03 without regenerating the route. In fresh
+guests, each of the two connections delivered 54 marked echoes. None
+of those markers occurred in the earlier run. A separate guest completed another 100 namespace
+cycles in 7.617 s.
+
+H20 replayed all 34 results twice with the final Nix verifier.
+In separate copies it changed individual checkpoints, digests, capture
+bounds, socket queries, timing, cuts and markers. On seeds 1 and 31 it
+also changed delay durations, packet ordinals and schedules, or removed
+a queue event. All 35 changes failed after recomputing the artifact
+hashes. The N05, P09 and Q07 reports still matched. These were direct
+development runs. The four-hour packaged acceptance target remains open.
+
+| Evidence | Location or SHA-256 |
+|---|---|
+| Final runner | `/nix/store/fkx92z9axxhk5994si4wllsxihy9n6sp-test-handover-vm/bin/test-handover-vm` |
+| Final trace verifier | `/nix/store/9wyl2fzxyacdnaiw32qwzcsqj1h39qg1-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+| E02 `result.json` | `bd9858cb4c1ea4efad5e3530687760c58831532733146fe9c7ce4b98d893c2f8` |
+| E02 `chunks.jsonl` | `13433e52478c4499e551dc7e48da112b9e86e89bf50be49823474ee60c0c6d80` |
+| E03 sorted GNU SHA-256 manifest of `seed-*/result.json` | `34b7575d0970500989dcb0b755666a14b7e66cf49503be385b8f12475b626a5b` |
+| E04 seed 31 `result.json` | `62db477b29586edd84c0d9a019b98a9140cf862b068d81fadab349dcb2bb9ff9` |
+| E04 cycles `result.json` | `0ca3313207bafe47165a7880be3c8553302f1e84a5ba4bbd1939da4832d4520d` |
+| Combined `variants.json` | `a2853b41f121d1ae5eeac3a48dd0c3ac9350dda61de38292d4086f2a1d5897e1` |
+
+### Namespace cycling evidence
+
+E01 used the [cycling runner](../nix/README.md#namespace-cycling) in
+one boot. Each request created two namespaces with the original names,
+addresses and ports. Both sockets reported the expected strict path
+before and after echoing a fresh marker. Both directions reached EOF
+before namespace removal.
+
+All 100 requests finished in 7.538 seconds. The longest took 0.089
+seconds. The transcript contains one boot ID, 50 connections per nonce
+size, 100 distinct echoes and 200 distinct namespace cookies. After
+every cycle the named namespace list was empty and PID 1 had no new
+children. A separate stress run passed at both sizes.
+
+H19 changed the last echo, nonce size, boot ID, namespace cookies,
+close result, child list and namespace list individually. Replay
+rejected all seven edits.
+
+| E01 artifact | Location or SHA-256 |
+|---|---|
+| Runner | `/nix/store/w236d9bhq4xman1pcjw5d8bp7hndgl4d-test-handover-vm` |
+| `result.json` | `97cf9164a3adf0d21557e8d895e0c7cba732da39dd04ca349dca339a8082f194` |
+| `client.jsonl` | `940eb8af642b85b92dee840beec7ef7413b9a840b7b33ea4faeef2d354d72d12` |
+| `client.log` | `af47adaeb31c3c68f951101f24993a25057a9d311cef600b959e38e02e5d4c43` |
+
 ### Scheduled listener evidence
 
 P03 exercised scenario decoding, per-port accounting and replay.
@@ -1148,9 +1342,11 @@ separately while the set of sockets is stable. No concurrent attach or
 detach is inferred from those samples. The scale cases briefly stop sending
 timer records for capture checks. The five-second echo deadline remains
 active throughout.
-The results above span several development builds. Eight controlled
-disruption cases, endurance runs, debug builds and acceptance on a
-single candidate remain open.
+The delay cases also drain outstanding echoes before live capture
+checks. The 250 ms pause buffers traffic while the interface stays up.
+The default non-strict KCSAN configuration samples accesses. A clean run covers the exercised schedules
+and provides no guarantee about every possible interleaving.
+Acceptance on a single candidate remains open.
 
 ### Implementation log
 
@@ -1174,6 +1370,11 @@ single candidate remain open.
 | 2026-12-26 | T08 | Verified four overlapping links and stationary traffic, then replayed all 16 variants | H15, P08, P09 |
 | 2026-12-26 | T09-T01 and T09-T03 | Calibrated the private queue and verified handover after out-of-order delivery | F013, Q01–Q03, H16 |
 | 2026-12-26 | T09-T02 | Verified late locator replies, first-reply loss and timeout recovery. All P0 rows have passing evidence | Q04, Q05, H17 |
+| 2026-12-26 | T09-T03 | Verified the final eight P1 cases and repeated the full delivery suite | Q06, Q07, H18 |
+| 2026-12-26 | T11-T02 | Verified 100 transfers and complete namespace teardown in one boot | E01, H19 |
+| 2026-12-26 | T11-T01 | Verified incremental replay, one 100-move connection and all 32 seeded routes. Repeated seed 31 with fresh markers | E02–E04, H20 |
+| 2026-12-26 | T11-T03 | Verified both debug builds with full kernel logs, namespace fixtures, C controls and Go recovery | E05, E06, H21 |
+| 2026-12-26 | T12 | Packaged the Go and KUnit checks and replayed the unit and debug reports | W04, H21 |
 
 ## Task and variant registers
 
@@ -1651,7 +1852,7 @@ will retain its original classification and link to a finding.
 |---|---|---|---|---|---|
 | T09-T01 | Calibrate impairment evidence | Complete | — | Q02, Q03, H16 | Six captures, measured delay, explicit loss and recovery, missing record rejected |
 | T09-T02 | Cancel and retry updates | Complete | — | Q04, Q05, H17 | Ten runs across both nonce sizes, one path change per connection |
-| T09-T03 | Delay and reorder data | In progress | — | Q02, Q03, H16 | MOVE-012 passed. MOVE-010, MOVE-011 and MOVE-014 remain |
+| T09-T03 | Delay and reorder data | Complete | — | Q03, Q06, Q07, H18 | Ten data and readiness cases at both nonce sizes |
 
 ### [T09-T02 Cancel and retry updates](linux-ilnp-testing-implementation-plan.md#t09-t02-cancel-and-retry-updates)
 
@@ -1672,16 +1873,16 @@ will retain its original classification and link to a finding.
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| MOVE-010/go-4 | Corner | Wait for preferred address | No early B selection, Stay while tentative, Move after readiness | New | Not started | Not run | — |
-| MOVE-010/go-12 | Corner | Wait for preferred address | No early B selection, Stay while tentative, Move after readiness | New | Not started | Not run | — |
-| MOVE-011/go-4-25ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Not started | Not run | — |
-| MOVE-011/go-4-100ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Not started | Not run | — |
-| MOVE-011/go-12-25ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Not started | Not run | — |
-| MOVE-011/go-12-100ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Not started | Not run | — |
+| MOVE-010/go-4 | Corner | Wait for preferred address | No early B selection, Stay while tentative, Move after readiness | New | Complete | Pass | Q07, 2097.751 ms, result `097a4c2b99e2` |
+| MOVE-010/go-12 | Corner | Wait for preferred address | No early B selection, Stay while tentative, Move after readiness | New | Complete | Pass | Q07, 2093.103 ms, result `7c07609779ba` |
+| MOVE-011/go-4-25ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Complete | Pass | Q07, 25.079 ms, result `766f3f188169` |
+| MOVE-011/go-4-100ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Complete | Pass | Q07, 100.113 ms, result `fa0e02e1e4ee` |
+| MOVE-011/go-12-25ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Complete | Pass | Q07, 25.079 ms, result `8e2a035137d1` |
+| MOVE-011/go-12-100ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Complete | Pass | Q07, 100.069 ms, result `e757f90739a3` |
 | MOVE-012/go-4 | Corner | Reorder two data segments | Observed reordering, exact ordered application delivery, subsequent Move succeeds | New | Complete | Pass | Q03, 23 echoes, result `518641c86154` |
 | MOVE-012/go-12 | Corner | Reorder two data segments | Observed reordering, exact ordered application delivery, subsequent Move succeeds | New | Complete | Pass | Q03, 23 echoes, result `02afbd6902f5` |
-| MOVE-014/go-4 | Corner | Interrupt new path briefly | First post-cut marker eventually echoed on B within five seconds, original sockets and payload intact | New | Not started | Not run | — |
-| MOVE-014/go-12 | Corner | Interrupt new path briefly | First post-cut marker eventually echoed on B within five seconds, original sockets and payload intact | New | Not started | Not run | — |
+| MOVE-014/go-4 | Corner | Interrupt new path briefly | First post-cut marker eventually echoed on B within five seconds, original sockets and payload intact | New | Complete | Pass | Q07, 250.115 ms, result `21094ab420ce` |
+| MOVE-014/go-12 | Corner | Interrupt new path briefly | First post-cut marker eventually echoed on B within five seconds, original sockets and payload intact | New | Complete | Pass | Q07, 250.117 ms, result `769a38da4ca1` |
 
 ## T10 register
 
@@ -1725,74 +1926,74 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T11-T01 | Long-lived and seeded flows | Not started | — | — | — |
-| T11-T02 | Namespace cycling | Not started | — | — | — |
-| T11-T03 | Debug builds | Not started | — | — | — |
+| T11-T01 | Long-lived and seeded flows | Complete | — | E02–E04, H20 | Full and incremental replay agreed on 100 moves and all 32 seeded schedules |
+| T11-T02 | Namespace cycling | Complete | — | E01, H19, E04, H20 | 100 cycles, 200 fresh namespaces, no residual test processes |
+| T11-T03 | Debug builds | Complete | — | E05, E06, H21 | All 16 cases passed, 40 guest logs checked |
 
 ### [T11-T01 Long-lived and seeded flows](linux-ilnp-testing-implementation-plan.md#t11-t01-long-lived-and-seeded-flows)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| SOAK-001 | Upper boundary | Keep original connection for 100 moves | Exactly 100 completed moves, 1110 distinct marked echoes, original cookie pair and one handshake | New | Not started | Not run | — |
-| SOAK-002/seed-00 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-01 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-02 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-03 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-04 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-05 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-06 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-07 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-08 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-09 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-10 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-11 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-12 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-13 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-14 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-15 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-16 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-17 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-18 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-19 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-20 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-21 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-22 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-23 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-24 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-25 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-26 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-27 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-28 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-29 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-30 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Not started | Not run | — |
-| SOAK-002/seed-31 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Not started | Not run | — |
+| SOAK-001 | Upper boundary | Keep original connection for 100 moves | Exactly 100 completed moves, 1110 distinct marked echoes, original cookie pair and one handshake | New | Complete | Pass | E02, 1,110 marked echoes, 402 checkpoints, 200 updates |
+| SOAK-002/seed-00 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 0 → 2 → 1 → 2 → 3, 54 echoes, 13 delayed packets |
+| SOAK-002/seed-01 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 0 → 1 → 0 → 2 → 0, 108 echoes, 38 delayed packets |
+| SOAK-002/seed-02 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 0 → 1 → 2 → 1 → 3, 54 echoes, 10 delayed packets |
+| SOAK-002/seed-03 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 0 → 1 → 3 → 2 → 1, 108 echoes, 45 delayed packets |
+| SOAK-002/seed-04 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 1 → 0 → 3 → 0 → 1, 54 echoes, 11 delayed packets |
+| SOAK-002/seed-05 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 1 → 3 → 2 → 0 → 1, 108 echoes, 50 delayed packets |
+| SOAK-002/seed-06 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 1 → 3 → 1 → 0 → 2, 54 echoes, 21 delayed packets |
+| SOAK-002/seed-07 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 1 → 2 → 3 → 2 → 3, 108 echoes, 57 delayed packets |
+| SOAK-002/seed-08 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 2 → 0 → 1 → 0 → 3, 54 echoes, 18 delayed packets |
+| SOAK-002/seed-09 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 2 → 1 → 0 → 2 → 1, 108 echoes, 64 delayed packets |
+| SOAK-002/seed-10 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 2 → 3 → 1 → 2 → 3, 54 echoes, 18 delayed packets |
+| SOAK-002/seed-11 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 2 → 1 → 3 → 2 → 0, 108 echoes, 44 delayed packets |
+| SOAK-002/seed-12 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 3 → 1 → 0 → 2 → 3, 54 echoes, 13 delayed packets |
+| SOAK-002/seed-13 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 3 → 1 → 3 → 0 → 1, 108 echoes, 41 delayed packets |
+| SOAK-002/seed-14 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 3 → 0 → 3 → 2 → 1, 54 echoes, 12 delayed packets |
+| SOAK-002/seed-15 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 3 → 0 → 1 → 0 → 1, 108 echoes, 48 delayed packets |
+| SOAK-002/seed-16 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 0 → 2 → 1 → 2 → 3, 54 echoes, 25 delayed packets |
+| SOAK-002/seed-17 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 0 → 3 → 1 → 3 → 0, 108 echoes, 112 delayed packets |
+| SOAK-002/seed-18 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 0 → 1 → 2 → 1 → 2, 54 echoes, 20 delayed packets |
+| SOAK-002/seed-19 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 0 → 3 → 2 → 1 → 3, 108 echoes, 101 delayed packets |
+| SOAK-002/seed-20 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 1 → 3 → 2 → 3 → 1, 54 echoes, 26 delayed packets |
+| SOAK-002/seed-21 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 1 → 0 → 3 → 0 → 3, 108 echoes, 101 delayed packets |
+| SOAK-002/seed-22 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 1 → 0 → 3 → 2 → 0, 54 echoes, 26 delayed packets |
+| SOAK-002/seed-23 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 1 → 2 → 3 → 1 → 3, 108 echoes, 109 delayed packets |
+| SOAK-002/seed-24 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 2 → 3 → 0 → 1 → 3, 54 echoes, 27 delayed packets |
+| SOAK-002/seed-25 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 2 → 1 → 2 → 1 → 3, 108 echoes, 105 delayed packets |
+| SOAK-002/seed-26 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 2 → 3 → 1 → 2 → 3, 54 echoes, 23 delayed packets |
+| SOAK-002/seed-27 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 2 → 3 → 1 → 0 → 2, 108 echoes, 103 delayed packets |
+| SOAK-002/seed-28 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 3 → 0 → 1 → 2 → 0, 54 echoes, 28 delayed packets |
+| SOAK-002/seed-29 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 3 → 2 → 3 → 2 → 1, 108 echoes, 107 delayed packets |
+| SOAK-002/seed-30 | Corner | Repeat seeded changes | Four moves, 54 marked echoes, one handshake per flow | New | Complete | Pass | E03, 3 → 2 → 3 → 0 → 3, 54 echoes, 19 delayed packets |
+| SOAK-002/seed-31 | Corner | Repeat seeded changes | Four moves, 108 marked echoes, one handshake per flow | New | Complete | Pass | E03, 3 → 0 → 2 → 0 → 3, 108 echoes, 98 delayed packets |
 
 ### [T11-T02 Namespace cycling](linux-ilnp-testing-implementation-plan.md#t11-t02-namespace-cycling)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| SOAK-003 | Upper boundary | Check repeated teardown | Correct data every cycle, empty namespace inventory between cycles, no surviving test processes | New | Not started | Not run | — |
+| SOAK-003 | Upper boundary | Check repeated teardown | Correct data every cycle, empty namespace inventory between cycles, no surviving test processes | New | Complete | Pass | E01 and E04, 50 per size in each run |
 
 ### [T11-T03 Debug builds](linux-ilnp-testing-implementation-plan.md#t11-t03-debug-builds)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| SOAK-004/kasan-4-move-007 | Corner | Repeat MOVE-007 with lockdep | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Not started | Not run | — |
-| SOAK-004/kasan-4-move-008 | Corner | Repeat MOVE-008 with lockdep | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Not started | Not run | — |
-| SOAK-004/kasan-4-route-003 | Corner | Repeat ROUTE-003 with lockdep | Observe a new offer and retry, A echoes during each cycle, close delivers reset | New | Not started | Not run | — |
-| SOAK-004/kasan-4-tcp-007 | Corner | Repeat TCP-007 with lockdep | Peer observes reset, teardown completes, no remaining fixture namespaces | New | Not started | Not run | — |
-| SOAK-004/kasan-12-move-007 | Corner | Repeat MOVE-007 with lockdep | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Not started | Not run | — |
-| SOAK-004/kasan-12-move-008 | Corner | Repeat MOVE-008 with lockdep | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Not started | Not run | — |
-| SOAK-004/kasan-12-route-003 | Corner | Repeat ROUTE-003 with lockdep | Observe a new offer and retry, A echoes during each cycle, close delivers reset | New | Not started | Not run | — |
-| SOAK-004/kasan-12-tcp-007 | Corner | Repeat TCP-007 with lockdep | Peer observes reset, teardown completes, no remaining fixture namespaces | New | Not started | Not run | — |
-| SOAK-004/kcsan-4-move-007 | Corner | Repeat MOVE-007 with lockdep | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Not started | Not run | — |
-| SOAK-004/kcsan-4-move-008 | Corner | Repeat MOVE-008 with lockdep | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Not started | Not run | — |
-| SOAK-004/kcsan-4-route-003 | Corner | Repeat ROUTE-003 with lockdep | Observe a new offer and retry, A echoes during each cycle, close delivers reset | New | Not started | Not run | — |
-| SOAK-004/kcsan-4-tcp-007 | Corner | Repeat TCP-007 with lockdep | Peer observes reset, teardown completes, no remaining fixture namespaces | New | Not started | Not run | — |
-| SOAK-004/kcsan-12-move-007 | Corner | Repeat MOVE-007 with lockdep | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Not started | Not run | — |
-| SOAK-004/kcsan-12-move-008 | Corner | Repeat MOVE-008 with lockdep | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Not started | Not run | — |
-| SOAK-004/kcsan-12-route-003 | Corner | Repeat ROUTE-003 with lockdep | Observe a new offer and retry, A echoes during each cycle, close delivers reset | New | Not started | Not run | — |
-| SOAK-004/kcsan-12-tcp-007 | Corner | Repeat TCP-007 with lockdep | Peer observes reset, teardown completes, no remaining fixture namespaces | New | Not started | Not run | — |
+| SOAK-004/kasan-4-move-007 | Corner | Repeat MOVE-007 with lockdep | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kasan-4-move-008 | Corner | Repeat MOVE-008 with lockdep | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kasan-4-route-003 | Corner | Repeat ROUTE-003 with lockdep | Observe a new offer and retry, A echoes during each cycle, close delivers reset | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kasan-4-tcp-007 | Corner | Repeat TCP-007 with lockdep | Peer observes reset, teardown completes, no remaining fixture namespaces | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kasan-12-move-007 | Corner | Repeat MOVE-007 with lockdep | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kasan-12-move-008 | Corner | Repeat MOVE-008 with lockdep | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kasan-12-route-003 | Corner | Repeat ROUTE-003 with lockdep | Observe a new offer and retry, A echoes during each cycle, close delivers reset | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kasan-12-tcp-007 | Corner | Repeat TCP-007 with lockdep | Peer observes reset, teardown completes, no remaining fixture namespaces | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kcsan-4-move-007 | Corner | Repeat MOVE-007 with lockdep | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kcsan-4-move-008 | Corner | Repeat MOVE-008 with lockdep | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kcsan-4-route-003 | Corner | Repeat ROUTE-003 with lockdep | Observe a new offer and retry, A echoes during each cycle, close delivers reset | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kcsan-4-tcp-007 | Corner | Repeat TCP-007 with lockdep | Peer observes reset, teardown completes, no remaining fixture namespaces | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kcsan-12-move-007 | Corner | Repeat MOVE-007 with lockdep | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kcsan-12-move-008 | Corner | Repeat MOVE-008 with lockdep | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kcsan-12-route-003 | Corner | Repeat ROUTE-003 with lockdep | Observe a new offer and retry, A echoes during each cycle, close delivers reset | New | Complete | Pass | [E06](#debug-kernel-evidence) |
+| SOAK-004/kcsan-12-tcp-007 | Corner | Repeat TCP-007 with lockdep | Peer observes reset, teardown completes, no remaining fixture namespaces | New | Complete | Pass | [E06](#debug-kernel-evidence) |
 
 ## T12 register
 
@@ -1800,8 +2001,8 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T12-T01 | Package the runners | Not started | — | — | — |
-| T12-T02 | Check artifacts and replay | Not started | — | — | — |
+| T12-T01 | Package the runners | In progress | — | E06, W04 | Unit and debug targets available. Extended and soak targets remain |
+| T12-T02 | Check artifacts and replay | In progress | — | H20, H21 | Unit and debug reports reproduced. Finish cross-suite manifests and packaged endurance replay |
 
 ## T13 register
 

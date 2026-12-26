@@ -6,6 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import conditions
 import delivery
 import recovery
 from path_report import replay
@@ -32,6 +33,8 @@ def missing_drop(path, trace, nonce, events):
 def check_delivery(path, kernel, schedule, trace):
     case, nonce = schedule["case"], schedule["nonce_bytes"]
     observed = replay(path, kernel, schedule, trace)
+    if case == conditions.READY:
+        return observed
     delivered = json.loads(subprocess.check_output(
         [trace, "-delivery", "-dir", path, "-nonce", str(nonce)], timeout=5))
     expected = observed["wire"].copy()
@@ -44,7 +47,7 @@ def check_delivery(path, kernel, schedule, trace):
     if case in recovery.CASES:
         observed.update(held_replies=sum(e["Action"] == "hold" for e in events),
                         dropped_replies=sum(e["Action"] == "drop" for e in events))
-    else:
+    elif case not in conditions.QUEUED:
         observed["pair_arrival"] = [e["Delivered"] for e in events[:2]]
         if case == delivery.CALIBRATE:
             delay = events[2]
@@ -58,14 +61,14 @@ def check_delivery(path, kernel, schedule, trace):
 def report(out, trace="ilnp-trace"):
     kernel = (out / "kernels.sha256").read_text().split()[1]
     modes = {delivery.CALIBRATE: "calibrate", delivery.REORDER: "reorder",
-             **dict.fromkeys(recovery.CASES, "recovery")}
-    prefixes = tuple(f"| {case}/" for case in modes if case != delivery.CALIBRATE)
-    rows = plan_rows((out / "plan.md").read_text(), prefixes, 12)
+             **dict.fromkeys(recovery.CASES, "recovery"), **dict.fromkeys(conditions.CASES, "conditions")}
+    prefixes = tuple(f"| {case.partition('/')[0]}/" for case in modes if case != delivery.CALIBRATE)
+    rows = plan_rows((out / "plan.md").read_text(), prefixes, 20)
     calibration = {}
     for case, mode in modes.items():
         for probe in probes(case):
             for nonce in (4, 12):
-                key = f"{case}/{probe}-{nonce}"
+                key = conditions.key(case, nonce) if case in conditions.CASES else f"{case}/{probe}-{nonce}"
                 path = out / mode / key.replace("/", "-")
                 schedule = path_schedule(case, probe, nonce, 17)
                 observed = check_delivery(path, kernel, schedule, trace)

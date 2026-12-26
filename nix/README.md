@@ -295,8 +295,8 @@ totals and final verdict. Run the host checks locally with
 
 Run the T09 queue calibration, ten
 [locator recovery variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t02-cancel-and-retry-updates)
-and two
-[MOVE-012 variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t03-delay-and-reorder-data)
+and ten
+[link condition and reordering variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t03-delay-and-reorder-data)
 on x86_64 Linux with KVM. The build runs both nonce sizes serially,
 using fresh guests for each run.
 
@@ -306,11 +306,13 @@ cat "$out/delivery.json"
 nix run path:.#ilnp-trace -- -dir "$out/recovery/MOVE-008-c-4" -nonce 4 -delivery
 nix run path:.#ilnp-trace -- -dir "$out/calibrate/T09-T01-go-4" -nonce 4 -delivery
 nix run path:.#ilnp-trace -- -dir "$out/reorder/MOVE-012-go-12" -nonce 12 -delivery
+nix run path:.#ilnp-trace -- -dir "$out/conditions/MOVE-011-go-4-100ms" -nonce 4 -delivery
+nix run path:.#ilnp-trace -- -dir "$out/conditions/MOVE-010-go-12" -nonce 12
 ```
 
-Use `test-handover-vm --mode recovery`, `--mode calibrate` or
-`--mode reorder` for one matrix. Add `--nonce 4` or `--nonce 12`
-to select a nonce size. Each run puts a one-way queue between the
+Use `test-handover-vm --mode recovery`, `--mode calibrate`, `--mode conditions`
+or `--mode reorder` for one matrix. Add `--nonce 4` or `--nonce 12`
+to select a nonce size. All runs except MOVE-010 put a one-way queue between the
 router and server using a Unix datagram socket in the lab's temporary
 directory. The worker stops and its socket is removed even on interruption.
 
@@ -346,6 +348,21 @@ in sequence. The client compares each echoed record byte for byte.
 | `calibrate` | Delay one marked request by 25 ms, drop the next once and let retransmission through | All 24 markers echoed on link 0, including ten clean echoes after recovery. Replay must reject a copy missing the drop record. |
 | `reorder` | Add link 1, confirm the update, echo on 1, withdraw 0 and confirm again | All 23 markers echoed on the original sockets, including ten on link 1 after withdrawal. No packet loss. |
 
+#### Link conditions
+
+The `conditions` matrix runs each case with both nonce sizes. The
+original sockets must move once and deliver ten echoes after the cut.
+
+| Case | Action | Required evidence |
+|---|---|---|
+| MOVE-010 | Extend IPv6 duplicate address detection on c1 | Two tentative observations at least two seconds apart, ten intervening echoes on 0, no early update on r0 or rs, then a preferred address on 1 |
+| MOVE-011 | Delay each ILNP packet from 1 towards the server by 25 or 100 ms | The queue covers the overlap echo through the withdrawal, then normal forwarding resumes |
+| MOVE-014 | Pause forwarding to the server for 250 ms starting with the first marked request after withdrawal | The request reaches s0 in order and returns within five seconds |
+
+The last two cases use a FIFO from `rs` to `s0`. Reverse traffic stays
+connected. The interruption keeps the interface up and buffers traffic.
+Read `delivery.json` for the observed tentative interval or queue timings.
+
 #### Replay
 
 The normal verifier checks the four access captures against `rs.pcap`.
@@ -358,6 +375,26 @@ Replay compares IPv6 bytes except the hop limit, checks actual arrival
 order and reassembles the echo stream from the delivered packets.
 The [report](microvms/delivery_report.py) also checks artifact hashes,
 the schedule, query positions, socket cookies and timing budgets.
+
+### Go and kernel unit tests
+
+The [unit target](microvms/unit.nix) reuses the two endpoint boots and
+Go results from the [wire tests](#wire-and-identity-tests). It adds the
+Go client and trace tests, including the command-line verifier.
+
+```sh
+nix build path:.#test-ilnp-unit --out-link result-unit --max-jobs 1 --keep-failed -L
+python3 -B nix/microvms/unit_report.py result-unit | cmp - result-unit/unit.json
+jq '.variants[] | select(.pending != [])' result-unit/unit.json
+```
+
+The [report](microvms/unit_report.py) matches 77 named Go cases and
+121 KUnit plan rows across 170 distinct IDs. Both endpoints must pass
+the five original KUnit tests and 120 parameters. The isolation test
+supplies the kernel observation for NETNS-001. The report lists the
+live layers separately in `pending`. NID-003 also needs the C handover
+from the wire report and NETNS-001 needs the namespace stress evidence
+from [session tests](#session-and-isolation-tests).
 
 ### Wire and identity tests
 
@@ -617,6 +654,124 @@ on the original ports in `rs.pcap`. The IPv6 next header must be TCP
 for those markers. The strict stream must complete 43 marked echoes
 and six update exchanges. The stock and disabled controls are included
 in `test-handover-kvm`.
+
+### Endurance and seeded handovers
+
+[SOAK-001 and SOAK-002](../docs/linux-ilnp-testing-implementation-plan.md#t11-t01-long-lived-and-seeded-flows)
+use the same strict Go probes as the short handovers. Run them serially
+on a KVM host. Keep the output directory for replay.
+
+```sh
+out=$(mktemp -d)
+vm=$(nix build path:.#test-handover-vm --no-link --print-out-paths)
+trace=$(nix build path:.#ilnp-trace --no-link --print-out-paths)
+"$vm/bin/test-handover-vm" --mode endurance --artifacts "$out/endurance"
+"$vm/bin/test-handover-vm" --mode seeded --artifacts "$out/seeded"
+PATH="$trace/bin:$PATH" python3 -B nix/microvms/soak_report.py "$out/endurance"
+PATH="$trace/bin:$PATH" python3 -B nix/microvms/soak_report.py "$out/seeded/seed-31"
+```
+
+The long run starts on link 0 and repeats 1 → 2 → 3 → 0 25 times
+without restarting the guests. It allows 3,600 seconds after boot.
+Ten initial echoes and eleven per move give 1,110 distinct markers.
+Each move requires an acknowledged overlap, a marked echo on the new
+link, removal of the old link, an acknowledged withdrawal and ten
+more echoes on the new link. Each endpoint reports its original socket
+cookie and current locator at every marker group.
+
+Each seed from 0 through 31 starts fresh guests. Bits 0 and 1 choose
+one or two flows and 4 or 12 nonce bytes. Bits 2–3 choose the starting
+link. Each of four moves takes the first entry of a seeded permutation
+of the other three links. Bit 4 selects 25 or 100 ms of delay on the
+candidate during moves 1 and 3. The [forward queue](#link-conditions)
+delays every candidate packet through the withdrawal. The verifier
+compares the router and server captures with the queue log. Moves 2
+and 4 have no delay. The ordinary 180-second run limit applies.
+
+To rerun a specific route in new guests, pass its expanded schedule.
+The runner reads the recorded steps directly and generates fresh markers.
+
+```sh
+"$vm/bin/test-handover-vm" --scenario "$out/seeded/seed-31/scenario.json" \
+  --artifacts "$out/repeat-31"
+```
+
+During a run, `ilnp-trace -follow` reads the new portion of each capture
+after the probes drain their outstanding echoes. `chunks.jsonl` records
+the five byte offsets, journal position, packet totals and cumulative
+SHA-256 of each reassembled echo stream. Each verifier response has a
+three-second deadline. The original 4 MiB per-direction bound applies.
+After shutdown the runner compares checkpoint replay with a separate
+full verification, including any final ACKs. The offline report also
+checks the saved artifact hashes, schedule, client transcript, timings
+and endpoint queries. It requires no guests or network access.
+
+### Namespace cycling
+
+[SOAK-003](../docs/linux-ilnp-testing-implementation-plan.md#t11-t02-namespace-cycling)
+runs 100 cycles in one patched guest. Each cycle reuses the same
+namespace names, addresses and ports. The guest negotiates a strict
+connection with alternating 4-byte and 12-byte nonces, echoes a fresh
+marker, verifies both EOFs and removes the namespaces.
+
+```sh
+# For a combined report, reuse the output directory from the endurance run.
+out=${out:-$(mktemp -d)}
+nix run path:.#test-handover-vm -- --mode cycles --artifacts "$out/cycles"
+python3 -B nix/microvms/cycles.py "$out/cycles"
+```
+
+The runner prints progress after every cleanup. It allows 90 seconds
+per request and 1800 seconds for the campaign. Replay checks the hashes
+and serial transcript, requires one boot ID and 200 distinct namespace
+cookies, and rejects any leftover named namespace or new child of PID 1.
+
+To reconcile all 34 endurance results, keep `endurance`, `seeded` and
+`cycles` under one parent directory. From the same checkout run
+`PATH="$trace/bin:$PATH" python3 -B nix/microvms/soak_report.py "$out"`.
+This saves `variants.json` with one result per plan row, checks that all
+runs used the same kernel and rejects reused handover markers.
+
+### Debug kernel regressions
+
+Run the [16 SOAK-004 variants](../docs/linux-ilnp-testing-implementation-plan.md#t11-t03-debug-builds)
+on separate KASAN and KCSAN kernels with lockdep. Keep the output link
+until you have finished replay. The first command needs an x86_64 KVM
+builder. The second uses the saved files and the packaged trace verifier.
+
+```sh
+nix build path:.#test-ilnp-debug --out-link result-debug --keep-failed --max-jobs 1 -L
+out=$(readlink -f result-debug)
+PATH="$out:$PATH" python3 -B nix/microvms/debug_report.py "$out" | cmp - "$out/debug.json"
+```
+
+The [runner](microvms/debug_report.py) starts one lab at a time.
+Each build runs namespace stress and the TCP matrix. The former recycles
+interface index 42 during locator retries. The latter requires a peer
+reset while an update is pending and checks for leftover namespaces.
+At each nonce size the C control moves one connection to link 1. Two Go
+runs hold replies until link 1 disappears or drop only the first reply.
+Replay checks the router and server captures, queue events, socket
+queries, C stream digests, marker counts and timing limits.
+
+Each run retains serial output in `*.log` and the kernel ring buffer in
+`*.kmsg`. The controller reads from record zero through a role-specific
+end marker before stopping QEMU. It rejects missing records and kernel
+diagnostics, including warnings after the KUnit totals. Every debug
+endpoint must report the selected sanitizer, lockdep and the complete
+125-case KUnit suite. The router uses the stock kernel. The report
+checks the kernel images against `kernels.sha256`, checks the saved
+configurations and ties each result to its launch command and log.
+
+For a writable copy of the evidence from one build, choose a fresh
+directory and use the same driver directly. The command stops on the
+first failure and retains the completed runs and failing directory.
+
+```sh
+work=$(mktemp -d)
+lab=$(nix build path:.#test-handover-kasan --no-link --print-out-paths)
+python3 -B nix/microvms/debug_report.py "$work" --run kasan "$lab/bin/test-handover-vm"
+```
 
 ### Additional regressions
 

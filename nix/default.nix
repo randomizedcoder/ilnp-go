@@ -107,6 +107,10 @@ let
   dnsTestServer = import ./apps/dns-test-server.nix { inherit pkgs; };
   upstreamCheckout = import ./apps/upstream-checkout.nix { inherit pkgs; };
   upstream = import ./upstream { inherit pkgs lib mkGoCheck; };
+  cross = import ./cross.nix {
+    inherit pkgs lib mkGoCheck;
+    inherit (goModules) vendoredSource;
+  };
   pdnsTestServer = import ./apps/pdns-test-server.nix {
     inherit pkgs;
     inherit (upstream) pdnsPatched;
@@ -124,7 +128,8 @@ let
       zoneFile = "${src}/testdata/zones/ilnp.test.zone";
       ilnpv6Testdata = "${goSrc}/ilnpv6/testdata";
     }
-    // upstream.checks;
+    // upstream.checks
+    // cross.checks;
 
   mkApp = drv: {
     type = "app";
@@ -134,6 +139,7 @@ in
 {
   packages =
     binaries
+    // cross.packages
     // lib.optionalAttrs kvmLab {
       handover-stock = stock;
       handover-enabled = enabled;

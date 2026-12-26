@@ -444,6 +444,9 @@ The [target index](nix/README.md#checks) lists them.
 The flake also works on Apple silicon macOS (`aarch64-darwin`): the dev
 shell, the DNS tools and every check except the PowerDNS one. The kernel
 lab needs x86_64 Linux; see [platforms](nix/README.md#platforms).
+`nix build path:.#ilnp-go-linux-riscv64` cross-compiles the binaries; the
+[cross targets](nix/README.md#cross-targets) also cover arm64, big-endian
+s390x and macOS.
 
 `ilnp-lookup` (the default package) follows the LP and prints:
 

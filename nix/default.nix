@@ -133,6 +133,15 @@ in
         inherit pkgs wire handover;
         lab = lab kunitKernel;
       };
+      test-ilnp-delivery = import ./microvms/paths.nix {
+        queued = true;
+        inherit pkgs enabled handover;
+        trace = binaries.ilnp-trace;
+      };
+      test-ilnp-paths = import ./microvms/paths.nix {
+        inherit pkgs enabled handover;
+        trace = binaries.ilnp-trace;
+      };
       test-ilnp-tcp = import ./microvms/tcp.nix {
         inherit
           pkgs

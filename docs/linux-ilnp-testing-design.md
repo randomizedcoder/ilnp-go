@@ -314,8 +314,8 @@ a run in which the impairment never took effect.
 
 | Event | Required observation |
 |---|---|
-| First offer | The same [1,0] offer crosses r0 and rs. The server's reply enters rs. |
-| First reply dropped | The router records one drop. No matching reply exits r0. A fresh echo still crosses r0 and both queries show 0. |
+| First offer | The same [1,0] offer crosses r0 and rs. The server's reply enters the rs queue at s0. |
+| First reply dropped | The queue records one drop. No matching reply reaches rs or r0. A fresh echo still crosses r0 and both queries show 0. |
 | Retry | A second [1,0] offer crosses both segments. Its reply enters rs and exits r0. |
 | Switch | Only after delivery of that reply can the first link 1 marker and echo count. Both queries show 1. |
 | Cut | The [1] withdrawal and its reply cross r1 and rs. Ten new echoes arrive on 1. The drop record is consumed exactly once. |

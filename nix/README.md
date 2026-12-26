@@ -181,10 +181,23 @@ bytes once. Older captures without summaries retain their original checks.
 
 ### Scheduled handovers
 
-Run all twelve single-stream variants with
-`nix run path:.#test-handover-vm -- --mode paths`. Add `--nonce 4` or
-`--nonce 12` to select six. Each variant gets fresh guests and its own
-directory. The command reports failures after trying every variant.
+Run the [16 T08 variants](../docs/linux-ilnp-testing-implementation-plan.md#t08-repeated-and-overlapping-moves)
+on x86_64 Linux with KVM. Each variant gets three fresh guests. The build
+runs one lab at a time and replays the closed captures against the
+schedule, marker journal and socket queries. It checks every artifact
+hash before adding the verdict to `variants.json`.
+
+```sh
+out=$(nix build path:.#test-ilnp-paths --no-link --print-out-paths -L)
+cat "$out/variants.json"
+nix run path:.#ilnp-trace -- -dir "$out/overlap/MOVE-006-go-12" -nonce 12
+```
+
+To run a subset, use `nix run path:.#test-handover-vm -- --mode paths`
+for the twelve traversal and reuse variants or `--mode overlap` for
+the four overlap and stationary variants. Add `--nonce 4` or `--nonce 12`
+to select one size. Each mode tries every selected variant before
+reporting failures.
 
 To run one [JSON scenario](microvms/scenarios/reverse.json), use a fresh
 output directory and replay its five captures from the repository root.
@@ -223,9 +236,27 @@ for the movement assertions.
 | MOVE-003 | Go | 0 → 1 → 0 → 1 | 43 | 6 |
 | MOVE-004 | Go | 0 → 1 → 2 → 3 → 0 | 55 | 8 |
 | MOVE-005 | Go | 0 → 3 → 1 → 2 | 43 | 6 |
+| MOVE-006 | Go | 0 → 1 → 2 → 3, then withdraw 0, 1 and 2 | 70 | 6 |
+| MOVE-009 | Go | Stay on 0 for 20 seconds | 20 | 0 |
 | MULTI-001 | Go | 0 → 1 → 2 → 3 | 43 per listener, 86 total | 6 shared |
 | MULTI-002 | Go | 0 → 1 → 2 | 22 and 32 | 4 shared |
 | MULTI-003 | Go | 0 → 1 | 21 and 22 | 2 shared |
+
+MOVE-006 waits an extra second before each new link so address creation
+times fall on distinct kernel ticks. The client sends each update over
+its current link. With all earlier links still up, the expected sets in
+preference order are `[1,0]`, `[2,0,1]` and `[3,0,1,2]`. As the first three
+links go down the sets shrink to `[3,1,2]`, `[3,2]` and `[3]`. After the
+initial ten marked echoes each acknowledged set must be followed by
+ten fresh echoes on its leading link and matching queries on both peers.
+A withdrawal also removes the source rule and checks that the old address
+and routes have gone.
+
+MOVE-009 keeps the probe sending a frame every 100 ms between two groups
+of ten marked echoes. The client transcript must show at least 20 seconds
+between groups. Both runs count updates and acknowledgements separately
+on the fixed segment in `result.json` under `locator_traffic`. This catches
+an unanswered update even when the matched exchange count is zero.
 
 When the totals differ, `markers_per_flow` lists them in `ports` order.
 In MULTI-002, `close_after_cut` closes the first listener's connection
@@ -259,6 +290,74 @@ marker barrier in `queries.jsonl`. Debug guests must report every
 case in the versioned `ilnp-cache` list, with a matching KTAP plan,
 totals and final verdict. Run the host checks locally with
 `python3 -B -m unittest discover -s nix/microvms -v`.
+
+### Queued delivery
+
+Run the T09 queue calibration, ten
+[locator recovery variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t02-cancel-and-retry-updates)
+and two
+[MOVE-012 variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t03-delay-and-reorder-data)
+on x86_64 Linux with KVM. The build runs both nonce sizes serially,
+using fresh guests for each run.
+
+```sh
+out=$(nix build path:.#test-ilnp-delivery --no-link --print-out-paths -L)
+cat "$out/delivery.json"
+nix run path:.#ilnp-trace -- -dir "$out/recovery/MOVE-008-c-4" -nonce 4 -delivery
+nix run path:.#ilnp-trace -- -dir "$out/calibrate/T09-T01-go-4" -nonce 4 -delivery
+nix run path:.#ilnp-trace -- -dir "$out/reorder/MOVE-012-go-12" -nonce 12 -delivery
+```
+
+Use `test-handover-vm --mode recovery`, `--mode calibrate` or
+`--mode reorder` for one matrix. Add `--nonce 4` or `--nonce 12`
+to select a nonce size. Each run puts a one-way queue between the
+router and server using a Unix datagram socket in the lab's temporary
+directory. The worker stops and its socket is removed even on interruption.
+
+#### Locator replies
+
+In `recovery`, the queue sits on the return path from the server's
+`s0` to the router's `rs`. It acts only on locator replies for [1,0].
+TCP acknowledgements and echoes continue. After ten clean echoes on 0,
+the runner brings up 1 and waits for the first matching reply.
+
+| Case | Action | Required outcome |
+|---|---|---|
+| MOVE-007, Go and C | Hold the reply until 1 is down and its address is gone | The late ACK reaches r0. Ten echoes still use 0. Move to 2 with a fresh offer. |
+| MOVE-008, Go and C | Drop the first reply | A new echo uses 0 before the retry. The second identical offer receives an ACK. Move to 1 exactly once. |
+| MOVE-013, Go | Drop all five replies and wait for the kernel timeout | Ten echoes still use 0. Remove 1, restore replies and move to 2. |
+
+A successful move includes an echo on the new link before cutting 0,
+an acknowledged withdrawal and ten more echoes. Replay compares all
+recorded endpoint queries with the original cookies and requires one
+path change. Removing one drop from a temporary copy must fail replay.
+
+#### Data segments
+
+In `calibrate` and `reorder`, the queue runs from `rs` to `s0`.
+Both schedules start with ten clean echoes. The client writes two
+numbered 64-byte records before reading either echo. The queue releases
+the first segment immediately after forwarding the second. The server
+must receive those segments in reverse order and read the records
+in sequence. The client compares each echoed record byte for byte.
+
+| Mode | Remaining steps | Required outcome |
+|---|---|---|
+| `calibrate` | Delay one marked request by 25 ms, drop the next once and let retransmission through | All 24 markers echoed on link 0, including ten clean echoes after recovery. Replay must reject a copy missing the drop record. |
+| `reorder` | Add link 1, confirm the update, echo on 1, withdraw 0 and confirm again | All 23 markers echoed on the original sockets, including ten on link 1 after withdrawal. No packet loss. |
+
+#### Replay
+
+The normal verifier checks the four access captures against `rs.pcap`.
+Add `-delivery` to check `queue.json` against that
+traffic and the independent `s0.pcap` capture. Each event names the
+ingress interface, one-based input occurrence, packet bytes and input
+time. The output occurrence and time show when a held packet was released.
+Both are zero for a drop. Times are monotonic nanoseconds on the host.
+Replay compares IPv6 bytes except the hop limit, checks actual arrival
+order and reassembles the echo stream from the delivered packets.
+The [report](microvms/delivery_report.py) also checks artifact hashes,
+the schedule, query positions, socket cookies and timing budgets.
 
 ### Wire and identity tests
 

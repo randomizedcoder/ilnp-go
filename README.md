@@ -213,9 +213,9 @@ disabled by default and tested with one moving client and a fixed server.
 
 ## Integration tests
 
-The [ILNPv6 testing design](docs/linux-ilnp-testing-design.md) maps existing
-tests to their expected results and proposes additional boundary tests,
-cancelled handovers, controlled link disruptions and endurance runs.
+The [ILNPv6 testing design](docs/linux-ilnp-testing-design.md) maps each
+boundary test, cancelled handover, controlled link disruption and
+endurance run to its expected result.
 The [testing implementation plan](docs/linux-ilnp-testing-implementation-plan.md)
 lists the inputs and expected outcomes for each variant. Follow the
 [testing progress tracker](docs/linux-ilnp-testing-implementation-status.md)
@@ -267,12 +267,37 @@ exercise `ilnpnet.Dialer`, `ListenConfig` and `ConnInfo` during a handover.
 A separate run keeps a plain TCP stream on the fixed segment while the
 strict stream migrates three times.
 
-Run `nix run path:.#test-handover-vm -- --mode paths` for all twelve
-single-stream variants, or try the [reverse handover scenario](nix/README.md#scheduled-handovers)
-to start on link 3 and move through 2 and 1 to 0. The runner and trace verifier
+Run `nix build path:.#test-ilnp-paths --no-link --print-out-paths`
+for all 16 [single-stream schedules](nix/README.md#scheduled-handovers).
+The overlap test adds three links before it removes any, checks the
+complete locator set after each change and requires 70 marked echoes
+on the original TCP connection. The stationary control keeps traffic
+on link 0 for 20 seconds and rejects even one unanswered locator update.
+Both tests run with 4-byte and 12-byte nonces.
+
+The [reverse handover](nix/microvms/scenarios/reverse.json) starts on
+link 3 and moves through 2 and 1 to 0. The runner and trace verifier
 require the original handshake on link 3, six update exchanges and
-43 marked echoes. The [verified matrix](docs/linux-ilnp-testing-implementation-status.md#measurements)
-completed 38 moves and 540 marked echoes after a serial logging fix.
+43 marked echoes. The build replays every schedule from the five router
+captures and checks both endpoints' socket identities. The
+[16 verified runs](docs/linux-ilnp-testing-implementation-status.md#overlap-and-stationary-evidence)
+completed 44 moves and 720 marked echoes.
+
+Run `nix build path:.#test-ilnp-delivery --no-link --print-out-paths`
+to check [recovery and packet ordering](nix/README.md#queued-delivery).
+The [locator recovery cases](docs/linux-ilnp-testing-implementation-status.md#locator-recovery-evidence)
+hold a reply until link 1 disappears, lose the first reply, or suppress
+replies through five attempts. The same sockets must keep echoing on
+link 0, then move to link 1 on retry or link 2 after cancellation or
+timeout. The tests compare captures on both sides of a private queue
+and check every recorded socket query for an unexpected switch.
+
+A separate test reverses two TCP segments on link 0. A capture at the
+server proves they arrived out of order. Both applications must still
+read the records in order and the same connection must move to link 1.
+Calibration delays one request, drops the next once and
+checks that retransmission restores the stream.
+
 The [two-flow scenario](nix/microvms/scenarios/two.json) moves both Go
 streams from link 0 through links 1, 2 and 3. Each socket must retain
 its cookie and return its own 43 markers across the six shared updates.

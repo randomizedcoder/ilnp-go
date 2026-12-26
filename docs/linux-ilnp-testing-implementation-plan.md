@@ -712,7 +712,7 @@ from the mobility and reordering cases in T06 and T09.
 **Exit check** — Verify declared paths in order, complete replacement sets, distinct marker counts and original sockets for both nonce sizes. Replay each run offline.
 
 ```sh
-nix run path:.#test-handover-vm -- --mode paths
+nix build path:.#test-ilnp-paths --no-link --print-out-paths -L
 ```
 
 ### T08-T01 Forward, reverse and reuse
@@ -745,17 +745,44 @@ nix run path:.#test-handover-vm -- --mode paths
 
 **ilnp-go** · Requires [T08](#t08-repeated-and-overlapping-moves)
 
-- [ ] **T09-T01** Calibrate impairment evidence. Add opt-in hold, release, delay and drop inside the private router. Match ingress and egress by direction, normalized packet bytes and occurrence. Remove controls even on failure.
+- [ ] **T09-T01** Calibrate impairment evidence. Add opt-in hold, release, delay and drop on the private router’s fixed port. Match ingress and egress by direction, normalized packet bytes and occurrence. Remove controls even on failure.
 - [ ] **T09-T02** Cancel and retry updates. Gate changes on actual LU events. Keep TCP acknowledgements available. Verify arrival of delayed replies and absence of any unwanted selection using queries and echoes.
 - [ ] **T09-T03** Delay and reorder data. Use the two-frame pipeline only for reordering. Check the intended delay or interruption occurred, then prove ordered recovery and a clean exchange.
 
 **Exit check** — Demonstrate the requested event and recovery on the same sockets. Replaying the evidence with one missing drop record must fail.
 
 ```sh
-go test -count=1 ./internal/ilnpwire
+go test -count=1 ./internal/ilnpwire ./cmd/ilnp-trace
+nix build path:.#test-ilnp-delivery --no-link --print-out-paths -L
 ```
 
+The [delivery check](../nix/README.md#queued-delivery) covers calibration,
+MOVE-012 and the ten locator recovery variants below.
+For calibration at each nonce size send ten clean markers on link 0.
+Hold the first segment of a pair until the second passes, delay the next
+marked request by at least 25 ms and drop the following request once.
+Require retransmission, ten further clean echoes and the original sockets.
+Check the six captures and remove the drop record from a temporary copy.
+Replay must reject that copy. Calibration adds no movement variant.
+Run MOVE-012 in fresh guests with only the pair reordered before the move.
+
 ### T09-T02 Cancel and retry updates
+
+Run `test-handover-vm --mode recovery` with the queue between s0 and rs
+on the private fixed segment. Capture the server's reply on s0 before
+the queue and require exact downstream forwarding from rs to r0.
+Gate the next action on the actual [1,0] reply. Keep all TCP packets
+flowing. For MOVE-007 remove B before the first retry, check the empty
+address list, then require the released reply on r0 before ten A echoes.
+For MOVE-008 require an A echo between the dropped reply and the next
+offer. For MOVE-013 observe five replies at s0, none at rs and the
+kernel timeout before ten A echoes. Restore replies after removing B.
+
+Check both endpoint cookies and all periodic queries. Require a single
+switch, one marked echo on the new link before the cut, a confirmed
+withdrawal and ten further echoes. A late ACK in MOVE-007 counts as a
+wire exchange only. It must never select B. Remove one drop from a
+copy of each loss journal and require replay to fail.
 
 | Test ID | Class | Description | Initial state | Input or steps | Expected test outcome | Final state | Priority | Layer |
 |---|---|---|---|---|---|---|---|---|

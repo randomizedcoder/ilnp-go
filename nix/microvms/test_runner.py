@@ -226,7 +226,8 @@ class ScenarioTest(unittest.TestCase):
                 entries = [dict(Port=9002, Marker=str(i)) for i in range(markers)]
                 (out / "expectations.json").write_text(json.dumps(entries))
 
-                def boot(stack, role, kernel, image, tmp, artifacts):
+                def boot(stack, role, kernel, image, tmp, artifacts, queue):
+                    self.assertFalse(queue)
                     self.assertEqual(json.loads((artifacts / "scenario.json").read_text()), self.reverse)
                     (artifacts / f"{role}.log").touch()
                     return argparse.Namespace(role=role, call=lambda: role)

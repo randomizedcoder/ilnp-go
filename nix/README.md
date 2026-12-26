@@ -16,7 +16,9 @@ system is absent there, so `nix flake check path:.` passes on each.
 |---|:-:|:-:|:-:|
 | Dev shell, `ilnp-lookup`, `ilnp-trace`, `fuzz-all`, `dns-test-server`, `upstream-checkout` | ✓ | ✓ | ✓ |
 | `x-net-patched`, `go-patched`, `vendoredSource` | ✓ | ✓ | ✓ |
-| Every [check](#checks) except `test-pdns-ilnp` | ✓ | ✓ | ✓ |
+| Every [check](#checks) except `test-pdns-ilnp` and the emulated tests | ✓ | ✓ | ✓ |
+| [Cross targets](#cross-targets): `ilnp-go-<target>`, `cross-vet-<target>` | ✓ | ✓ | ✓ |
+| Emulated tests `test-go-unit-<target>` | ✓ | ✓ | — |
 | `ilnp-probe` | ✓ | ✓ | — |
 | `pdns-patched`, `pdns-test-server`, `test-pdns-ilnp` | ✓ | ✓ | — |
 | `handover-baselines` | ✓ | ✓ | — |
@@ -25,6 +27,8 @@ system is absent there, so `nix flake check path:.` passes on each.
 - **`ilnp-probe`** drives the Linux ILNP socket options; its sources are
   all `_linux.go`. On macOS `ilnpnet` builds with a stub that reports the
   options as unsupported, and the dev shell omits `iproute2`.
+- **The emulated tests** run under qemu-user, which runs Linux binaries on
+  a Linux host.
 - **PowerDNS** is marked broken on macOS in nixpkgs.
 - **`handover-baselines`** unpacks Linux trees, which hold file names that
   differ only by case. The default macOS file system folds case.
@@ -32,6 +36,31 @@ system is absent there, so `nix flake check path:.` passes on each.
 
 On macOS the Go checks run with `__darwinAllowLocalNetworking`, because
 the tests and the DNS servers they query listen on loopback.
+
+## Cross targets
+
+Go cross-compiles with the pinned toolchain (`GOOS`/`GOARCH`, cgo off), so
+every system above builds every target and needs no cross C compiler.
+`cross-targets.nix` is the table; a row there adds the outputs.
+
+| Target | `GOOS`/`GOARCH` | Why |
+|---|---|---|
+| `linux-riscv64` | linux/riscv64 | RISC-V |
+| `linux-arm64` | linux/arm64 | 64-bit Arm on every x86_64 run |
+| `linux-s390x` | linux/s390x | Big-endian: a codec that reads the host byte order fails here |
+| `darwin-arm64` | darwin/arm64 | A macOS build break shows on a Linux host |
+
+| Output | What |
+|---|---|
+| `nix build path:.#ilnp-go-<target>` | Every `cmd/` binary the target has, in `./result/bin` (`ilnp-probe` on Linux targets only) |
+| `checks.<system>.cross-vet-<target>` | `go vet`, with and without the `integration` tag, and every test binary links |
+| `checks.<system>.test-go-unit-<target>` | `go test ./...` with each test binary run by `qemu-<arch>`. Linux hosts, Linux targets |
+
+The test binaries are static, so qemu-user runs them inside the build
+sandbox without a target root file system. qemu-user answers a socket
+option it does not know by itself, without asking the kernel, so under it
+the ILNP options report unsupported on any kernel. The kernel lab stays
+x86_64 only.
 
 ## Targets
 
@@ -47,6 +76,7 @@ the tests and the DNS servers they query listen on loopback.
 | `nix run path:.#fuzz-all` | Every `Fuzz*` target, `FUZZTIME` (30s) each, `FUZZ_FILTER=<regex>` |
 | `nix run path:.#upstream-checkout` | go + x/net at `upstream/pins.json` into `./build/` |
 | `nix build path:.#x-net-patched` | x/net source with the patch series applied |
+| `nix build path:.#ilnp-go-<target>` | Binaries for another OS or architecture; see [cross targets](#cross-targets) |
 | `nix build path:.#go-patched` | Go toolchain with `upstream/patches/go` applied (`./result/bin/go`) |
 | `nixfmt $(git ls-files '*.nix')` | Format, from the dev shell. `nix fmt` reads the flake as `.`, which fails on this repository's SHA-256 objects |
 
@@ -59,6 +89,7 @@ the tests and the DNS servers they query listen on loopback.
 | `handover-runner` | Host-only scenario validation, KUnit log parsing and result files |
 | `test-go-unit` | `go test ./...` |
 | `test-go-race` | `go test -race ./...` (cgo) |
+| `cross-vet-<target>`, `test-go-unit-<target>` | Vet and emulated unit tests for each [cross target](#cross-targets) |
 | `test-fuzz-smoke` | Every fuzz target for 5s |
 | `test-ilnpv6-scapy` | scapy rebuilds `ilnpv6/testdata/fixtures.txt`, the Nonce, Locator Update and checksum bytes the Go tests decode |
 | `test-dns-zone` | `kzonecheck`, then knotd on sandbox loopback and the `integration`-tagged tests (`dnsrr`, `resolver`) against it |
@@ -78,6 +109,7 @@ the tests and the DNS servers they query listen on loopback.
 | `lib/goModules.nix` | Vendored module tree (`vendoredSource`) |
 | `lib/mkGoCheck.nix` | Sandboxed Go check builder |
 | `lib/mkGoBinary.nix`, `binaries.nix` | `cmd/<name>` binaries, version from `versions.nix` |
+| `cross-targets.nix`, `cross.nix` | Cross target table; the packages and checks generated from it |
 | `checks/`, `tests/` | Check sets merged into `checks` |
 | `apps/`, `fuzz-all.nix`, `scripts/` | Apps and their scripts |
 | `upstream/` | Patched x/net source, patched Go toolchain and their checks, from `upstream/pins.json` |

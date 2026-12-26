@@ -19,10 +19,12 @@ let
       goVendorHash
       ;
   };
+  # ilnp-probe drives the Linux ILNP socket options: cmd/ilnp-probe has
+  # only _linux.go files.
   names = [
     "ilnp-lookup"
-    "ilnp-probe"
     "ilnp-trace"
-  ];
+  ]
+  ++ lib.optional pkgs.stdenv.hostPlatform.isLinux "ilnp-probe";
 in
 lib.genAttrs names (name: mkGoBinary { inherit name; })

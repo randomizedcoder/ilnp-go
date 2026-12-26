@@ -40,7 +40,7 @@ let
 
       Nix:
         nix flake check path:. -L         Every check
-        nix fmt path:.                    Format *.nix
+        nixfmt $(git ls-files '*.nix')    Format *.nix
 
       EOF
     '';

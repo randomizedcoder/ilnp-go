@@ -441,6 +441,10 @@ patched PowerDNS, which takes a while. To run the quick checks alone, build
 them by name, for example `nix build path:.#checks.x86_64-linux.test-go-unit -L`.
 The [target index](nix/README.md#checks) lists them.
 
+The flake also works on Apple silicon macOS (`aarch64-darwin`): the dev
+shell, the DNS tools and every check except the PowerDNS one. The kernel
+lab needs x86_64 Linux; see [platforms](nix/README.md#platforms).
+
 `ilnp-lookup` (the default package) follows the LP and prints:
 
 ```text

@@ -112,6 +112,9 @@ def command(op, *args):
         return ip("netns", "list")
     elif op == "stress":
         return run(sys.executable, "-u", "/stress.py")
+    elif op == "tcp":
+        inputs, = args
+        return json.loads(run(sys.executable, "-B", "/tcp_guest.py", json.dumps(inputs)))
     elif op == "abi-list":
         return run("/ilnp_tcp", "abi").splitlines()
     elif op == "abi":
@@ -133,6 +136,8 @@ def command(op, *args):
         probe.stdin.write(args[0] + "\n")
         probe.stdin.flush()
         return probe.stdout.readline().strip()
+    elif op == "bulk-result":
+        return streams[args[0]].stdout.readline().strip()
     elif op == "wait-close":
         probe = streams.pop(args[0])
         if probe.wait(timeout=5) != 0 or probe.stdout.read():
@@ -169,6 +174,27 @@ def command(op, *args):
                 print(knob, knob.read_text())
     elif op == "ip":
         return ip(*args)
+    elif op == "mtu":
+        dev, = args
+        link, = json.loads(ip("-j", "link", "show", dev))
+        flags = dict(line.strip().split(": ", 1) for line in run("ethtool", "-k", dev).splitlines()
+                     if ": " in line)
+        features = ("generic-receive-offload", "generic-segmentation-offload",
+                    "tcp-segmentation-offload", "tx-checksumming")
+        return dict(mtu=link["mtu"], up="UP" in link["flags"],
+                    offloads=any(flags[name].split()[0] != "off" for name in features))
+    elif op == "reject-address":
+        dev, address = args
+        result = subprocess.run(["ip", "-6", "addr", "add", address + "/64", "dev", dev, "nodad"],
+                                capture_output=True, text=True)
+        # iproute2 may print EINVAL alone or the extended netlink message.
+        if (result.returncode != 2 or not any(message in result.stderr for message in
+                                             ("Invalid argument", "IPv6 is disabled on this device"))
+                or Path("/proc/sys/net/ipv6/conf", dev).exists()
+                or ip("-6", "addr", "show", "dev", dev).strip()
+                or ip("-6", "route", "show", "dev", dev).strip()):
+            raise RuntimeError((dev, result.returncode, result.stderr))
+        return result.stderr.strip()
     elif op == "unreachable":
         dest, source, dev = args
         # The minimal initrd has no /etc/protocols.

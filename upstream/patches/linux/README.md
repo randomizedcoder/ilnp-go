@@ -33,6 +33,20 @@ and reports a running count and FNV-1a digest on both endpoints. The
 [stream checks](../../../nix/README.md#stream-controls-and-replay)
 compare those observations with the reassembled TCP bytes.
 
+Patch 15 disables generic segmentation offload (GSO) when an application
+opts into strict ILNP. TCP can still create software GSO packets when the
+veth offloads are disabled. The ILNP transmit path needs individual TCP
+segments for the identifier-based checksum. The
+[TCP-006 test](../../../nix/README.md#tcp-and-mtu-tests) compares both
+directions with ordinary IPv6 after a pause in receiver reads.
+
+Patch 16 adds `close MARKER` to the C probe. The client checks the
+last echo before sending FIN. Both programs require EOF and exit
+successfully. Patch 17 reports the number of cached sessions, pending
+negotiations and attached flows at Locator Update receipt on KUnit
+builds. The [shared-session tests](../../../nix/README.md#tcp-and-mtu-tests)
+compare these counts on both peers during overlap and withdrawal.
+
 [series.nix](../../../nix/kernel/series.nix) checks each mail header against
 the corresponding commit and each patch against [SHA256SUMS](SHA256SUMS).
 The kernel and C selftest builders apply the series with zero fuzz and check

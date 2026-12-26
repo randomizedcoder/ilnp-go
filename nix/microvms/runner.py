@@ -14,8 +14,12 @@ from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 
+import routed_mtu
+import tcp_matrix
+
 STRICT = ("c-timeout", "c-route", "strict-errors", "c", "c-handover", "c-two", "go", "go-handover",
           "go-two", "go-reuse", "go-ilnpnet", "go-ordinary", "go-controls")
+NAMESPACE_MODES = ("stress", "abi", "tcp")
 ROLES = ("router", "client", "server")
 LINKS = [(f"r{i}", f"c{i}", f"2001:db8:10:{i:x}::") for i in range(4)]
 LINKS.append(("rs", "s0", "2001:db8:1140:1000::"))
@@ -135,7 +139,18 @@ PATHS = {"MOVE-001": [0, 1, 2, 3], "MOVE-002": [3, 2, 1, 0],
          "MOVE-003": [0, 1, 0, 1], "MOVE-004": [0, 1, 2, 3, 0],
          "MOVE-005": [0, 3, 1, 2]}
 SHARED = {"MULTI-001": PATHS["MOVE-001"], "MULTI-002": [0, 1, 2], "MULTI-003": [0, 1]}
-RECIPES = {**PATHS, **SHARED}
+GROUPS = {f"MULTI-004/{n}": n for n in (4, 8, 16)}
+STREAMS = {"TCP-001": [0], "TCP-005": [0, 1]}
+MATRICES = {"paths": PATHS, "mtu": routed_mtu.CASES, "streams": STREAMS,
+            "shared": {**SHARED, **{case: [0, 1] for case in GROUPS}}}
+RECIPES = {**PATHS, **STREAMS, **MATRICES["shared"],
+           **{case: list(range(len(mtus))) for case, mtus in routed_mtu.CASES.items()}}
+
+
+def probes(case):
+    if case == "TCP-001":
+        return ("c",)
+    return ("go", "c") if case == "MOVE-001" else ("go",)
 
 
 def resolve_scenario(data):
@@ -143,7 +158,7 @@ def resolve_scenario(data):
         raise ValueError("unknown scenario case")
     case = data["case"]
     probe = data.get("probe")
-    if probe != "go" and not (probe == "c" and case == "MOVE-001"):
+    if probe not in probes(case):
         raise ValueError("unsupported probe for " + case)
     if data.get("nonce_bytes") not in (4, 12) or type(data["nonce_bytes"]) is not int:
         raise ValueError("nonce_bytes must be 4 or 12")
@@ -151,13 +166,15 @@ def resolve_scenario(data):
     if type(seed) is not int or seed < 0:
         raise ValueError("expected a nonnegative integer seed")
     ports = data.get("ports")
-    flows = 2 if case in SHARED else 1
+    flows = GROUPS.get(case, 2 if case in SHARED else 1)
     if (not isinstance(ports, list) or len(ports) != flows
             or any(type(p) is not int or not 1 <= p <= 65535 or p in (9000, 9001) for p in ports)
             or len(set(ports)) != flows):
         raise ValueError(f"{case}: expected {flows} distinct listener ports excluding controls 9000 and 9001")
     if probe == "c" and ports[0] not in (9002, 9003):
         raise ValueError("C probe requires port 9002 or 9003")
+    if case in GROUPS and ports != list(range(9002, 9002 + flows)):
+        raise ValueError("scaled groups require consecutive ports from 9002")
     expected = path_schedule(case, probe, data["nonce_bytes"], seed, ports)
     # JSON distinguishes true from 1, unlike Python's dictionary equality.
     for field in sorted(expected.keys() | data.keys()):
@@ -170,7 +187,7 @@ def resolve_scenario(data):
 def path_schedule(case, probe, nonce, seed, ports=None):
     links = RECIPES[case]
     if ports is None:
-        ports = [9002, 9003] if case in SHARED else [9002]
+        ports = list(range(9002, 9002 + GROUPS.get(case, 2 if case in SHARED else 1)))
     moves = len(links) - 1
     markers = 10 + 11 * moves + int(case == "MOVE-004")
     expected = dict(version=1, case=case, seed=seed, probe=probe, nonce_bytes=nonce,
@@ -178,6 +195,13 @@ def path_schedule(case, probe, nonce, seed, ports=None):
                     events=[dict(action="move", to=i) for i in links[1:]],
                     expect=dict(moves=moves, markers_per_flow=markers, handshakes_per_flow=1),
                     budgets_s=dict(move=30, echo_gap=5, run=180))
+    if case in routed_mtu.CASES:
+        mtus = routed_mtu.CASES[case]
+        expected["access_mtu"] = mtus.copy()
+        expected["expect"]["markers_per_flow"] += len(mtus)
+        if mtus[1] < 1280:
+            expected["events"][0]["action"] = "exclude"
+            expected["expect"].update(moves=0, markers_per_flow=22)
     if case == "MOVE-004":
         expected["events"][-1].update(wait_after_withdrawal_s=61, extra_markers=1)
     if case == "MULTI-002":
@@ -186,6 +210,10 @@ def path_schedule(case, probe, nonce, seed, ports=None):
     if case == "MULTI-003":
         expected["events"][0]["idle_until_overlap"] = ports[1]
         expected["expect"]["markers_per_flow"] = [21, 22]
+    if case in STREAMS:
+        expected["finish"] = "close" if case == "TCP-001" else "half-close"
+        if case == "TCP-005":
+            expected["expect"]["markers_per_flow"] += 1
     return expected
 
 
@@ -193,6 +221,8 @@ def scheduled_args(args, schedule):
     mode = "go-reuse" if schedule["case"] == "MOVE-004" else schedule["probe"] + "-handover"
     if schedule["case"] in SHARED:
         mode = "go-two"
+    if schedule["case"] == "TCP-001":
+        mode = "c"
     return argparse.Namespace(**{**vars(args), "mode": mode, "nonce": str(schedule["nonce_bytes"]),
                                  "schedule": schedule})
 
@@ -210,10 +240,21 @@ def check_schedule(schedule, wire, journal):
         raise RuntimeError(f"unexpected marker count per port: {markers}, expected {totals}")
     # Check the planned barriers independently of packet replay.
     planned = []
-    if schedule["case"] == "MULTI-002":
+    if schedule["case"] == "TCP-001":
+        planned = [(0, (9,), "close", ports[0], 0)]
+    elif schedule["case"] == "TCP-005":
+        planned = [(2, (21,), "half-close", ports[0], 1)]
+    elif schedule["case"] == "MULTI-002":
         planned = [(2, (21, 21), "close", ports[0], 1)]
     elif schedule["case"] == "MULTI-003":
         planned = [(0, (10, 10), "idle", ports[1], 0), (1, (11, 11), "resume", ports[1], 1)]
+    elif schedule["case"] in routed_mtu.CASES:
+        planned = [(0, (10,), "bulk", ports[0], 0)]
+        for step, event in enumerate(schedule["events"], 1):
+            if event["action"] == "exclude":
+                planned.append((0, (21,), "bulk", ports[0], 0))
+            else:
+                planned.append((2 * step, (10 + 12 * step,), "bulk", ports[0], event["to"]))
     controls = []
     seen = Counter()
     updates = 0
@@ -227,15 +268,36 @@ def check_schedule(schedule, wire, journal):
             updates += 1
     if controls != planned:
         raise RuntimeError(f"unexpected flow controls: {controls}, expected {planned}")
+    if schedule["case"] in GROUPS:
+        initial = [(p, 0) for p in ports] * 10
+        moved = [(p, 1) for p in ports]
+        order = [(e["Port"], e["Link"]) if "Marker" in e else e["Set"] for e in journal]
+        if order != initial + [[1, 0]] + moved + [[1]] + moved * 10:
+            raise RuntimeError("unexpected shared flow order")
 
 
-def run_paths(args, out):
+def membership(log, role, schedule):
+    """Read both observations for each move while the flow set is stable."""
+    operation = 2 if role == "client" else 1
+    count = len(schedule["ports"])
+    expected = []
+    for event in schedule["events"]:
+        expected.extend([f"op={operation} sessions=1 pending=0 flows={count}"] * 2)
+        if "close_after_cut" in event:
+            count -= 1
+    observed = [line.partition("ILNP membership ")[2] for line in log.splitlines() if "ILNP membership " in line]
+    if observed != expected:
+        raise ValueError(f"unexpected {role} session membership: {observed}, expected {expected}")
+    return observed
+
+
+def run_paths(args, out, cases=PATHS):
     failures = []
-    for case in PATHS:
-        for probe in (("go", "c") if case == "MOVE-001" else ("go",)):
+    for case in cases:
+        for probe in probes(case):
             for nonce in ([int(args.nonce)] if args.nonce else [4, 12]):
                 schedule = path_schedule(case, probe, nonce, 17)
-                target = out / f"{case}-{probe}-{nonce}"
+                target = out / f"{case.replace('/', '-')}-{probe}-{nonce}"
                 target.mkdir()
                 try:
                     scenario(scheduled_args(args, schedule), target, None)
@@ -521,16 +583,40 @@ def resume_idle(client, server, out, progress, expected, ports, identities, nonc
     return dict(idle_port=idle, idle_seconds=resumed-started, snapshots=snapshots, first_echo_seconds=delay)
 
 
-def close_first(client, server, out, expected, ports, identities, link):
-    active, survivor = ports
+def close_stream(client, server, expected, active, link, command):
     marker = secrets.token_hex(16)
-    final = control_sequence(client.call("marker", "close " + marker, active), "closed")
-    expected.append(dict(Link=link, Port=active, Marker=marker, Control="close", Sequence=final))
+    final = control_sequence(client.call("marker", command + " " + marker, active), "closed")
+    first = final - 63 if command == "half-close" else final
+    if first <= 0:
+        raise ValueError("short final block")
+    expected.append(dict(Link=link, Port=active, Marker=marker, Control=command, Sequence=first))
     for guest in (client, server):
         guest.call("wait-close", active)
+    return dict(closed_port=active, final_sequence=final)
+
+
+def sample_group(client, ports, sample):
+    """Drain every in-flight echo before comparing five live captures."""
+    held = []
+    try:
+        for port in ports:
+            if client.call("marker", "hold", port) != "held":
+                raise RuntimeError(f"failed to drain port {port}")
+            held.append(port)
+        sample()
+    finally:
+        for port in held:
+            if client.call("marker", "release", port) != "released":
+                raise RuntimeError(f"failed to release port {port}")
+
+
+def close_first(client, server, out, expected, ports, identities, link):
+    active, survivor = ports
+    evidence = close_stream(client, server, expected, active, link, "close")
+    for guest in (client, server):
         cookie = go_cookies(out, guest.role, ports, identities)[survivor]
         identities[guest.role] = {cookie}
-    return dict(closed_port=active, final_sequence=final)
+    return evidence
 
 
 def exercise_controls(client, server, out, progress, expected, ports, identities, nonce):
@@ -567,9 +653,12 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
     identities = {}
     plain = {"markers": []}
 
-    def check(timeout=3):
+    def check(timeout=3, paused=False):
         (out / "expectations.json").write_text(json.dumps(expected, indent=2))
-        verify(out, strict, timeout, steps[0])
+        if schedule and schedule["case"] in GROUPS and not paused:
+            sample_group(client, ports, lambda: verify(out, strict, timeout, steps[0]))
+        else:
+            verify(out, strict, timeout, steps[0])
 
     def markers(link, count, idle=None):
         progress(f"r{link} markers and endpoint queries")
@@ -602,12 +691,26 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             plain["markers"].append(marker)
             (out / "plain.json").write_text(json.dumps(plain))
 
-    def finish():
-        progress("pause and timing checks")
-        for port in ports:
-            if client.call("marker", "pause", port) != "paused":
-                raise RuntimeError("probe failed before final verification")
+    mtus = schedule.get("access_mtu") if schedule else None
+    samples = []
+
+    def measure(link):
+        progress(f"r{link} segmented echo")
+        samples.append(routed_mtu.bulk(client, server, ports[0], link, expected))
+        (out / "mtu.json").write_text(json.dumps(samples, indent=2))
         check()
+
+    def finish():
+        if schedule and "finish" in schedule:
+            progress("orderly shutdown on final path")
+            evidence = close_stream(client, server, expected, ports[0], steps[-1], schedule["finish"])
+            (out / "controls.json").write_text(json.dumps(evidence, indent=2))
+        else:
+            progress("pause and timing checks")
+            for port in ports:
+                if client.call("marker", "pause", port) != "paused":
+                    raise RuntimeError("probe failed before final verification")
+        check(paused=True)
         log = (out / "client.log").read_text(errors="replace")
         gap = max(map(int, re.findall(r"gap_us=(\d+)", log))) / 1e6
         timing = dict(switch_seconds=switches, max_echo_gap_seconds=gap)
@@ -627,6 +730,9 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
     server.ip("-6", "addr", "add", SERVER + "/64", "dev", s)
     server.call("ready", s, SERVER)
     server.ip("-6", "route", "add", "default", "via", fixed + "1", "dev", s)
+    if mtus:
+        routed_mtu.check_device(server, s, 1500)
+        routed_mtu.check_device(router, rs, 1500)
     server.call("listen", SERVER)
     if mode == "go-ordinary":
         plain["port"] = router.call("dial", fixed + "1", SERVER, 9000)[1]
@@ -682,10 +788,24 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
         if blocked:
             rule = ("priority", "10", "from", prefix + "/64", "unreachable")
             client.ip("-6", "rule", "add", *rule)
-        if i not in configured:
+        if mtus:
+            routed_mtu.configure(router, client, server, i, prefix, fixed + "1", mtus[i])
+        if i not in configured and event.get("action") != "exclude":
             client.ip("token", "set", TOKEN, "dev", c)
         client.up(c)
         router.up(r)
+        if mtus:
+            routed_mtu.check_device(client, c, mtus[i])
+            routed_mtu.check_device(router, r, mtus[i])
+            if event.get("action") == "exclude":
+                progress("IPv6 disabled below minimum MTU")
+                client.call("reject-address", c, address)
+                router.call("reject-address", r, prefix + "1")
+                time.sleep(2.2)
+                markers(previous, 10)
+                measure(previous)
+                finish()
+                return
         router.ip("-6", "addr", "add", prefix + "1/64", "dev", r, "nodad")
         router.call("advertise", r, prefix)
         client.call("ready", c, address)
@@ -743,7 +863,9 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                         raise RuntimeError("strict listener failed")
                     if client.call(operation, SERVER, strict, probe, port) != "connected":
                         raise RuntimeError("strict handshake failed")
-                markers(i, 10)
+                markers(i, 9 if schedule and schedule["case"] == "TCP-001" else 10)
+                if mtus:
+                    measure(i)
                 if mode == "go-controls":
                     ports = exercise_controls(client, server, out, progress, expected, ports, identities, strict)
                     markers(i, 10)
@@ -805,6 +927,8 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             if step == 1:
                 reuse_after = time.monotonic() + 61
             markers(i, 10)
+            if mtus:
+                measure(i)
             if "close_after_cut" in event:
                 progress("close first stream after withdrawal")
                 evidence = close_first(client, server, out, expected, ports, identities, i)
@@ -878,12 +1002,13 @@ def scenario(args, out, reference, cancel=None):
     strict = args.nonce if args.mode in STRICT else None
     if args.mode == "disabled":
         endpoint = os.environ["ILNP_DISABLED_KERNEL"]
-    if strict or args.mode in ("stress", "abi"):
+    if strict or args.mode in NAMESPACE_MODES:
         endpoint = os.environ["ILNP_DEV_KERNEL"]
     kunit = (endpoint == os.environ.get("ILNP_DEV_KERNEL")
              and os.environ.get("ILNP_EXPECT_KUNIT") == "1")
     expected = {"smoke": "router ready", "stress": "namespace stress completes",
                 "abi": "28 isolated C socket cases",
+                "tcp": "23 TCP and MTU namespace variants",
                 "reference": "historical echo after cut", "ipv6": "stock stream stops, fresh probes succeed",
                 "disabled": "ENOPROTOOPT and ordinary echoes",
                 "strict-errors": "strict refusal between ordinary echoes",
@@ -918,7 +1043,7 @@ def scenario(args, out, reference, cancel=None):
             guests = [Guest(stack, role, args.kernel if role == "router" else endpoint, image, tmp, out)
                       for role, image in zip(ROLES, [args.images[0], *args.old_images] if reference else args.images)
                       if (args.mode not in ("smoke", "cancel") or role == "router")
-                      and (args.mode not in ("stress", "abi") or role == "client")]
+                      and (args.mode not in NAMESPACE_MODES or role == "client")]
             for guest in guests:
                 if guest.call() != guest.role:
                     raise RuntimeError("guest role mismatch")
@@ -931,6 +1056,13 @@ def scenario(args, out, reference, cancel=None):
                 interrupt_lab(guests[0], Path(tmp), cancel, progress, result["cleanup"])
             elif args.mode == "stress":
                 guests[0].call("stress")
+            elif args.mode == "tcp":
+                result["cases"] = []
+                for inputs in tcp_matrix.cases():
+                    progress(json.dumps(inputs, sort_keys=True))
+                    row = guests[0].call("tcp", inputs)
+                    result["cases"].append(row)
+                    tcp_matrix.check(inputs, row)
             elif args.mode == "abi":
                 cases = guests[0].call("abi-list")
                 if len(cases) != 28 or len(set(cases)) != len(cases):
@@ -956,6 +1088,9 @@ def scenario(args, out, reference, cancel=None):
             if guest.role != "router" and kunit:
                 progress(f"{guest.role} ilnp-cache")
                 result["kunit"]["passed"][guest.role] = check_kunit(log)
+                if schedule and schedule["case"] in MATRICES["shared"]:
+                    progress(f"{guest.role} session membership")
+                    result.setdefault("membership", {})[guest.role] = membership(log, guest.role, schedule)
             if guest.role != "router" and args.mode == "go-ilnpnet":
                 progress(f"{guest.role} public Go API")
                 check_ilnpnet(log, guest.role)
@@ -991,7 +1126,13 @@ def scenario(args, out, reference, cancel=None):
                     progress("fixed-segment TCP capture")
                     check_plain(out)
             if schedule:
-                check_schedule(schedule, result["wire"], json.loads((out / "expectations.json").read_text()))
+                journal = json.loads((out / "expectations.json").read_text())
+                check_schedule(schedule, result["wire"], journal)
+                if "access_mtu" in schedule:
+                    progress("routed path MSS and packet lengths")
+                    routed_mtu.check(schedule, result["wire"], journal, json.loads((out / "mtu.json").read_text()))
+                    if schedule["expect"]["moves"] == 0:
+                        check_blocked(out)
         result.update({"pass": True, "verdict": "pass", "first_failed_barrier": None,
                        "observed": result.get("wire", {"completed": args.mode, "guests": [g.role for g in guests]})})
     except BaseException as error:
@@ -1015,7 +1156,7 @@ def main():
     modes = ["ipv6", "smoke", "cancel", "reference"]
     if "ILNP_DEV_KERNEL" in os.environ:
         modes.extend(STRICT)
-        modes.extend(["stress", "abi", "paths"])
+        modes.extend([*NAMESPACE_MODES, *MATRICES])
     if "ILNP_DISABLED_KERNEL" in os.environ:
         modes.extend(["disabled", "ilnp"])
     selection = parser.add_mutually_exclusive_group(required=True)
@@ -1034,8 +1175,10 @@ def main():
     out = (args.artifacts or Path(tempfile.mkdtemp(prefix="handover-"))).resolve()
     if args.artifacts:
         out.mkdir(parents=True)
-    if args.mode == "paths":
-        run_paths(args, out)
+    if (args.mode == "shared" or (args.scenario and args.schedule["case"] in GROUPS)) and os.getenv("ILNP_EXPECT_KUNIT") != "1":
+        parser.error("session counts require test-handover-kunit")
+    if args.mode in MATRICES:
+        run_paths(args, out, MATRICES[args.mode])
         return
     args.nonce = args.nonce or "4"
     if args.mode == "cancel":

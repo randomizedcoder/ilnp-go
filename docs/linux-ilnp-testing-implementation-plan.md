@@ -35,7 +35,7 @@ infrastructure or verifies other rows.
 | [T13 Acceptance and follow-up](#t13-acceptance-and-follow-up) | T12 | ilnp-go and Linux | 3 | 6 |
 
 Linux owns KUnit and the C networking selftest on the
-[7.4 port](../upstream/patches/linux/commits) through `ba03671836b1` (patch 14).
+[7.4 port](../upstream/patches/linux/commits) through `996ea6015ebd` (patch 17).
 ilnp-go owns Go, [patch exports](../upstream/patches/linux/README.md),
 Nix builds, guests, orchestration and evidence. Review the Linux changes
 as buildable commits and reference them from the packaging PR. Use the
@@ -563,8 +563,42 @@ QEMU exits. Require an interrupted result at the selected stage.
 **Exit check** — Require exact application data and original cookies on continuing flows. Verify the negotiated options before comparing MSS. Inspect FIN and reset only on the declared closing flow.
 
 ```sh
+nix build path:.#test-ilnp-tcp --no-link --print-out-paths
+nix run path:.#test-handover-vm -- --mode tcp
+nix run path:.#test-handover-vm -- --mode mtu
+nix run path:.#test-handover-vm -- --mode streams
+nix run path:.#test-handover-kunit -- --mode shared
 nix run path:.#test-handover-vm -- --mode stress
 ```
+
+The [namespace matrix](../nix/README.md#tcp-and-mtu-tests) runs each TCP
+row at both nonce sizes and each MTU row at its specified size.
+For TCP-006 pause each receiver in turn on fresh pairs. Compare with a
+plain IPv6 pair in each direction. Require a blocked send before draining
+and allow eight seconds for the full 256 KiB to reach the reader.
+Keep `stress` as the separate regression for overlapping tuples and
+interface reuse.
+
+Run the four routed rows at both nonce sizes. Set both access interfaces
+before link-up and install a matching MTU on the fixed peer's route to each
+usable prefix. After the initial echoes and each withdrawal, send a 4096-byte
+block in each direction. Verify the TCP timestamp option, packet lengths,
+MSS and original socket identities. At 1279 require address rejection at
+both ends of B and a second block over A with no locator update.
+
+Run the C single-link test with the tenth marker flagged for shutdown.
+Verify both EOFs and compare the final record count and digest on both
+sides with the capture. For the Go half-close, complete the withdrawal,
+then queue 64 records on B and close the client's write side. Require
+the server to drain through EOF before echoing all 64 records. Verify
+the first FIN precedes the first reverse byte and the second FIN follows
+the last reverse byte.
+
+Run all six shared-session rows at both nonce sizes on the KUnit build.
+Count sessions, pending negotiations and attached flows at each offer
+and acknowledgement. Require one session, zero pending negotiations
+and the scheduled number of live flows, including the sole survivor
+on the second move of MULTI-002.
 
 ### T06-T01 Stream behavior
 

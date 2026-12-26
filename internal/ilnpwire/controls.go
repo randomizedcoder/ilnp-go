@@ -7,11 +7,31 @@ import (
 	"slices"
 )
 
-// finish accepts a pure FIN at the end of a declared stream. The first
-// occurrence supplies the barrier even if the FIN is retransmitted.
-func (s *stream) finish(tcp []byte, link, packet int) error {
-	if !s.syn || tcp[13]&0x17 != 0x11 || int(tcp[12]>>4)*4 != len(tcp) ||
-		int(binary.BigEndian.Uint32(tcp[4:])-s.isn-1) != len(s.data) {
+// Linux can append an aligned SACK (including a duplicate SACK) to a
+// timestamped data segment. Only complete eight-byte blocks fit here.
+func timestampOptions(options []byte) bool {
+	if len(options) < 12 || !bytes.Equal(options[:4], []byte{1, 1, 8, 10}) {
+		return false
+	}
+	tail := options[12:]
+	if len(tail) == 0 {
+		return true
+	}
+	return len(tail) >= 12 && len(tail) <= 28 && (len(tail)-4)%8 == 0 &&
+		bytes.Equal(tail[:3], []byte{1, 1, 5}) && int(tail[3]) == len(tail)-2
+}
+
+// A queued half-close can put FIN on the final data segment. FIN occupies
+// the next sequence number after its payload, even across a wrap.
+func (s *stream) finish(tcp []byte, link, packet int, queued bool) error {
+	payload := len(tcp) - int(tcp[12]>>4)*4
+	if !s.syn || tcp[13]&0x17 != 0x11 || (!queued && payload != 0) {
+		return fmt.Errorf("invalid FIN")
+	}
+	if err := s.addPayload(tcp, link, packet); err != nil {
+		return err
+	}
+	if int(binary.BigEndian.Uint32(tcp[4:])-s.isn-1)+payload != len(s.data) {
 		return fmt.Errorf("invalid FIN")
 	}
 	if s.fin == 0 {
@@ -32,6 +52,39 @@ func (f *flow) checkControl(w Expectation, pos, after int, idle map[uint16]uint6
 		return 0, fmt.Errorf("marker while idle")
 	}
 	switch w.Control {
+	case "bulk", "half-close":
+		flag := byte(3)
+		if w.Control == "half-close" {
+			flag = 4
+		}
+		if data[end-1] != flag || start+4096 > len(data) {
+			return 0, fmt.Errorf("missing bulk records")
+		}
+		for i := 1; i < 64; i++ {
+			record := data[start+i*64 : start+(i+1)*64]
+			if binary.BigEndian.Uint64(record) != w.Sequence+uint64(i) || !bytes.Equal(record[8:], make([]byte, 56)) {
+				return 0, fmt.Errorf("bulk record sequence mismatch")
+			}
+		}
+		end = start + 4096
+		for _, s := range f.sides {
+			if end > len(s.data) || slices.Min(s.links[start:end]) != w.Link || slices.Max(s.links[start:end]) != w.Link {
+				return 0, fmt.Errorf("missing bulk data on r%d", w.Link)
+			}
+		}
+		if slices.Max(f.sides[0].order[start:end]) >= slices.Min(f.sides[1].order[start:end]) {
+			return 0, fmt.Errorf("premature bulk echo")
+		}
+		after = slices.Max(f.sides[1].order[start:end])
+		if w.Control == "half-close" {
+			client, server := &f.sides[0], &f.sides[1]
+			if end != len(data) || end != len(server.data) || client.finLink != w.Link || server.finLink != w.Link ||
+				client.fin < slices.Max(client.order) || client.fin >= slices.Min(server.order[start:end]) ||
+				server.fin < after {
+				return 0, fmt.Errorf("invalid half-close order or length")
+			}
+			after = server.fin
+		}
 	case "idle":
 		if data[end-1] != 1 {
 			return 0, fmt.Errorf("missing idle flag")

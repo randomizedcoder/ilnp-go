@@ -324,7 +324,7 @@ func run(cfg config) error {
 }
 
 // exchange normally waits for each echo before writing the next frame.
-// Only an explicit pair command sends two records before the first read.
+// The pair and bulk commands send multiple records before the first read.
 func exchange(c net.Conn, role string, markers <-chan string, out io.Writer, tick time.Duration, verify func(uint64) error) error {
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
@@ -351,6 +351,16 @@ func exchange(c net.Conn, role string, markers <-chan string, out io.Writer, tic
 						<-markers
 						return io.EOF
 					}
+					if m == "hold" {
+						// All earlier writes have echoed. Keep the original
+						// five-second deadline while the router is sampled.
+						fmt.Fprintln(out, "held")
+						if <-markers != "release" {
+							return fmt.Errorf("expected release")
+						}
+						fmt.Fprintln(out, "released")
+						continue
+					}
 					command = m
 				}
 			}
@@ -373,6 +383,20 @@ func exchange(c net.Conn, role string, markers <-chan string, out io.Writer, tic
 			if binary.BigEndian.Uint64(frames[0][:]) != seq+1 {
 				return fmt.Errorf("frame sequence mismatch")
 			}
+		}
+		if frames[0][63] == bulkRecord || frames[0][63] == halfCloseRecord {
+			if err := bulkEcho(c, role, frames[0], out, verify); err != nil {
+				return err
+			}
+			if role == "client" {
+				log.Printf("gap_us=%d", time.Since(last).Microseconds())
+			}
+			if frames[0][63] == halfCloseRecord {
+				return nil
+			}
+			seq += 64
+			last = time.Now()
+			continue
 		}
 		for i := range frames {
 			if _, err := c.Write(frames[i][:]); err != nil {

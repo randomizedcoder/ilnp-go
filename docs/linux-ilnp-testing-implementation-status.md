@@ -1,6 +1,24 @@
 # Linux ILNPv6 testing implementation status
 
-**24 of 39 tasks complete · 8 of 14 phases complete · 229 of 336 variants verified**
+**27 of 39 tasks complete · 9 of 14 phases complete · 262 of 336 variants verified**
+
+All [36 T06 variants](#stream-and-session-evidence) passed. Both
+endpoints reported one negotiated session during overlap and withdrawal
+with 4, 8 and 16 active TCP streams. The largest group delivered 336
+marked echoes per run. After a separate single-stream move, a client
+half-closed on B and received the entire 4096-byte reply through EOF.
+
+All [18 path MTU cases](#routed-mtu-evidence) passed. In eight routed
+runs the original sockets delivered 4096-byte echoes at both nonce
+sizes. At 1279 bytes neither end of link B could use IPv6. At 1280
+and 1281 bytes the connection moved to B. A third link at 1500 bytes
+restored the initial MSS on both peers.
+
+The [23 TCP and MTU namespace variants](#tcp-and-mtu-evidence) passed on
+the seventeen-patch Linux 7.4 kernel. After a 500 ms pause, all eight
+strict transfers drained 256 KiB in at most 1.56 ms in N05. These are
+local veth measurements. Before the segmentation fix in patch 15,
+only 56,800 or 56,480 bytes arrived in eight seconds.
 
 The [close and idle handover tests](#shared-session-evidence) passed
 with both nonce sizes. One stream closed after the first handover and the survivor
@@ -14,13 +32,13 @@ port pair and a pair including port 65535 passed. The reverse traversal
 passed on port 1 and the C probe passed on port 9003.
 
 All [22 session and isolation variants](#session-and-routing-evidence)
-passed again on the fourteen-patch Linux 7.4 build. Both readers saw all 100
+passed again on the seventeen-patch Linux 7.4 build. Both readers saw all 100
 path changes. With B unreachable, the original TCP connection stayed
 on A. It moved to B after route restoration with both nonce sizes.
 The controller also restored the lab inventory on both interruptions.
 
 All [73 locator and timing variants](#locator-and-time-evidence) passed
-on D07, D12 and D16. After a successful move the kernel
+on D07, D12, D16, D18 and D21. After a successful move the kernel
 reported only the new locator and no pending update. After five
 unanswered offers the original socket delivered ten more echoes on
 the original link. The old route disappeared in both successful C
@@ -32,12 +50,12 @@ recreated with the original names and tuple. Both pairs completed
 ten distinct echoes each after recreation.
 
 All [31 socket contract variants](#socket-contract-evidence) and all
-nine L11 regression checks passed again on the fourteen-patch series.
+nine L11 regression checks passed again on the seventeen-patch series.
 The [17 ordinary IPv6 and Go variants](#go-and-ordinary-ipv6-evidence)
 passed on D06 and D16.
 
 All **51 wire and identity variants** passed on the [KUnit build](#wire-and-identity-evidence).
-Both endpoints passed all 125 kernel cases on D16.
+Both endpoints passed all 125 kernel cases on D21.
 The C stream moved to link 1 with its original application tuple. All 20 trace
 variants passed, including [offline replay of recorded drops](#trace-replay-evidence).
 
@@ -58,8 +76,8 @@ is historical evidence. See the [testing design](linux-ilnp-testing-design.md) a
 | P0 / P1 / P2 templates | 66 / 35 / 4 |
 | P0 / P1 / P2 variants | 185 / 101 / 50 |
 | Exploratory questions / runs | 5 / 6 |
-| Variant implementation verified / passed / failed / inconclusive / skipped | 229 / 229 / 0 / 0 / 0 |
-| Required P0 and P1 variants awaiting results | 57 |
+| Variant implementation verified / passed / failed / inconclusive / skipped | 262 / 262 / 0 / 0 / 0 |
+| Required P0 and P1 variants awaiting results | 24 |
 | Scheduled P2 variants awaiting results | 50 |
 | Open findings | 1 lab timing issue under concurrent load (F008) |
 
@@ -70,18 +88,18 @@ the original rows so they retain their boundary or behavior classification.
 
 | Class | Planned | Implemented | Passed | Failed |
 |---|---:|---:|---:|---:|
-| Positive | 43 | 40 | 40 | 0 |
+| Positive | 43 | 43 | 43 | 0 |
 | Negative | 68 | 62 | 62 | 0 |
-| Lower boundary | 36 | 27 | 27 | 0 |
-| Upper boundary | 65 | 45 | 45 | 0 |
-| Corner | 124 | 55 | 55 | 0 |
-| Total | 336 | 229 | 229 | 0 |
+| Lower boundary | 36 | 34 | 34 | 0 |
+| Upper boundary | 65 | 61 | 61 | 0 |
+| Corner | 124 | 62 | 62 | 0 |
+| Total | 336 | 262 | 262 | 0 |
 
 ### Phase progress
 
 Phase links open the plan. Counts link to the local task and variant
 registers. The six optional observations are listed under T13.
-T07 and T10 passed their exit checks on D16.
+T07 and T10 passed their exit checks on D16. T06 passed on D21.
 
 | Phase and plan | Tasks complete | Variants passed | State |
 |---|---|---|---|
@@ -91,7 +109,7 @@ T07 and T10 passed their exit checks on D16.
 | [T03 Socket contract](linux-ilnp-testing-implementation-plan.md#t03-socket-contract) | [3/3](#t03-register) | 31/31 | Complete |
 | [T04 Locators and time](linux-ilnp-testing-implementation-plan.md#t04-locators-and-time) | [3/3](#t04-register) | 73/73 | Complete |
 | [T05 Session ownership and isolation](linux-ilnp-testing-implementation-plan.md#t05-session-ownership-and-isolation) | [3/3](#t05-register) | 22/22 | Complete |
-| [T06 TCP and MTU](linux-ilnp-testing-implementation-plan.md#t06-tcp-and-mtu) | [0/3](#t06-register) | 3/36 | In progress |
+| [T06 TCP and MTU](linux-ilnp-testing-implementation-plan.md#t06-tcp-and-mtu) | [3/3](#t06-register) | 36/36 | Complete |
 | [T07 Scenario runner and trace proof](linux-ilnp-testing-implementation-plan.md#t07-scenario-runner-and-trace-proof) | [3/3](#t07-register) | 20/20 | Complete |
 | [T08 Repeated and overlapping moves](linux-ilnp-testing-implementation-plan.md#t08-repeated-and-overlapping-moves) | [1/2](#t08-register) | 12/16 | In progress |
 | [T09 Controlled changes and recovery](linux-ilnp-testing-implementation-plan.md#t09-controlled-changes-and-recovery) | [0/3](#t09-register) | 0/20 | Not started |
@@ -148,6 +166,11 @@ T07 and T10 passed their exit checks on D16.
 | D14 | `ad32e1e67e5b` plus T07 stream controls | `ba03671836b10f4ee41abfedc8a08a247b950c77` | Same as D09 | Same toolchain as B01 | [Patch 14](../upstream/patches/linux/0014.patch) changes the C selftest only |
 | D15 | D14 with serialized guest diagnostics and shared-session scenarios | Same as D14 | Same as D09 | Same toolchain as B01 | Use the original cookie for each listener when resuming or closing a stream |
 | D16 | D15 plus per-probe C output pipes | Same as D14 | Same as D09 | Same toolchain as B01 | Forward complete diagnostic lines under a shared lock |
+| D17 | `079bf7f4520d` plus the T06 namespace tests | Same as D14 | Same as D09 | Same toolchain as B01 | First 256 KiB transfer with a 500 ms read pause |
+| D18 | D17 with both transfer directions and ordinary IPv6 controls | `ec9fb5ab04450399e56448df0b34648afb209a92` | Same as D09 | Same toolchain as B01 | [Patch 15](../upstream/patches/linux/0015.patch) disables GSO on strict sockets |
+| D19 | D18 plus segmented Go echoes and routed MTU scenarios | Same as D18 | Same as D09 | Same toolchain as B01 | Record both MSS values and packet lengths per access link |
+| D20 | D19 with C close, Go half-close and shared groups | `996ea6015ebd2314ef27c58922513f5e53db130e` | Same as D09 | Same toolchain as B01 | [C shutdown](../upstream/patches/linux/0016.patch) and [KUnit membership](../upstream/patches/linux/0017.patch) |
+| D21 | D20 with synchronized capture checks, established-state queries and queued FIN replay | Same as D20 | Same as D09 | Same toolchain as B01 | Hold only during live group verification. Keep the original five-second limit |
 
 The ordered patch hashes for B01 through D02 (first nine entries of the
 [current manifest](../upstream/patches/linux/SHA256SUMS)) have
@@ -196,8 +219,8 @@ with L11 on the same revisions.
 | Target | Required result | State | Run ID |
 |---|---|---|---|
 | `test-ilnp-unit` | All selected Go rows and TAP names pass with no skips | Not run | — |
-| `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Pass on development build | S11 |
-| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K09 |
+| `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Pass on development build | S13 |
+| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K11 |
 | `test-ilnp-extended` | Every required flow and scheduled event accounted for, clean teardown | Not run | — |
 | `test-ilnp-soak` | 100 continuous moves, 32 schedules, 100 clean cycles within four hours | Not run | — |
 | `test-ilnp-debug` | All required KUnit, stress, C handover and SOAK-004 cases pass without diagnostics | Not run | — |
@@ -218,6 +241,10 @@ original run even after resolution. Reopen on recurrence.
 | F006 | Medium, harness, fixed | D14 LU-005 and strict C handover | Unbroken C sequence reports | A guest command prefix split the line before records 34, 20 and 38. Both peers logged identical digest histories | S09, compare client and server logs | [Write each diagnostic in one call](../nix/microvms/guest.py) | [GuestLogTest and StreamTest](../nix/microvms/test_streams.py) enforce single writes and reject interrupted records. S10 passed both repeats |
 | F007 | Medium, harness, fixed | D15 c-two, 4 B | Separate C records per listener | A digest line interrupted a socket query after byte 128 | P05, port 9002 record 28 | [Read each C probe through its own pipe](../nix/microvms/guest.py) before writing to the console | [Split query test](../nix/microvms/test_streams.py) and P06, six two-stream runs |
 | F008 | Medium, lab timing, open | D16 concurrent LU-005 | Active echo gap at most five seconds | Record 61 took 5.258 s between router interfaces. The C server stopped after record 60 | U02, simultaneous KVM targets and direct runs | [Isolate the repeat](../nix/README.md#linux-handover-lab) with unchanged budgets | S11, identical locator derivation with one build job. Cause of the forwarding delay remains uncertain |
+| F009 | High, TCP throughput, fixed | D17 TCP-006 | Drain 262,144 bytes within eight seconds | 56,800 bytes with 4-byte nonces and 56,480 with 12-byte nonces | N01, 8 KiB receive buffer and 500 ms read pause | [Disable GSO at strict opt-in](../upstream/patches/linux/0015.patch) | [N02, both directions on two builds](#tcp-and-mtu-evidence) |
+| F010 | Medium, harness, fixed | D20 TCP-005 at both sizes | Drain and echo before server FIN | Server queried negotiation in CLOSE_WAIT and aborted with unread data | N04, link 0 → 1, 4096-byte write and FIN | Check negotiation during established traffic. Account for FIN on the last segment | N05, both directions fully drained and replayed |
+| F011 | Medium, harness, fixed | D20 MULTI-004/16, 12 B | Verify the overlap update with every echo accounted for | Live comparison timed out with a packet in transit. Closed captures matched across links but contained unfinished echoes | N04, 16 ports from 9002 | Drain all clients before comparing captures and release them afterwards | N05, all six scaled runs plus the 16-flow repeat |
+| F012 | Medium, verifier, fixed | Intermediate D21 MTU-004/1281, 12 B | Verify timestamped segments including retransmissions | Rejected the last reverse segment on A with a timestamp and a duplicate SACK | One 4096-byte block, repeated final segment | Accept a timestamp followed by one to three aligned SACK blocks with exact lengths | [Option table](../internal/ilnpwire/controls_test.go), 39-packet prefix replay and N05 |
 
 ## Execution history
 
@@ -286,6 +313,20 @@ Record actual results per layer in the linked artifact.
 | P06 · 2026-12-25 | D16 | T07-T02 | Go controls, one and two C flows, both nonce sizes | All six passed, plus four additional c-two runs. The C digests matched both peers and packet replay | [Direct runs](#shared-session-evidence) |
 | V05 · 2026-12-25 | D16 | T10 exit | go-ilnpnet and go-ordinary with nonce 4, K09 controls and H09 Go rows | Both live runs and both replays passed | [Direct runs](#shared-session-evidence) |
 | M02 · 2026-12-25 | D16 | T06-T03 | Seed 17, two.json at 12 B, close.json and idle.json at both sizes | All five passed with two initial connections, shared updates and original cookies | [Shared flows](#shared-session-evidence) |
+| N01 · 2026-12-25 | D17 | TCP-006 | Direct run, isolated MTU rows and diagnostic repeat on the enabled kernel | TCP-006 failed at both sizes. Ordinary IPv6 drained the same 256 KiB. All 14 isolated MTU rows passed | [F009 evidence](#tcp-and-mtu-evidence) |
+| H12 · 2026-12-26 | D18 | Host and Nix checks | Same targets as H11, Linux checkpatch and patch manifests | 51 runner tests passed, all checks passed, all three kernels built | [TCP tests](../nix/microvms/test_tcp.py) |
+| N02 · 2026-12-26 | D18 | T06-T01 and T06-T02 | `nix build path:.#test-ilnp-tcp --no-link --print-out-paths` | 23 plan rows passed, 36 namespace pairs per build, 125 KUnit results | [TCP and MTU](#tcp-and-mtu-evidence) |
+| S12 · 2026-12-26 | D18 | T02–T05 | Same targets as S11, one Nix build job | All 177 variants passed. Rechecked hashes and replayed the live runs | [D18 outputs](#tcp-and-mtu-evidence) |
+| K10 · 2026-12-26 | D18 | L11 | `test-handover-kvm` and independent replay | Nine checks passed, all five strict traces matched. Replayed 21 archived runs | [D18 outputs](#tcp-and-mtu-evidence) |
+| M03 · 2026-12-26 | D18 | T06, T07 and T10 regressions | Two-flow schedule at 12 B, close and idle at both sizes, Go controls, C single and double at both sizes, Go API and ordinary controls at 4 B | 13 passed, result hashes checked and captures replayed twice | [D18 outputs](#tcp-and-mtu-evidence) |
+| P07 · 2026-12-26 | D18 | T08-T01 | Seed 17, `--mode paths` at both nonce sizes | All twelve schedules and two replays each passed. 38 moves, 540 marked echoes, 76 exchanges and a maximum echo gap of 168.415 ms | [D18 outputs](#tcp-and-mtu-evidence) |
+| H13 · 2026-12-26 | D19 | Host and Nix checks | Go unit, vet, lint and formatting, host runner, Nix formatting, statix and deadnix | 56 host tests and all checks passed. Five race-detector repetitions passed for the Go bulk and stream controls. Replayed the 25 M03 and P07 captures twice | [Routed checks](../nix/microvms/test_routed_mtu.py) |
+| N03 · 2026-12-26 | D19 | T06-T02 | `test-ilnp-tcp` with one Nix build job | All 27 rows passed, including eight routed runs with 206 marked echoes and 16 acknowledged updates. Verified both namespace builds and all 125 KUnit results | [Routed MTU](#routed-mtu-evidence) |
+| N04 · 2026-12-26 | D20 | T06 initial trials | Both stream sizes and 16 ports with 12-byte nonces | C passed twice. TCP-005 and the 16-stream run exposed F010 and F011 | [Stream and session evidence](#stream-and-session-evidence) |
+| H14 · 2026-12-26 | D21 | Host and Nix checks | Go unit, race, vet, format and lint, runner, Nix format, Statix and deadnix | 63 host tests, five focused race repetitions and all checks passed | [Runner cases](../nix/microvms/test_streams.py) |
+| N05 · 2026-12-26 | D21 | T06 | `test-ilnp-tcp` with one build job | All 36 rows passed across two namespace builds and 24 routed labs. Replayed each routed capture twice | [Stream and session evidence](#stream-and-session-evidence) |
+| S13 · 2026-12-26 | D21 | T02–T05 | Wire, socket, locator and session targets | 177 rows passed. All 125 KUnit cases matched | [Stream and session evidence](#stream-and-session-evidence) |
+| K11 · 2026-12-26 | D21 | L11 | `test-handover-kvm` and replay | All nine checks and both replays of each strict capture passed | [Stream and session evidence](#stream-and-session-evidence) |
 
 K02 output is `/nix/store/vj4mav02pya1k4a311bgcwccxcrpm2bf-ilnp-handover-kvm`.
 The kernel and config hashes matched B01. The same manifest procedure
@@ -798,6 +839,149 @@ expected exchange.
 | K09 output | `/nix/store/y3rgw8jlbpwj656yvljf2cad5ff60p04-ilnp-handover-kvm` |
 | K09 capture manifest | `99e7dd40a77bcfaaf91b4532c905ac7047d10f69fa73f3477fe25d78bdb37b3c` |
 
+### TCP and MTU evidence
+
+N01 used the fourteen-patch kernel. With an 8 KiB send buffer and
+8 KiB receive buffer, the client filled its send queue while the
+server paused reads for 500 ms. During the eight seconds after the
+pause, the server read only 40 times the negotiated MSS at either nonce size.
+The diagnostic repeat showed about 208 ms between segments, a
+7,140-byte advertised window and zero retransmissions. The same
+ordinary IPv6 transfer completed. The first failure and the diagnostic
+logs are under `/tmp/ilnp-t06-3dUtYl/{tcp,compare2}/`.
+
+Disabling offloads on the veth left TCP free to use software generic
+segmentation offload (GSO). The ILNP transmit path rejects a multi-segment
+buffer because the identifier-based checksum applies to each segment.
+[Patch 15](../upstream/patches/linux/0015.patch) calls `sk_gso_disable`
+on successful strict opt-in, before route setup. Accepted children inherit
+the listener's setting. The transmit guard is unchanged.
+
+N02 ran the [namespace matrix](../nix/README.md#tcp-and-mtu-tests) on
+both the enabled and KUnit builds. Each guest used 36 fresh pairs and
+72 distinct socket cookies. Every TCP-006 transfer went through a
+zero window and a blocked write. Both directions delivered the exact
+262,144 bytes, a subsequent echo and ordered EOFs. The eight-second
+drain limit stayed in place. Times below start when reads resume.
+
+| Nonce | Receiver | Bytes accepted by sender before drain | Blocked writes per run | Enabled drain (ms) | KUnit drain (ms) |
+|---|---|---:|---:|---:|---:|
+| IPv6 control | server | 28,560 | 16 | 0.818 | 0.827 |
+| IPv6 control | client | 30,048 | 17 | 0.868 | 1.165 |
+| 4 B | server | 18,460 | 26 | 1.720 | 1.047 |
+| 4 B | client | 18,460 | 26 | 0.999 | 1.111 |
+| 12 B | server | 18,356 | 26 | 1.000 | 1.108 |
+| 12 B | client | 18,356 | 26 | 1.047 | 1.230 |
+
+Both peers reported MSS changes of 1420 → 1200 and 1412 → 1192 bytes.
+With timestamps negotiated and offloads disabled, MSS+1 produced a
+full-size IPv6 packet followed by an 81- or 89-byte packet in each
+direction. The [variant register](#t06-register) records each observed
+length. The disabled kernel image was byte-identical to D16.
+
+| D18 evidence | Location or SHA-256 |
+|---|---|
+| N02 output | `/nix/store/h23xm1gpiyk7pna8m6pd5mmpbds1f42k-ilnp-tcp-kvm` |
+| N02 variants.json | `60646955f27b732489ec4cf7614ddd73805feaa4d848b1d594fb534646cde23b` |
+| Fifteen-patch SHA256SUMS | `0dc192a2bde99673c0901454ecb7da83ec0e4b856933d54f2774acf97eb077bc` |
+| S12 contract | `/nix/store/s4wch426n28jnxdvkmap4ngj8ihniiil-ilnp-contract-kvm` |
+| S12 locators | `/nix/store/ydm1bszsza0snjzy0b4wlknn6a9iqfab-ilnp-locators-kvm` |
+| S12 sessions | `/nix/store/m4yk3xih74r7hpdd2hi9cv19m9w600w8-ilnp-sessions-kvm` |
+| K10 output | `/nix/store/6jvwim9n3p7lf1xd1k2hf6d6d0hsl0kr-ilnp-handover-kvm` |
+| K10 capture manifest | `5bca8c2a93e525cb7a6f04398e01bcfc85ef7c7143ae0a3645857d99b0ebf5b3` |
+| M03 runner | `/nix/store/nyiyhgczc4rbvx2cbkrkbhw27zcx19kh-test-handover-vm` |
+| M03 sorted result.json manifest | `3915449e90538ac49613ba8809bd2ec220d7430e76c0b97ffd0446a2892af62f` |
+| P07 sorted result.json manifest | `f27330c717456c3b602658375523ffc4f85beb245185b04589116b097c0fd449` |
+
+### Routed MTU evidence
+
+N03 ran the [routed matrix](../nix/README.md#tcp-and-mtu-tests) at
+both nonce lengths on the enabled kernel. Each row used fresh guests.
+The client and router had matching access MTUs. The server's route
+to each usable prefix had the same MTU. This measures TCP behavior
+after a route change with a known reverse MTU. It leaves ICMPv6
+Packet Too Big discovery untested.
+
+| Case | Active links | MSS at 4 B (bytes) | MSS at 12 B (bytes) | Largest IPv6 data packet per stage (bytes) | Marked echoes per run |
+|---|---|---|---|---|---:|
+| `MTU-003` | A → B → C | 1420 → 1200 → 1420 | 1412 → 1192 → 1412 | 1500 → 1280 → 1500 | 35 |
+| `MTU-004/1279` | A → A | 1420 → 1420 | 1412 → 1412 | 1500 → 1500 | 22 |
+| `MTU-004/1280` | A → B | 1420 → 1200 | 1412 → 1192 | 1500 → 1280 | 23 |
+| `MTU-004/1281` | A → B | 1420 → 1201 | 1412 → 1193 | 1500 → 1281 | 23 |
+
+The MSS and packet maxima agreed in both directions. Both endpoints
+kept their original socket cookies. The eight runs completed eight
+moves and 18 segmented echoes. The maximum gap between echoes was
+308.048 ms. Two independent replays of each capture matched the
+stored verification, including packet sizes and marker order.
+
+The first 1279-byte trial rejected the address with `EINVAL`. The
+guest had expected an extended netlink diagnostic. It now accepts
+either diagnostic and checks that both devices are up with no IPv6
+configuration, address or route. Both final runs recorded zero
+Locator Updates and zero acknowledgements on A and the fixed link.
+
+| D19 evidence | Location or SHA-256 |
+|---|---|
+| N03 output | `/nix/store/shxa8yxxhkfczrrf5nv3x3gl177mgxfa-ilnp-tcp-kvm` |
+| N03 variants.json | `6876b8c80d20e93db3d249b633668039d5ddef0643e38cb18307aa9b69806cda` |
+| Replay | `/nix/store/nadgsklljjpv8imzbv883gcxjxvpyg9j-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+
+### Stream and session evidence
+
+N04 used the [C close command](../upstream/patches/linux/0016.patch)
+on the tenth marked record. Both endpoints reached EOF at both nonce
+sizes. In TCP-005 the client sent FIN with the last 1256 or 1272 data
+bytes. The server queried `IPV6_ILNP_INFO` after entering CLOSE_WAIT.
+The kernel reports negotiation only in ESTABLISHED, so the probe
+exited with unread bytes and the client received a reset. D21 checks
+both sockets during the preceding marked echoes. Replay counts FIN
+after its payload, even when they share a segment.
+
+With 16 active clients N04 verified the initial 160 markers and both
+kernels reported 16 attached flows at overlap. Sampling the five
+captures while all clients sent ticks failed to find a complete
+snapshot in eight seconds. The saved captures matched across the
+router but still contained incomplete exchanges. D21 waits for all
+clients to finish their outstanding echoes before each live comparison.
+Both guests continue running, and clients resume after the check.
+
+A separate MTU-004/1281 trial stopped during the initial 4096-byte
+echo on A. The client retransmitted its last 1272 bytes. The server
+included a duplicate SACK with the timestamp, making the final reverse
+packet 1372 bytes. The old verifier rejected the extra option. The
+updated verifier accepted the same 39-packet prefix through record 76,
+with all 11 markers intact. This diagnostic prefix does not count as a
+completed move. N05 repeated the full test in fresh guests.
+
+N05 ran [all T06 rows](../nix/README.md#tcp-and-mtu-tests). The 16
+shutdown and shared-session labs delivered 1606 marked echoes and
+40 acknowledged updates. The longest gap was 754.072 ms.
+Every shared run used the KUnit build and both endpoints passed all 125
+kernel cases. Each observed one session and zero pending negotiations.
+
+| Scenario | Marked echoes per run | Updates per run | Result at both nonce sizes |
+|---|---:|---:|---|
+| `TCP-001` | 10 | 0 | C digests and record counts matched the capture. Both probes exited cleanly |
+| `TCP-005` | 22 | 2 | After withdrawal, 64 records and EOF each way. Reverse data started after client FIN |
+| `MULTI-001` | 86 | 6 | Two original streams through three moves |
+| `MULTI-002` | 54 | 4 | Two attached flows on the first move, one on the second |
+| `MULTI-003` | 43 | 2 | Both flows attached while one paused. Its next record echoed before the cut |
+| `MULTI-004/4` | 84 | 2 | Four flows on ports 9002 through 9005 |
+| `MULTI-004/8` | 168 | 2 | Eight flows on ports 9002 through 9009 |
+| `MULTI-004/16` | 336 | 2 | Sixteen flows on ports 9002 through 9017 |
+
+| D21 evidence | Location or SHA-256 |
+|---|---|
+| N05 output | `/nix/store/z4c9ddy9ik5hyswbd3rjkz5znn0hbi91-ilnp-tcp-kvm` |
+| N05 variants.json | `532d9d0c44226170460c8605d027a20fb2fce8894ea662f391474cfd4cd1d438` |
+| Seventeen-patch SHA256SUMS | `c6c86e988cff39e29efa9570f05ca18a8715e84afc8c6680d91a167f2ea5441c` |
+| S13 contract | `/nix/store/karb6jbhfkfcmp8p2irfnddgz9jxb2bz-ilnp-contract-kvm` |
+| S13 locators | `/nix/store/aaf41jck1hpg4lsa4fvrp2m8lv6ynb4m-ilnp-locators-kvm` |
+| S13 sessions | `/nix/store/0rqdz72ai961n2q0l42swqv0ilj4x5ki-ilnp-sessions-kvm` |
+| K11 output | `/nix/store/2i9w752x16s6474s6c2ahlvxhmp0mbkn-ilnp-handover-kvm` |
+| Replay | `/nix/store/xjrwpf425v6nvp7d9b2d1r7r2s8pa808-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+
 ### Blockers and decisions
 
 | Task or finding | Blocker or decision | Owner and next action | Resolution and evidence |
@@ -806,11 +990,13 @@ expected exchange.
 
 ### Limitations
 
-The release profile covers a moving client and fixed server. D16
-supports one or two scheduled flows. MULTI-004 still needs a direct
-session count with 4, 8 and 16 flows. The single-flow C runs pause
-before teardown. TCP-001 still needs evidence of an orderly close.
-MTU, controlled disruption, endurance and debug acceptance remain open.
+The release profile covers a moving client and fixed server. The largest
+group uses 16 ports on one NID pair. Session and flow counts are sampled
+separately while the set of sockets is stable. No concurrent attach or
+detach is inferred from those samples. The scale cases briefly stop sending
+timer records for capture checks. The five-second echo deadline remains
+active throughout.
+Controlled disruption, endurance and debug acceptance remain open.
 
 ### Implementation log
 
@@ -828,6 +1014,9 @@ MTU, controlled disruption, endurance and debug acceptance remain open.
 | 2026-12-25 | T04 | Aligned timeout diagnostics with the closed capture and verified the regression | S06, F005, S08 |
 | 2026-12-25 | T07 | Validated scheduled ports, verified two simultaneous flows and replayed V02 and P02 before closing the decoder task | H08, P03, K06 |
 | 2026-12-25 | T07, T10, T06 | Verified stream controls and C digests, fixed interleaved diagnostics and exercised closure and idle across moves | H09–H11, S09–S11, F006–F008, U02, K07–K09, P04–P06, V05, M02 |
+| 2026-12-26 | T06 | Added isolated TCP and MTU rows, reproduced slow bulk sends and disabled GSO on strict sockets | N01, F009, H12, N02, S12, K10, M03, P07 |
+| 2026-12-26 | T06-T02 | Verified original sockets and segmented traffic across routed MTU changes and the IPv6 minimum | H13, N03 |
+| 2026-12-26 | T06-T01 and T06-T03 | Checked orderly shutdown, moved half-close and shared session counts through 16 simultaneous flows | F010, F011, F012, N04, H14, N05, S13, K11 |
 
 ## Task and variant registers
 
@@ -1172,49 +1361,49 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T06-T01 | Stream behavior | In progress | Working tree | P06 | Ten C echoes at both sizes. Orderly close and the other stream cases remain open |
-| T06-T02 | Path MTU | Not started | — | — | — |
-| T06-T03 | Shared sessions | In progress | Working tree | M02 | Both flows, survivor and idle resume verified. Larger groups pending |
+| T06-T01 | Stream behavior | Complete | Working tree | N02, N04, N05 | All 12 rows passed including C shutdown and the moved half-close |
+| T06-T02 | Path MTU | Complete | Working tree | N02, N03 | All 14 namespace and four routed rows passed |
+| T06-T03 | Shared sessions | Complete | Working tree | M02, N04, N05 | Six rows at both nonce sizes with direct counts on both peers |
 
 ### [T06-T01 Stream behavior](linux-ilnp-testing-implementation-plan.md#t06-t01-stream-behavior)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| TCP-001/4 | Positive | Negotiate and echo | Ten exact marked echoes and one handshake per run | Existing | Not started | Not run | — |
-| TCP-001/12 | Positive | Negotiate and echo | Ten exact marked echoes and one handshake per run | Existing | Not started | Not run | — |
-| TCP-002/0 | Lower boundary | Check record length | Exactly 0 data bytes before delimiter, no EOF | New | Not started | Not run | — |
-| TCP-002/1 | Lower boundary | Check record length | Exactly 1 data bytes before delimiter, no EOF | New | Not started | Not run | — |
-| TCP-002/63 | Corner | Check record length | Exactly 63 data bytes before delimiter, no EOF | New | Not started | Not run | — |
-| TCP-002/64 | Positive | Check record length | Exactly 64 data bytes before delimiter, no EOF | New | Not started | Not run | — |
-| TCP-002/65 | Corner | Check record length | Exactly 65 data bytes before delimiter, no EOF | New | Not started | Not run | — |
-| TCP-003 | Corner | Recover retransmission | TCP_INFO total retransmits increases, server reads `retry` once, client reads `echo`, next exchange succeeds | Existing | Not started | Not run | — |
-| TCP-004 | Corner | Retain closed tuple | Ordered EOFs, TIME_WAIT present, early bind returns EADDRINUSE | Existing | Not started | Not run | — |
-| TCP-005 | Corner | Half-close after a move | All queued bytes arrive before EOF, final reverse record arrives once, no unexpected reset | New | Not started | Not run | — |
-| TCP-006 | Upper boundary | Resume after backpressure | Sender resumes, exact stream digest and byte count, next exchange succeeds. Record window and blocked writes | New | Not started | Not run | — |
-| TCP-007 | Corner | Reset during pending LU | Peer observes reset, teardown completes, no remaining fixture namespaces | Existing | Not started | Not run | — |
+| TCP-001/4 | Positive | Negotiate and echo | Ten exact marked echoes and one handshake per run | Existing | Complete | Pass | N05, Ten markers, matching counts and digests, both EOFs |
+| TCP-001/12 | Positive | Negotiate and echo | Ten exact marked echoes and one handshake per run | Existing | Complete | Pass | N05, Ten markers, matching counts and digests, both EOFs |
+| TCP-002/0 | Lower boundary | Check record length | Exactly 0 data bytes before delimiter, no EOF | New | Complete | Pass | N02, 0 B, delimiter and both EOFs |
+| TCP-002/1 | Lower boundary | Check record length | Exactly 1 data bytes before delimiter, no EOF | New | Complete | Pass | N02, 1 B, delimiter and both EOFs |
+| TCP-002/63 | Corner | Check record length | Exactly 63 data bytes before delimiter, no EOF | New | Complete | Pass | N02, 63 B, delimiter and both EOFs |
+| TCP-002/64 | Positive | Check record length | Exactly 64 data bytes before delimiter, no EOF | New | Complete | Pass | N02, 64 B, delimiter and both EOFs |
+| TCP-002/65 | Corner | Check record length | Exactly 65 data bytes before delimiter, no EOF | New | Complete | Pass | N02, 65 B, delimiter and both EOFs |
+| TCP-003 | Corner | Recover retransmission | TCP_INFO total retransmits increases, server reads `retry` once, client reads `echo`, next exchange succeeds | Existing | Complete | Pass | N02, 0 → 1 retransmits, retry once, echo and next |
+| TCP-004 | Corner | Retain closed tuple | Ordered EOFs, TIME_WAIT present, early bind returns EADDRINUSE | Existing | Complete | Pass | N02, Both EOFs, TIME_WAIT, EADDRINUSE |
+| TCP-005 | Corner | Half-close after a move | All queued bytes arrive before EOF, final reverse record arrives once, no unexpected reset | New | Complete | Pass | N05, Both sizes, 4096 bytes and client FIN before the reply on B |
+| TCP-006 | Upper boundary | Resume after backpressure | Sender resumes, exact stream digest and byte count, next exchange succeeds. Record window and blocked writes | New | Complete | Pass | N02, F009 fixed, 256 KiB both ways and fresh echo |
+| TCP-007 | Corner | Reset during pending LU | Peer observes reset, teardown completes, no remaining fixture namespaces | Existing | Complete | Pass | N02, Two matching offers, reset, no namespaces |
 
 ### [T06-T02 Path MTU](linux-ilnp-testing-implementation-plan.md#t06-t02-path-mtu)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| MTU-001/4 | Lower boundary | Resynchronize MSS | TCP_MAXSEG 1420 → 1200 B | Existing | Not started | Not run | — |
-| MTU-002/4-1500-1419 | Upper boundary | Check effective MSS boundary | Exactly 1419 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/4-1500-1420 | Upper boundary | Check effective MSS boundary | Exactly 1420 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/4-1500-1421 | Upper boundary | Check effective MSS boundary | Exactly 1421 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/4-1280-1199 | Upper boundary | Check effective MSS boundary | Exactly 1199 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/4-1280-1200 | Upper boundary | Check effective MSS boundary | Exactly 1200 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/4-1280-1201 | Upper boundary | Check effective MSS boundary | Exactly 1201 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-001/12 | Lower boundary | Resynchronize MSS | TCP_MAXSEG 1412 → 1192 B | Existing | Not started | Not run | — |
-| MTU-002/12-1500-1411 | Upper boundary | Check effective MSS boundary | Exactly 1411 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/12-1500-1412 | Upper boundary | Check effective MSS boundary | Exactly 1412 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/12-1500-1413 | Upper boundary | Check effective MSS boundary | Exactly 1413 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/12-1280-1191 | Upper boundary | Check effective MSS boundary | Exactly 1191 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/12-1280-1192 | Upper boundary | Check effective MSS boundary | Exactly 1192 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-002/12-1280-1193 | Upper boundary | Check effective MSS boundary | Exactly 1193 bytes echoed once in order | Partial | Not started | Not run | — |
-| MTU-003 | Corner | Reduce and restore path MTU | Move twice, each data packet fits the selected MTU, smaller effective MSS on B. Record any conservative MSS retained on C | New | Not started | Not run | — |
-| MTU-004/1279 | Lower boundary | Check IPv6 minimum | B unusable for IPv6 | New | Not started | Not run | — |
-| MTU-004/1280 | Lower boundary | Check IPv6 minimum | IPv6 ready, Move succeeds | New | Not started | Not run | — |
-| MTU-004/1281 | Lower boundary | Check IPv6 minimum | IPv6 ready, Move succeeds | New | Not started | Not run | — |
+| MTU-001/4 | Lower boundary | Resynchronize MSS | TCP_MAXSEG 1420 → 1200 B | Existing | Complete | Pass | N02, 1420 → 1200 B on both ends |
+| MTU-002/4-1500-1419 | Upper boundary | Check effective MSS boundary | Exactly 1419 bytes echoed once in order | Partial | Complete | Pass | N02, 1499 B IPv6 each way |
+| MTU-002/4-1500-1420 | Upper boundary | Check effective MSS boundary | Exactly 1420 bytes echoed once in order | Partial | Complete | Pass | N02, 1500 B IPv6 each way |
+| MTU-002/4-1500-1421 | Upper boundary | Check effective MSS boundary | Exactly 1421 bytes echoed once in order | Partial | Complete | Pass | N02, 1500 + 81 B IPv6 each way |
+| MTU-002/4-1280-1199 | Upper boundary | Check effective MSS boundary | Exactly 1199 bytes echoed once in order | Partial | Complete | Pass | N02, 1279 B IPv6 each way |
+| MTU-002/4-1280-1200 | Upper boundary | Check effective MSS boundary | Exactly 1200 bytes echoed once in order | Partial | Complete | Pass | N02, 1280 B IPv6 each way |
+| MTU-002/4-1280-1201 | Upper boundary | Check effective MSS boundary | Exactly 1201 bytes echoed once in order | Partial | Complete | Pass | N02, 1280 + 81 B IPv6 each way |
+| MTU-001/12 | Lower boundary | Resynchronize MSS | TCP_MAXSEG 1412 → 1192 B | Existing | Complete | Pass | N02, 1412 → 1192 B on both ends |
+| MTU-002/12-1500-1411 | Upper boundary | Check effective MSS boundary | Exactly 1411 bytes echoed once in order | Partial | Complete | Pass | N02, 1499 B IPv6 each way |
+| MTU-002/12-1500-1412 | Upper boundary | Check effective MSS boundary | Exactly 1412 bytes echoed once in order | Partial | Complete | Pass | N02, 1500 B IPv6 each way |
+| MTU-002/12-1500-1413 | Upper boundary | Check effective MSS boundary | Exactly 1413 bytes echoed once in order | Partial | Complete | Pass | N02, 1500 + 89 B IPv6 each way |
+| MTU-002/12-1280-1191 | Upper boundary | Check effective MSS boundary | Exactly 1191 bytes echoed once in order | Partial | Complete | Pass | N02, 1279 B IPv6 each way |
+| MTU-002/12-1280-1192 | Upper boundary | Check effective MSS boundary | Exactly 1192 bytes echoed once in order | Partial | Complete | Pass | N02, 1280 B IPv6 each way |
+| MTU-002/12-1280-1193 | Upper boundary | Check effective MSS boundary | Exactly 1193 bytes echoed once in order | Partial | Complete | Pass | N02, 1280 + 89 B IPv6 each way |
+| MTU-003 | Corner | Reduce and restore path MTU | Move twice, each data packet fits the selected MTU, smaller effective MSS on B. Record any conservative MSS retained on C | New | Complete | Pass | N03, both peers restored MSS on C, 35 marked echoes |
+| MTU-004/1279 | Lower boundary | Check IPv6 minimum | B unusable for IPv6 | New | Complete | Pass | N03, IPv6 assignment rejected at both ends, zero updates, 22 marked echoes on A |
+| MTU-004/1280 | Lower boundary | Check IPv6 minimum | IPv6 ready, Move succeeds | New | Complete | Pass | N03, MSS 1200 or 1192 B, 23 marked echoes |
+| MTU-004/1281 | Lower boundary | Check IPv6 minimum | IPv6 ready, Move succeeds | New | Complete | Pass | N03, MSS 1201 or 1193 B, 23 marked echoes |
 
 ### [T06-T03 Shared sessions](linux-ilnp-testing-implementation-plan.md#t06-t03-shared-sessions)
 
@@ -1223,9 +1412,9 @@ will retain its original classification and link to a finding.
 | MULTI-001 | Positive | Share updates across ports | Both move with distinct cookies and payloads, one shared update sequence and nonce per direction, 86 marked echoes | Existing | Complete | Pass | M02, 86 echoes, six shared exchanges |
 | MULTI-002 | Corner | Detach one stream | Closed flow ends at planned barrier, surviving flow retains its cookie and moves without reconnect | New | Complete | Pass | M02, 22 and 32 markers, two FINs before second move |
 | MULTI-003 | Corner | Resume idle stream | Active stream moves, idle stream resumes on B with next sequence and original cookie before cut | New | Complete | Pass | M02, 21 and 22 markers, next record on B before cut |
-| MULTI-004/4 | Upper boundary | Scale one session | 4 distinct streams each echo 21 markers, one session | New | Not started | Not run | — |
-| MULTI-004/8 | Upper boundary | Scale one session | 8 distinct streams each echo 21 markers, one session | New | Not started | Not run | — |
-| MULTI-004/16 | Upper boundary | Scale one session | 16 distinct streams each echo 21 markers, one session | New | Not started | Not run | — |
+| MULTI-004/4 | Upper boundary | Scale one session | 4 distinct streams each echo 21 markers, one session | New | Complete | Pass | N05, One session, 4 flows and 84 markers at each size |
+| MULTI-004/8 | Upper boundary | Scale one session | 8 distinct streams each echo 21 markers, one session | New | Complete | Pass | N05, One session, 8 flows and 168 markers at each size |
+| MULTI-004/16 | Upper boundary | Scale one session | 16 distinct streams each echo 21 markers, one session | New | Complete | Pass | N05, One session, 16 flows and 336 markers at each size |
 
 ## T07 register
 
@@ -1234,7 +1423,7 @@ will retain its original classification and link to a finding.
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
 | T07-T01 | Decode scenarios | Complete | [#28](https://github.com/randomizedcoder/ilnp-go/pull/28) | H01, H08, P03 | Version 1 validates MOVE-001 through MOVE-005 and MULTI-001 and records resolved inputs before boot |
-| T07-T02 | Generalize the lab | Complete | Working tree | H11, K09, P03–P06 | C counts and digests match replay, original cookies, idle, resume, close and pipeline verified |
+| T07-T02 | Generalize the lab | Complete | [#29](https://github.com/randomizedcoder/ilnp-go/pull/29) | H11, K09, P03–P06 | C counts and digests match replay, original cookies, idle, resume, close and pipeline verified |
 | T07-T03 | Verify lossless and recorded runs | Complete | — | G01, G02 | All 20 rows passed, including synthetic drops and deterministic replay |
 
 ### [T07-T03 Verify lossless and recorded runs](linux-ilnp-testing-implementation-plan.md#t07-t03-verify-lossless-and-recorded-runs)
@@ -1268,7 +1457,7 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T08-T01 | Forward, reverse and reuse | Complete | — | P02 | Twelve live schedules passed with independent replay |
+| T08-T01 | Forward, reverse and reuse | Complete | — | P02, P07 | Twelve live schedules passed with independent replay |
 | T08-T02 | Overlapping and stationary paths | Not started | — | — | — |
 
 ### [T08-T01 Forward, reverse and reuse](linux-ilnp-testing-implementation-plan.md#t08-t01-forward-reverse-and-reuse)

@@ -206,8 +206,10 @@ nix run path:.#ilnp-trace -- -dir "$run" -nonce 12
 ```
 
 The runner checks the recipe, ports, events, budgets and expected counts
-before boot. Version 1 accepts one listener for each MOVE recipe and
-two distinct listeners for MULTI-001 through MULTI-003. Go accepts ports 1 through 65535
+before boot. Version 1 accepts one listener for each MOVE, TCP or MTU
+recipe and two distinct listeners for MULTI-001 through MULTI-003.
+MULTI-004 requires 4, 8 or 16 consecutive ports starting at 9002 and
+the KUnit runner. Otherwise Go accepts ports 1 through 65535
 except 9000 and 9001, which serve ordinary IPv6 traffic. The C selftest
 accepts 9002 or 9003. Use a nonce size of 4 or 12 and the budgets in
 the examples. The seed identifies the schedule. Each live run generates
@@ -355,6 +357,105 @@ across 100 changes. KUnit endpoints have three virtual CPUs.
   The outer test requires the original guest namespace inventory
   before shutdown and matching host child processes, pipes and private
   network sockets after shutdown.
+
+### TCP and MTU tests
+
+Run the [T06 TCP and MTU tests](../docs/linux-ilnp-testing-implementation-plan.md#t06-tcp-and-mtu)
+on x86_64 Linux with KVM. The target runs the enabled and KUnit kernels
+in sequence for the namespace cases, then boots 24 fresh routed labs.
+The report covers 36 plan rows. To run a subset, choose the namespace
+(`tcp`), routed MTU (`mtu`), shutdown (`streams`) or shared-session
+(`shared`) command.
+
+```sh
+out=$(nix build path:.#test-ilnp-tcp --no-link --print-out-paths -L)
+jq '.[] | select(.id == "TCP-006")' "$out/variants.json"
+nix run path:.#test-handover-vm -- --mode tcp
+nix run path:.#test-handover-vm -- --mode mtu
+nix run path:.#test-handover-vm -- --mode streams
+nix run path:.#test-handover-kunit -- --mode shared
+jq '.[] | select(.id == "MTU-003") | .observed.enabled["12"].samples' "$out/variants.json"
+jq '.membership' "$out/shared/MULTI-004-16-go-12/result.json"
+```
+
+Each namespace guest runs 36 fresh pairs. Nine TCP rows run at each
+nonce size and 14 MTU rows specify their own nonce. TCP-006 also runs
+in reverse and includes ordinary IPv6 controls in both directions.
+The [report](microvms/tcp_report.py) joins the 23 namespace rows to both
+`client.jsonl` transcripts and checks the result hashes, original
+socket cookies and tuples, cleanup and KUnit log.
+
+- TCP-002 sends 0, 1, 63, 64 or 65 bytes followed by a distinct delimiter.
+  Both directions must drain exactly before EOF. TCP-003 waits for the
+  retransmit count to rise and requires a fresh exchange after recovery.
+- TCP-004 checks both EOFs, TIME_WAIT and early bind refusal. TCP-007
+  waits for an unanswered Locator Update and its retry before aborting
+  the accepted socket. The client must observe a reset.
+- TCP-006 requests 8 KiB receive and send buffers, pauses reads for
+  500 ms and records blocked sends and the advertised window. The
+  receiver has eight seconds to read all 256 KiB in order and reports
+  the digest. The original sockets must complete a further echo.
+  A null `size` identifies an ordinary IPv6 control. Compare `drain_ns`
+  for each `receiver` with the corresponding 4- and 12-byte nonce cases.
+- MTU-001 lowers both veth MTUs on the same connection. MTU-002 starts
+  at each MTU and echoes MSS−1, MSS or MSS+1 bytes. Both endpoints
+  must negotiate timestamps with GRO, GSO, TSO and transmit checksum
+  offload disabled. The [guest](microvms/tcp_guest.py)
+  records the IPv6 lengths at each receiving veth. The
+  [host](microvms/tcp_matrix.py) checks every packet against the MTU
+  and totals the TCP data independently in each direction.
+
+The [routed fixtures](microvms/routed_mtu.py) add four rows, each at
+both nonce sizes. Use `--mode mtu --nonce 4` to select one size. Each
+directory under `$out/mtu/` includes a replayable `scenario.json`,
+the original socket queries, both MSS values per block in `mtu.json`
+and every IPv6 data length in `verification.json`. The outer index
+of `DataLengths` selects the access link. The inner pair gives
+client-to-server and server-to-client sizes in capture order.
+
+- MTU-003 sets both ends of each access link to 1500, 1280 and 1500
+  bytes in turn. The server gets a route with the same MTU to each
+  prefix before it becomes reachable. This measures route changes
+  with a known reverse MTU. ICMPv6 Packet Too Big discovery is outside
+  this fixture. After each cut, the client writes 64 numbered records
+  in one 4096-byte block. The server reads and verifies the whole block
+  before echoing it. Replay checks both directions, TCP timestamps and
+  the selected path. Each direction must reach its measured MSS without
+  exceeding the MTU. The third link may retain a conservative MSS.
+- MTU-004 starts with a fresh connection on A for each B value. At
+  1279 bytes both devices must be up, IPv6 address assignment must fail
+  on each, and no address, route or Locator Update may appear for B.
+  After two polling intervals a second block must still echo on A.
+  At 1280 and 1281 the client must complete address configuration and
+  route checks, move, withdraw A and echo on B using the original sockets.
+
+The four runs in `$out/streams/` use the enabled kernel with 4- and
+12-byte nonces. In TCP-001 the C client requests shutdown on the tenth
+marked echo. Both probes check EOF and exit successfully. TCP-005 moves
+a Go connection from A to B. After withdrawal the client queues 64
+numbered records in a single write and calls `CloseWrite`. The server
+waits for EOF before echoing all 4096 bytes and closing its write side.
+The client reads through the last record and checks for immediate EOF.
+Replay checks both FIN positions, the link, the sequence and every
+echoed byte. For the queued half-close a FIN can share a segment with
+the final bytes. A reset fails either test. Check negotiation while
+both endpoints are in ESTABLISHED. Once the client sends FIN the
+server may already be in CLOSE_WAIT when it reads the first record.
+
+The twelve runs in `$out/shared/` repeat MULTI-001 through MULTI-004
+at both nonce sizes. For each offer and acknowledgement, the KUnit
+kernel reports total sessions and pending negotiations in the network
+namespace and the number of flows on the selected session. It takes
+the two locks separately while the lab holds the set of sockets stable.
+Both peers must report one session and zero pending negotiations.
+MULTI-002 must go from two flows to one on the second move.
+MULTI-004 moves 4, 8 or 16 streams together. Each listener must echo
+ten fresh markers on A, one on B during overlap and ten on B after
+withdrawal, retaining its original socket cookie on each endpoint.
+Before each live capture comparison the runner holds the scaled group's
+clients between echoes so packets in flight cannot skew the snapshot.
+It releases the clients after the comparison. The five-second deadline
+also covers this interval.
 
 ### Socket contract tests
 

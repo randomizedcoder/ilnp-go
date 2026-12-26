@@ -35,7 +35,8 @@ def endpoint(stack, name, size, addr, port):
         conn = stack.enter_context(socket.socket(socket.AF_INET6))
         conn.settimeout(4)
         conn.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-        conn.setsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_STRICT, size)
+        if size is not None:
+            conn.setsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_STRICT, size)
         conn.bind((addr, port))
         return conn
 
@@ -65,8 +66,7 @@ def abi(case):
         raise RuntimeError("namespace leak after " + case)
 
 
-def pair(stack, index, size):
-    left, right = topology(stack, index)
+def check_bound_device(left, size):
     with namespace(left), socket.socket(socket.AF_INET6) as bound:
         bound.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         bound.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"vleft\0")
@@ -77,9 +77,21 @@ def pair(stack, index, size):
                 raise
         else:
             raise RuntimeError("device-bound strict socket accepted")
+
+
+def pair(stack, index, size, *, mtu=1500, receiver=None):
+    left, right = topology(stack, index)
+    if size is not None:
+        check_bound_device(left, size)
+    if mtu != 1500:
+        set_mtu(left, right, mtu)
     listener = endpoint(stack, right, size, "2001:db8:1::2", 9002)
+    if receiver == "server":
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
     listener.listen(1)
     client = endpoint(stack, left, size, "2001:db8:1::1", 40000)
+    if receiver == "client":
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
     client.connect(("2001:db8:1::2", 9002))
     server = stack.enter_context(listener.accept()[0])
     server.settimeout(4)
@@ -92,8 +104,9 @@ def check_original_path(client, server, size):
     a, b = (socket.inet_pton(socket.AF_INET6, f"2001:db8:1::{suffix}") for suffix in (1, 2))
     for conn, local, peer in ((client, a, b), (server, b, a)):
         info = conn.getsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_INFO, 44)
-        if info != struct.pack("=II16s16sI", 1, size, local, peer, size):
-            raise RuntimeError("strict session left the original path")
+        expected = bytes(44) if size is None else struct.pack("=II16s16sI", 1, size, local, peer, size)
+        if info != expected:
+            raise RuntimeError("unexpected negotiation or original path changed")
 
 
 def namespace_ids(pair):
@@ -146,6 +159,7 @@ def receive(conn, expected):
         data.extend(part)
     if data != expected:
         raise RuntimeError("payload crossed namespaces or changed")
+    return data
 
 
 def exchange(pairs, delta):
@@ -183,16 +197,22 @@ def retransmit(client, server):
             time.sleep(.02)
     finally:
         server.setsockopt(socket.SOL_SOCKET, 27, 0)  # SO_DETACH_FILTER
+    after = count()
     receive(server, b"retry")
     server.sendall(b"echo")
     receive(client, b"echo")
+    return [before, after]
+
+
+def set_mtu(left, right, mtu):
+    for ns, dev in ((left, "vleft"), (right, "vright")):
+        ip("-n", ns, "link", "set", dev, "mtu", str(mtu))
 
 
 def lower_mtu(pair, size):
     left, right, client, server = pair
     before = client.getsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG)
-    for ns, dev in ((left, "vleft"), (right, "vright")):
-        ip("-n", ns, "link", "set", dev, "mtu", "1280")
+    set_mtu(left, right, 1280)
     # Invalidate both cached routes and allow TCP to resynchronise its MSS.
     client.sendall(b"mtu")
     receive(server, b"mtu")
@@ -213,6 +233,7 @@ def wait_for_retry(observer, size):
     # twice proves that retry is active before we recycle the interface.
     deadline = time.monotonic() + 5
     expected = socket.inet_pton(socket.AF_INET6, "2001:db8:2::1")[:8]
+    first = None
     seen = 0
     while seen < 2:
         remaining = deadline - time.monotonic()
@@ -224,8 +245,74 @@ def wait_for_retry(observer, size):
             continue
         body = packet[40 + 4 + size:]
         if body[0] == 156 and body[4:6] == bytes([2, 1]) and body[8:16] == expected:
+            if first is not None and packet[40:] != first:
+                raise RuntimeError("locator offer changed before retry")
+            first = packet[40:]
             seen += 1
-    print("observed two-locator offer and retry", flush=True)
+    return seen
+
+
+def orderly_close(client, server):
+    client.shutdown(socket.SHUT_WR)
+    if server.recv(1):
+        raise RuntimeError("missing FIN")
+    server.close()
+    if client.recv(1):
+        raise RuntimeError("missing return FIN")
+    client.close()
+
+
+def retained_tuple(left):
+    with namespace(left):
+        states = [row.split()[3] for row in Path("/proc/net/tcp6").read_text().splitlines()[1:]
+                  if row.split()[1].endswith(":9C40") and row.split()[2].endswith(":232A")]
+        if states != ["06"]:
+            raise RuntimeError(f"TIME_WAIT absent: {states}")
+        with socket.socket(socket.AF_INET6) as retry:
+            try:
+                retry.bind(("2001:db8:1::1", 40000))
+            except OSError as err:
+                if err.errno != errno.EADDRINUSE:
+                    raise
+                return err.errno
+            else:
+                raise RuntimeError("early port reuse")
+
+
+def pending_reset(stack, connection, size, *, reuse=False):
+    # Suppress LU acknowledgements while retaining the original TCP path.
+    left, right, client, server = connection
+    ip("-n", right, "-6", "rule", "add", "priority", "10", "ipproto", "58", "blackhole")
+    ip("-n", left, "-6", "rule", "add", "from", "2001:db8:2::/64", "table", "102")
+    for attempt in range(2 if reuse else 1):
+        with namespace(right):
+            observer = stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM,
+                                                         socket.htons(0x86DD)))
+            observer.bind(("vright", 0x86DD))
+        ip("-n", left, "link", "add", "name", "moving", "index", "42", "type", "veth",
+           "peer", "name", "peer", "netns", right)
+        ip("-n", left, "link", "set", "moving", "up")
+        ip("-n", right, "link", "set", "peer", "up")
+        ip("-n", left, "-6", "addr", "add", "2001:db8:2::1/64", "dev", "moving", "nodad")
+        ip("-n", left, "-6", "route", "add", "2001:db8:1::2/128", "dev", "moving", "metric", "2048", "table", "102")
+        offers = wait_for_retry(observer, size)
+        observer.close()
+        exchange([connection], 0)
+        check_original_path(client, server, size)
+        if reuse:
+            print("observed two-locator offer and retry", flush=True)
+            print(f"ROUTE-003 nonce={size} cycle={attempt + 1} index=42 path=A", flush=True)
+            if attempt == 0:
+                ip("-n", left, "link", "del", "moving")
+    # Abort the socket while the offer is still pending.
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    server.close()
+    try:
+        client.recv(1)
+    except ConnectionResetError:
+        return offers
+    else:
+        raise RuntimeError("reset did not reach client")
 
 
 def exercise(size):
@@ -237,57 +324,9 @@ def exercise(size):
         lower_mtu(pairs[0], size)
         # The first pair closes normally. Check that TCP retains its tuple.
         left, _, client, server = pairs[0]
-        client.shutdown(socket.SHUT_WR)
-        if server.recv(1):
-            raise RuntimeError("missing FIN")
-        server.close()
-        if client.recv(1):
-            raise RuntimeError("missing return FIN")
-        client.close()
-        with namespace(left):
-            states = [row.split()[3] for row in Path("/proc/net/tcp6").read_text().splitlines()[1:]
-                      if row.split()[1].endswith(":9C40")]
-            if "06" not in states:
-                raise RuntimeError(f"TIME_WAIT absent: {states}")
-            with socket.socket(socket.AF_INET6) as retry:
-                try:
-                    retry.bind(("2001:db8:1::1", 40000))
-                except OSError as err:
-                    if err.errno != errno.EADDRINUSE:
-                        raise
-                else:
-                    raise RuntimeError("early port reuse")
-        # Suppress LU acknowledgements while retaining the original TCP path.
-        left, right, client, server = pairs[1]
-        ip("-n", right, "-6", "rule", "add", "priority", "10", "ipproto", "58", "blackhole")
-        ip("-n", left, "-6", "rule", "add", "from", "2001:db8:2::/64", "table", "102")
-        for attempt in range(2):
-            with namespace(right):
-                observer = stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM,
-                                                             socket.htons(0x86DD)))
-                observer.bind(("vright", 0x86DD))
-            ip("-n", left, "link", "add", "name", "moving", "index", "42", "type", "veth",
-               "peer", "name", "peer", "netns", right)
-            ip("-n", left, "link", "set", "moving", "up")
-            ip("-n", right, "link", "set", "peer", "up")
-            ip("-n", left, "-6", "addr", "add", "2001:db8:2::1/64", "dev", "moving", "nodad")
-            ip("-n", left, "-6", "route", "add", "2001:db8:1::2/128", "dev", "moving", "metric", "2048", "table", "102")
-            wait_for_retry(observer, size)
-            observer.close()
-            exchange(pairs[1:], 0)
-            check_original_path(client, server, size)
-            print(f"ROUTE-003 nonce={size} cycle={attempt + 1} index=42 path=A", flush=True)
-            if attempt == 0:
-                ip("-n", left, "link", "del", "moving")
-        # Close the second pair with the replacement interface still pending.
-        server.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-        server.close()
-        try:
-            client.recv(1)
-        except ConnectionResetError:
-            pass
-        else:
-            raise RuntimeError("reset did not reach client")
+        orderly_close(client, server)
+        retained_tuple(left)
+        pending_reset(stack, pairs[1], size, reuse=True)
     if subprocess.check_output(["ip", "netns", "list"]).strip():
         raise RuntimeError("namespace leak")
 

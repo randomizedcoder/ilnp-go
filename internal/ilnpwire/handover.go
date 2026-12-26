@@ -34,6 +34,8 @@ type StreamSummary struct {
 // Evidence reports independently verified traffic on the five router ports.
 type Evidence struct {
 	Flows, Packets, Exchanges, Markers int
+	// IPv6 lengths by access link and direction for routed MTU scenarios.
+	DataLengths *[4][2][]int `json:",omitempty"`
 }
 
 type stream struct {
@@ -61,11 +63,15 @@ func (s *stream) add(tcp []byte, link int, packet int) error {
 	if !s.syn {
 		return fmt.Errorf("missing handshake")
 	}
+	return s.addPayload(tcp, link, packet)
+}
+
+func (s *stream) addPayload(tcp []byte, link int, packet int) error {
 	data := tcp[int(tcp[12]>>4)*4:]
 	if len(data) == 0 {
 		return nil
 	}
-	off := int(seq - s.isn - 1)
+	off := int(binary.BigEndian.Uint32(tcp[4:]) - s.isn - 1)
 	if off+len(data) > 4<<20 {
 		return fmt.Errorf("sequence range outside lab budget")
 	}
@@ -128,7 +134,7 @@ type proof struct {
 	nonces      [2][]byte
 	flows       map[uint16]*flow
 	exchanges   []exchange
-	closing     map[uint16]bool
+	closing     map[uint16]string
 }
 
 const basePrefix uint64 = 0x20010db800100000
@@ -200,8 +206,8 @@ func (v *proof) observe(p Packet, side, link int) error {
 		return fmt.Errorf("unexpected handshake")
 	}
 	s := &f.sides[side]
-	if tcp[13]&1 != 0 && v.closing[port] {
-		return s.finish(tcp, link, v.Packets)
+	if tcp[13]&1 != 0 && v.closing[port] != "" {
+		return s.finish(tcp, link, v.Packets, v.closing[port] == "half-close")
 	}
 	return s.add(tcp, link, v.Packets)
 }
@@ -351,13 +357,16 @@ func (v *proof) verify(fixed io.Reader, access [4]io.Reader, want []Expectation,
 	if v.initialLink < 0 || v.initialLink >= len(access) {
 		return fmt.Errorf("invalid initial link %d", v.initialLink)
 	}
-	v.closing = make(map[uint16]bool)
+	v.closing = make(map[uint16]string)
 	for _, w := range want {
-		if w.Control == "close" {
-			if v.closing[w.Port] {
+		if w.Control == "bulk" {
+			v.DataLengths = new([4][2][]int)
+		}
+		if w.Control == "close" || w.Control == "half-close" {
+			if v.closing[w.Port] != "" {
 				return fmt.Errorf("duplicate close")
 			}
-			v.closing[w.Port] = true
+			v.closing[w.Port] = w.Control
 		}
 	}
 	counts := make(map[string]int)
@@ -366,6 +375,15 @@ func (v *proof) verify(fixed io.Reader, access [4]io.Reader, want []Expectation,
 			side, link, err := directionOf(p)
 			if err != nil || link != i {
 				return fmt.Errorf("unexpected path on r%d", i)
+			}
+			if v.DataLengths != nil && p.Operation == 0 {
+				header := int(p.TCP[12]>>4) * 4
+				if len(p.TCP) > header {
+					if !timestampOptions(p.TCP[20:header]) {
+						return fmt.Errorf("unexpected data options on r%d", i)
+					}
+					v.DataLengths[i][side] = append(v.DataLengths[i][side], len(ip))
+				}
 			}
 			if journal != nil && side == 0 {
 				if dropped, err := journal.consume(i, ip); err != nil || dropped {

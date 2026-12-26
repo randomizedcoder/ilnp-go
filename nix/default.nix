@@ -133,6 +133,15 @@ in
         inherit pkgs wire handover;
         lab = lab kunitKernel;
       };
+      test-ilnp-tcp = import ./microvms/tcp.nix {
+        inherit
+          pkgs
+          enabled
+          kunitKernel
+          handover
+          ;
+        lab = lab kunitKernel;
+      };
       handover-kasan = sanitizer "kasan";
       handover-kcsan = sanitizer "kcsan";
       test-handover-kunit = lab kunitKernel;

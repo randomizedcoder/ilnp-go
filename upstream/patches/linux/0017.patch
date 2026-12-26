@@ -1,0 +1,58 @@
+From 996ea6015ebd2314ef27c58922513f5e53db130e Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Fri, 25 Dec 2026 17:27:22 -0800
+Subject: [PATCH] ipv6: report ILNP session and flow counts during KUnit
+ handovers
+
+A shared nonce and a single update on the wire do not measure the
+number of cache entries. Sample the namespace counters and the matched
+session's flow list when an update or acknowledgment reaches that
+session. The lab holds the same set of flows open across both updates.
+Take the two locks separately and report no nonce or socket values.
+
+Enable the observation only for the ILNP KUnit build.
+
+OpenAI Codex generated the instrumentation and message for the
+requested multi-stream ILNP integration cases.
+---
+ net/ipv6/ilnp.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/net/ipv6/ilnp.c b/net/ipv6/ilnp.c
+index 7fbd44a866af1dbea8396569d6f897a251833a17..469ab39db706b5d1a385a973ba18e3601a658724 100644
+--- a/net/ipv6/ilnp.c
++++ b/net/ipv6/ilnp.c
+@@ -632,6 +632,24 @@ static bool ilnp_accept_offer(struct ilnp_session *s, const struct ilnp_update *
+ 	return true;
+ }
+ 
++/* Sample the two lists separately so the test adds no lock ordering. */
++static void ilnp_log_membership(struct ilnp_session *s, u8 operation)
++{
++	struct ilnp_net *in = s->owner;
++	unsigned int count, pending;
++	size_t flows;
++
++	spin_lock_bh(&in->lock);
++	count = in->count;
++	pending = in->pending;
++	spin_unlock_bh(&in->lock);
++	spin_lock_bh(&s->lock);
++	flows = list_count_nodes(&s->flows);
++	spin_unlock_bh(&s->lock);
++	pr_info("ILNP membership op=%u sessions=%u pending=%u flows=%zu\n",
++		operation, count, pending, flows);
++}
++
+ void ilnp_receive_lu(struct net *net, struct sk_buff *skb)
+ {
+ 	u8 data[8 + ILNP_MAX_LOCATORS * 12];
+@@ -655,6 +673,8 @@ void ilnp_receive_lu(struct net *net, struct sk_buff *skb)
+ 	ilnp_read_path(s, &path);
+ 	if (!ipv6_addr_equal(&path.peer, &hdr->saddr))
+ 		goto out;
++	if (IS_ENABLED(CONFIG_IPV6_ILNP_KUNIT_TEST))
++		ilnp_log_membership(s, lu.operation);
+ 	spin_lock_bh(&s->lock);
+ 	if (lu.operation == 2) {
+ 		if (ilnp_commit_ack(s, &lu) && IS_ENABLED(CONFIG_IPV6_ILNP_KUNIT_TEST))

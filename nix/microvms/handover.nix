@@ -4,6 +4,16 @@
   development ? null,
 }:
 let
+  scripts = pkgs.lib.fileset.toSource {
+    root = ./.;
+    fileset = pkgs.lib.fileset.unions [
+      ./runner.py
+      ./routed_mtu.py
+      ./stress.py
+      ./tcp_matrix.py
+      ./tcp_guest.py
+    ];
+  };
   knotConfig = pkgs.replaceVars ../scripts/knot.conf.in {
     ZONEFILE = ../../testdata/zones/ilnp.test.zone;
     RUNDIR = "/run";
@@ -46,7 +56,8 @@ let
           ]
         )
         ''
-          ln -s ${./stress.py} /stress.py
+          ln -s ${scripts}/stress.py /stress.py
+          ln -s ${scripts}/tcp_guest.py /tcp_guest.py
           ln -s ${development.probe} /ilnp_tcp
           ln -s ${pkgs.lib.getExe development.binaries.ilnp-probe} /ilnp-probe
           ${pkgs.lib.optionalString (role == "client") ''
@@ -86,7 +97,7 @@ pkgs.writeShellApplication {
       export ILNP_TRACE=${pkgs.lib.getExe development.binaries.ilnp-trace}
       export ILNP_DEV_KERNEL=${development.kernel}/bzImage
     ''}
-    exec python3 ${./runner.py} ${kernel}/bzImage ${image "router"}/initrd ${image "client"}/initrd ${image "server"}/initrd \
+    exec python3 -B ${scripts}/runner.py ${kernel}/bzImage ${image "router"}/initrd ${image "client"}/initrd ${image "server"}/initrd \
       ${reference}/bzImage ${image "reference-client"}/initrd ${image "reference-server"}/initrd "$@"
   '';
 }

@@ -1,0 +1,93 @@
+From 8855ae62ccd7fe134f9e4d230c8db3464ea100e2 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Fri, 25 Dec 2026 17:27:21 -0800
+Subject: [PATCH] selftests: net: check both EOFs on the final ILNP echo
+
+The lab can pause a stream for capture but cannot request an orderly
+close. Add a close command with the same 32-byte marker and final byte
+flag as the Go probe. Query and account for this record as usual. Only
+then half-close the client and require EOF in each direction. Return
+the final sequence for comparison with the two running digests.
+
+OpenAI Codex generated the selftest change and message for the
+requested single-link ILNP TCP integration cases.
+---
+ tools/testing/selftests/net/ilnp_tcp.c | 38 +++++++++++++++++++++++++-
+ 1 file changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/tools/testing/selftests/net/ilnp_tcp.c b/tools/testing/selftests/net/ilnp_tcp.c
+index 1c9f343334173211b253d318a1c133f24831d81b..e3a6bf5373443492a978bac57a3ca7d65a8c3432 100644
+--- a/tools/testing/selftests/net/ilnp_tcp.c
++++ b/tools/testing/selftests/net/ilnp_tcp.c
+@@ -2,7 +2,8 @@
+ /* Run once per guest: ilnp_tcp server|client <server IPv6 address> SIZE [9002|9003].
+  * SIZE is 4 or 12, or LOCAL/PEER such as 4/12 when the peer sends the other
+  * length. Client stdin carries one marker per line. Query both sockets on
+- * every echo. IPV6_ILNP_STRICT takes an int nonce length, IPV6_ILNP_INFO
++ * every echo. "close MARKER" marks the last echo and checks both EOFs.
++ * IPV6_ILNP_STRICT takes an int nonce length, IPV6_ILNP_INFO
+  * returns a native-endian status pair, the two current network-order
+  * addresses and the peer's nonce length.
+  */
+@@ -137,6 +138,25 @@ static void transfer(int fd, struct record *frame, int send_data)
+ 	}
+ }
+ 
++/* Match the Go probe's final record flag. The client sends FIN first. */
++#define CLOSE_RECORD 2
++
++static void finish(int fd, int client)
++{
++	char byte;
++	int n;
++
++	if (client)
++		check(shutdown(fd, SHUT_WR), "client shutdown");
++	n = recv(fd, &byte, 1, 0);
++	check(n, "read EOF");
++	if (n)
++		error(1, 0, "data after final record");
++	if (!client)
++		check(shutdown(fd, SHUT_WR), "server shutdown");
++	check(close(fd), "close");
++}
++
+ enum abi_operation {
+ 	NEGOTIATE, RETRY_SIZE, UDP, DUAL_STACK, DEVICE, REUSE_PORT,
+ 	REPEAT, REPEAT_CONNECTED, REPEAT_LISTEN, INFO_LENGTH,
+@@ -411,6 +431,10 @@ int main(int argc, char **argv)
+ 			account(&frame);
+ 			query(child, size);
+ 			transfer(child, &frame, 1);
++			if (frame.payload[55] == CLOSE_RECORD) {
++				finish(child, 0);
++				return 0;
++			}
+ 		}
+ 	}
+ 	if (strcmp(argv[1], "client"))
+@@ -432,12 +456,24 @@ int main(int argc, char **argv)
+ 			puts("paused");
+ 			pause();
+ 		}
++		if (!strncmp(frame.payload, "close ", 6)) {
++			if (strlen(frame.payload) != 39 || frame.payload[38] != '\n')
++				error(1, 0, "invalid final marker");
++			memmove(frame.payload, frame.payload + 6, 32);
++			memset(frame.payload + 32, 0, sizeof(frame.payload) - 32);
++			frame.payload[55] = CLOSE_RECORD;
++		}
+ 		transfer(fd, &frame, 1);
+ 		transfer(fd, &echo, 0);
+ 		if (memcmp(&frame, &echo, sizeof(frame)))
+ 			error(1, 0, "echo mismatch");
+ 		account(&echo);
+ 		query(fd, size);
++		if (frame.payload[55] == CLOSE_RECORD) {
++			finish(fd, 1);
++			printf("closed %llu\n", (unsigned long long)records);
++			return 0;
++		}
+ 		if (ready)
+ 			fputs(frame.payload, stdout);
+ 	}

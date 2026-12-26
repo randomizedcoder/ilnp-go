@@ -1,0 +1,40 @@
+From ec9fb5ab04450399e56448df0b34648afb209a92 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Fri, 25 Dec 2026 15:56:55 -0800
+Subject: [PATCH] ipv6: disable GSO on strict ILNP TCP sockets
+
+TCP sets up software GSO even when veth segmentation offloads are
+disabled. The ILNP transmit path rejects a GSO skb because it needs
+a separate identifier-based checksum for every segment. Under send
+pressure this can leave TCP making progress one segment per timer.
+
+In the TCP-006 namespace test, pause reads for 500 ms with an 8 KiB
+receive buffer and send 256 KiB. With 4-byte nonces only 56800 bytes
+arrive in eight seconds. With 12-byte nonces only 56480 arrive.
+Ordinary IPv6 drains the same transfer within the deadline.
+
+Disable GSO at strict opt-in before TCP sets up route capabilities.
+The listener passes this flag to accepted children. Keep the existing
+transmit guard and leave ordinary sockets unchanged.
+
+OpenAI Codex implemented the requested TCP boundary tests, reproduced
+the slow transfer in KVM and generated this change and message.
+
+Fixes: c9e574b2945c ("tcp: prototype strict ILNPv6 negotiation and one-link C echo (L05)")
+---
+ net/ipv6/ipv6_sockglue.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/net/ipv6/ipv6_sockglue.c b/net/ipv6/ipv6_sockglue.c
+index c917d58547dc7b2b7f2f69884957ec99624fe582..0e763a267f857bfbc87979cff7e500b112ebd684 100644
+--- a/net/ipv6/ipv6_sockglue.c
++++ b/net/ipv6/ipv6_sockglue.c
+@@ -576,6 +576,8 @@ int do_ipv6_setsockopt(struct sock *sk, int level, int optname,
+ 			retv = -EALREADY;
+ 			break;
+ 		}
++		/* ilnp_tcp_xmit() needs a separate checksum for each segment. */
++		sk_gso_disable(sk);
+ 		get_random_bytes(np->ilnp.tx.value, val);
+ 		np->ilnp.tx.len = val;
+ 		retv = 0;

@@ -197,7 +197,7 @@ disabled by default and tested with one moving client and a fixed server.
   and the new port. Building both from this revision isolates the effect
   of the ILNP patches.
   <https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88>
-- **Linux 7.4 with ILNP** — the [fourteen patches](upstream/patches/linux/README.md)
+- **Linux 7.4 with ILNP** — the [seventeen patches](upstream/patches/linux/README.md)
   apply to that same upstream revision. The [ninth patch](upstream/patches/linux/0009.patch)
   moves the status query to option 81 and reports the peer's nonce size.
   The [tenth patch](upstream/patches/linux/0010.patch) adds kernel tests.
@@ -205,7 +205,10 @@ disabled by default and tested with one moving client and a fixed server.
   The [twelfth patch](upstream/patches/linux/0012.patch) tests locator updates and deadlines.
   The [thirteenth patch](upstream/patches/linux/0013.patch) tests session limits and concurrent path changes.
   The [fourteenth patch](upstream/patches/linux/0014.patch) numbers the C probe's records and reports a running digest.
-  The [commit list](upstream/patches/linux/commits) ends at `ba03671836b1`.
+  The [fifteenth patch](upstream/patches/linux/0015.patch) disables TCP segmentation batching on strict sockets so each segment gets its own ILNP checksum.
+  The [sixteenth patch](upstream/patches/linux/0016.patch) checks orderly shutdown in C.
+  The [seventeenth patch](upstream/patches/linux/0017.patch) reports session and flow counts in KUnit builds.
+  The [commit list](upstream/patches/linux/commits) ends at `996ea6015ebd`.
   <https://github.com/randomizedcoder/ilnp-go/tree/main/upstream/patches/linux>
 
 ## Integration tests
@@ -245,6 +248,19 @@ and reuse identical TCP tuples in separate namespaces. A live test
 makes link 1 unreachable, verifies traffic stays on link 0, then
 restores the route and checks that the original connection moves.
 Two more runs interrupt the lab and check for leftover resources.
+
+Run `nix build path:.#test-ilnp-tcp --no-link --print-out-paths`
+for the [36 TCP, MTU and shared-session tests](nix/README.md#tcp-and-mtu-tests).
+They check exact byte delivery through retransmission and a stalled
+receiver, distinguish orderly close from reset, and measure packet
+lengths around the negotiated MSS at MTUs of 1500 and 1280 bytes.
+The routed tests move one connection from 1500 to 1280 bytes and
+back to 1500 on a third link. They also check that a 1279-byte link
+cannot take over and that 1280- and 1281-byte links can.
+After a move, the half-close test queues 4096 bytes and shuts down the
+client's write side. The server waits for EOF before echoing the data.
+Other runs move 4, 8 and 16 simultaneous TCP streams. Both kernels must
+report one negotiated session and the original number of flows.
 
 The [Go API and ordinary IPv6 checks](nix/README.md#go-api-and-ordinary-ipv6)
 exercise `ilnpnet.Dialer`, `ListenConfig` and `ConnInfo` during a handover.

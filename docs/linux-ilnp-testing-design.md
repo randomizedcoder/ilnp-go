@@ -240,6 +240,17 @@ and the lab's offloads disabled, expected MSS is MTU minus 40 IPv6 bytes,
 Check negotiated options first. Reassemble application bytes independently
 of packet boundaries.
 
+For TCP-006 compare ordinary IPv6, strict 4-byte and strict 12-byte
+sockets on the same kernel. Pause the server and the client in separate
+runs. Sample the advertised window before, during and after the pause.
+A send must block while the receiver is paused. Check the recovered
+stream byte for byte and require a further exchange on the same sockets.
+The [T06 target](../nix/README.md#tcp-and-mtu-tests) checks the
+observed MSS and packet lengths in both directions. For routed MTU
+changes set the reverse route MTU explicitly. Compare a segmented
+4096-byte echo before and after each move. Keep the previous link
+active if the candidate falls below the IPv6 minimum.
+
 | ID | Class | Description and input | Expected outcome and evidence | Layer | Priority | Coverage |
 |---|---|---|---|---|---|---|
 | TCP-001 | Positive | Negotiate on one link, both nonce lengths | Ten exact marked echoes and one handshake per run | C, KVM | P0 | Existing C02 |
@@ -258,9 +269,11 @@ of packet boundaries.
 | MULTI-003 | Corner | Pause one stream between frames through overlap, keep other active, resume before cut | Active stream moves, idle stream resumes on B with next sequence and original cookie before cut | KVM | P1 | New |
 | MULTI-004 | High | 4, 8, 16 established streams on distinct server ports with same NID pair | Every flow moves 0 → 1 and returns its own markers, exactly one negotiated session | KVM | P1 | New |
 
-For TCP-005 and MULTI-002, allow FIN only on the declared closing flow
-after its final data barrier. Keep the existing verifier's refusal of
-unexpected termination. For MULTI-003 suspend the idle flow's send timer
+For TCP-001 and MULTI-002 require the last echo before the client FIN.
+For TCP-005 require the client FIN after its 4096-byte write on B and
+before any byte of the reverse block. In all three cases require the
+server FIN after the last reverse byte. Reject resets and any FIN on
+another flow. For MULTI-003 suspend the idle flow's send timer
 and deadline explicitly. Record the idle interval separately and require
 the first echo within five seconds of resumption.
 

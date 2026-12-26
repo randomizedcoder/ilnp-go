@@ -1,6 +1,25 @@
 # Linux ILNPv6 testing implementation status
 
-**27 of 39 tasks complete · 9 of 14 phases complete · 262 of 336 variants verified**
+**30 of 39 tasks complete · 10 of 14 phases complete · 278 of 336 variants verified**
+
+All ten [locator recovery variants](#locator-recovery-evidence) passed.
+After a late reply or a timeout, the connection stayed on A until
+a fresh offer moved it to C. When only the first reply was lost,
+the same connection moved to B on retry. All 185 P0 variants now
+have passing results. The eight remaining P1 cases cover address
+readiness, one-way delay and brief interruption.
+
+Both [MOVE-012 variants](#queued-delivery-evidence) passed. The server
+captured two segments in reverse order, read their records in order
+and kept the same TCP connection through the move to link 1. Separate
+calibration runs recovered from a single dropped request. Removing
+the corresponding record from either run caused replay to fail.
+
+All [16 T08 schedules](#overlap-and-stationary-evidence) passed on the
+seventeen-patch build. With all four links up, the original connection
+moved to link 3 and stayed there through three separate withdrawals.
+With just link 0 up, the same sockets kept sending and receiving for
+20 seconds without a locator update. Both nonce sizes passed.
 
 All [36 T06 variants](#stream-and-session-evidence) passed. Both
 endpoints reported one negotiated session during overlap and withdrawal
@@ -76,8 +95,8 @@ is historical evidence. See the [testing design](linux-ilnp-testing-design.md) a
 | P0 / P1 / P2 templates | 66 / 35 / 4 |
 | P0 / P1 / P2 variants | 185 / 101 / 50 |
 | Exploratory questions / runs | 5 / 6 |
-| Variant implementation verified / passed / failed / inconclusive / skipped | 262 / 262 / 0 / 0 / 0 |
-| Required P0 and P1 variants awaiting results | 24 |
+| Variant implementation verified / passed / failed / inconclusive / skipped | 278 / 278 / 0 / 0 / 0 |
+| Required P0 and P1 variants awaiting results | 8 |
 | Scheduled P2 variants awaiting results | 50 |
 | Open findings | 1 lab timing issue under concurrent load (F008) |
 
@@ -89,11 +108,11 @@ the original rows so they retain their boundary or behavior classification.
 | Class | Planned | Implemented | Passed | Failed |
 |---|---:|---:|---:|---:|
 | Positive | 43 | 43 | 43 | 0 |
-| Negative | 68 | 62 | 62 | 0 |
-| Lower boundary | 36 | 34 | 34 | 0 |
-| Upper boundary | 65 | 61 | 61 | 0 |
-| Corner | 124 | 62 | 62 | 0 |
-| Total | 336 | 262 | 262 | 0 |
+| Negative | 68 | 68 | 68 | 0 |
+| Lower boundary | 36 | 36 | 36 | 0 |
+| Upper boundary | 65 | 63 | 63 | 0 |
+| Corner | 124 | 68 | 68 | 0 |
+| Total | 336 | 278 | 278 | 0 |
 
 ### Phase progress
 
@@ -111,8 +130,8 @@ T07 and T10 passed their exit checks on D16. T06 passed on D21.
 | [T05 Session ownership and isolation](linux-ilnp-testing-implementation-plan.md#t05-session-ownership-and-isolation) | [3/3](#t05-register) | 22/22 | Complete |
 | [T06 TCP and MTU](linux-ilnp-testing-implementation-plan.md#t06-tcp-and-mtu) | [3/3](#t06-register) | 36/36 | Complete |
 | [T07 Scenario runner and trace proof](linux-ilnp-testing-implementation-plan.md#t07-scenario-runner-and-trace-proof) | [3/3](#t07-register) | 20/20 | Complete |
-| [T08 Repeated and overlapping moves](linux-ilnp-testing-implementation-plan.md#t08-repeated-and-overlapping-moves) | [1/2](#t08-register) | 12/16 | In progress |
-| [T09 Controlled changes and recovery](linux-ilnp-testing-implementation-plan.md#t09-controlled-changes-and-recovery) | [0/3](#t09-register) | 0/20 | Not started |
+| [T08 Repeated and overlapping moves](linux-ilnp-testing-implementation-plan.md#t08-repeated-and-overlapping-moves) | [2/2](#t08-register) | 16/16 | Complete |
+| [T09 Controlled changes and recovery](linux-ilnp-testing-implementation-plan.md#t09-controlled-changes-and-recovery) | [2/3](#t09-register) | 12/20 | In progress |
 | [T10 Ordinary IPv6 and Go clients](linux-ilnp-testing-implementation-plan.md#t10-ordinary-ipv6-and-go-clients) | [2/2](#t10-register) | 17/17 | Complete |
 | [T11 Endurance and debug kernels](linux-ilnp-testing-implementation-plan.md#t11-endurance-and-debug-kernels) | [0/3](#t11-register) | 0/50 | Not started |
 | [T12 Nix packaging](linux-ilnp-testing-implementation-plan.md#t12-nix-packaging) | [0/2](#t12-register) | — | Not started |
@@ -171,6 +190,9 @@ T07 and T10 passed their exit checks on D16. T06 passed on D21.
 | D19 | D18 plus segmented Go echoes and routed MTU scenarios | Same as D18 | Same as D09 | Same toolchain as B01 | Record both MSS values and packet lengths per access link |
 | D20 | D19 with C close, Go half-close and shared groups | `996ea6015ebd2314ef27c58922513f5e53db130e` | Same as D09 | Same toolchain as B01 | [C shutdown](../upstream/patches/linux/0016.patch) and [KUnit membership](../upstream/patches/linux/0017.patch) |
 | D21 | D20 with synchronized capture checks, established-state queries and queued FIN replay | Same as D20 | Same as D09 | Same toolchain as B01 | Hold only during live group verification. Keep the original five-second limit |
+| D22 | `b9f973f33eb5` plus T08 overlap and stationary schedules | Same as D20 | Same as D09 | Same toolchain as B01 | Serial path matrix with offline replay of each run |
+| D23 | `7d9d651` plus D22 and the private QEMU queue | Same as D20 | Same as D09 | Same toolchain as B01 | Calibration, reordered pair and six-capture replay |
+| D24 | D23 plus the [reply queue](../nix/microvms/recovery.py) and [replay checks](../internal/ilnpwire/recovery.go) | Same as D20 | Same as D09 | Same toolchain as B01 | Ten cancellation, retry and timeout variants with periodic socket queries |
 
 The ordered patch hashes for B01 through D02 (first nine entries of the
 [current manifest](../upstream/patches/linux/SHA256SUMS)) have
@@ -245,6 +267,7 @@ original run even after resolution. Reopen on recurrence.
 | F010 | Medium, harness, fixed | D20 TCP-005 at both sizes | Drain and echo before server FIN | Server queried negotiation in CLOSE_WAIT and aborted with unread data | N04, link 0 → 1, 4096-byte write and FIN | Check negotiation during established traffic. Account for FIN on the last segment | N05, both directions fully drained and replayed |
 | F011 | Medium, harness, fixed | D20 MULTI-004/16, 12 B | Verify the overlap update with every echo accounted for | Live comparison timed out with a packet in transit. Closed captures matched across links but contained unfinished echoes | N04, 16 ports from 9002 | Drain all clients before comparing captures and release them afterwards | N05, all six scaled runs plus the 16-flow repeat |
 | F012 | Medium, verifier, fixed | Intermediate D21 MTU-004/1281, 12 B | Verify timestamped segments including retransmissions | Rejected the last reverse segment on A with a timestamp and a duplicate SACK | One 4096-byte block, repeated final segment | Accept a timestamp followed by one to three aligned SACK blocks with exact lengths | [Option table](../internal/ilnpwire/controls_test.go), 39-packet prefix replay and N05 |
+| F013 | Medium, harness, fixed | Initial D23 calibration, 4 and 12 B | Only the marked request is lost | The server stopped before the final TCP ACK arrived. The queue reported connection refused | Q01, pause immediately after the last marker | [Keep the server capture open for 250 ms after pausing](../nix/microvms/runner.py) | Q02 and Q03, exactly one missing packet each at both sizes |
 
 ## Execution history
 
@@ -327,6 +350,16 @@ Record actual results per layer in the linked artifact.
 | N05 · 2026-12-26 | D21 | T06 | `test-ilnp-tcp` with one build job | All 36 rows passed across two namespace builds and 24 routed labs. Replayed each routed capture twice | [Stream and session evidence](#stream-and-session-evidence) |
 | S13 · 2026-12-26 | D21 | T02–T05 | Wire, socket, locator and session targets | 177 rows passed. All 125 KUnit cases matched | [Stream and session evidence](#stream-and-session-evidence) |
 | K11 · 2026-12-26 | D21 | L11 | `test-handover-kvm` and replay | All nine checks and both replays of each strict capture passed | [Stream and session evidence](#stream-and-session-evidence) |
+| H15 · 2026-12-26 | D22 | Host checks and offline replay | Host runner, Nix format, Statix and deadnix | 70 tests passed. Recomputed all 36 T06 results unchanged. Rejected 16 altered copies of P08 evidence | [Path cases](../nix/microvms/test_overlap.py) |
+| P08 · 2026-12-26 | D22 | T08-T02 | Seed 17, `--mode overlap`, 4 and 12 bytes | Four live runs passed. Replayed those and the twelve P07 runs twice | [Overlap and stationary evidence](#overlap-and-stationary-evidence) |
+| P09 · 2026-12-26 | D22 | T08 | `nix build path:.#test-ilnp-paths --no-link --print-out-paths -L` | All 16 fresh runs, build replay and two additional offline replays passed | [Overlap and stationary evidence](#overlap-and-stationary-evidence) |
+| Q01 · 2026-12-26 | D23 | T09-T01 | Seed 17, `--mode calibrate`, both sizes | Both runs failed during guest shutdown. Two packets missing at s0 including the delayed TCP ACK, F013 | [Queued delivery evidence](#queued-delivery-evidence) |
+| Q02 · 2026-12-26 | D23 | T09-T01 and MOVE-012 | Seed 17, `--mode calibrate` and `--mode reorder` | All four passed after the drain interval and correction of the calibration marker total | [Queued delivery evidence](#queued-delivery-evidence) |
+| Q03 · 2026-12-26 | D23 | T09-T01 and MOVE-012 | `nix build path:.#test-ilnp-delivery --no-link --print-out-paths -L` | Four fresh runs passed. Replay rejected both copies missing one scheduled drop | [Queued delivery evidence](#queued-delivery-evidence) |
+| H16 · 2026-12-26 | D23 | Host and offline checks | Go suite, five targeted race runs, vet, lint, Nix format, Statix, deadnix, host runner | 75 host tests passed. Replayed Q02 and Q03 twice each and rejected 16 additional altered copies per batch. Matched P09 and N05 reports | [Go table](../internal/ilnpwire/delivery_test.go), [runner table](../nix/microvms/test_delivery.py) |
+| Q04 · 2026-12-26 | D24 development | T09-T02 | Seed 17, `--mode recovery` | Ten direct runs passed, 3,804 packets at rs and 274 marked echoes | [Locator recovery evidence](#locator-recovery-evidence) |
+| Q05 · 2026-12-26 | D24 | T09-T01, T09-T02 and MOVE-012 | `nix build path:.#test-ilnp-delivery --no-link --print-out-paths --max-jobs 1 -L` | Fourteen fresh runs passed. Eight replays missing a drop were rejected | [Locator recovery evidence](#locator-recovery-evidence) |
+| H17 · 2026-12-26 | D24 | Host tests and offline replay | Go suite, five targeted race runs, vet, lint, Nix format, Statix, deadnix and 79 runner tests | Passed after making synthetic markers distinct across record boundaries. Replayed Q04 and Q05 twice, rejected 40 additional altered copies per batch and matched all 44 archived N05, P09 and Q03 routed runs | [Go cases](../internal/ilnpwire/recovery_test.go), [runner cases](../nix/microvms/test_recovery.py) |
 
 K02 output is `/nix/store/vj4mav02pya1k4a311bgcwccxcrpm2bf-ilnp-handover-kvm`.
 The kernel and config hashes matched B01. The same manifest procedure
@@ -659,7 +692,7 @@ results. These covered the five strict directories each from B01 and
 K02, twelve from P02 and one each from W01 and W02. All 120 captures
 were read and all 411 available artifact hashes matched. The Go race
 check for ilnpwire and lint for ilnpwire and ilnp-trace passed.
-The live queue, delay and reorder controls are T09 work.
+The [T09 queue](#queued-delivery-evidence) adds an independent capture at the server.
 
 ### Measurements
 
@@ -692,10 +725,129 @@ marker order, checked consecutive Go sequence numbers and reconciled C
 records with both query logs. Retransmits count repeated data segment
 starting offsets. The C byte digests came from the captures.
 The temporary `streams.json` and `replayed.json` files contain record counts,
-stream digests, switch times, full result hashes and verifier output. The planned
-in-probe digest and explicit resource counters remain outstanding.
-These runs exercise the single-stream recipes early. T06 still
-gates completion of the full T08 phase.
+stream digests, switch times, full result hashes and verifier output.
+P02 predates the [C stream digest](#stream-and-session-evidence) and
+did not record explicit resource counters.
+
+### Overlap and stationary evidence
+
+P09 used [the serial KVM target](../nix/README.md#scheduled-handovers).
+All 16 runs retained the original socket cookie on each peer. Together
+they completed 44 moves, 720 marked echoes and 88 acknowledged updates.
+The longest echo gap was 308.536 ms against a five-second limit.
+
+| P09 variant | Moves | Marked echoes | Updates / ACKs | Longest gap (ms) | Result SHA-256 prefix |
+|---|---:|---:|---:|---:|---|
+| `MOVE-006/go-4` | 3 | 70 | 6 / 6 | 100.507 | `ebeb014821ec` |
+| `MOVE-006/go-12` | 3 | 70 | 6 / 6 | 101.181 | `5ed239abf26f` |
+| `MOVE-009/go-4` | 0 | 20 | 0 / 0 | 103.612 | `5336432d9f5a` |
+| `MOVE-009/go-12` | 0 | 20 | 0 / 0 | 175.892 | `85d6faba2e3d` |
+
+The overlap runs confirmed the ordered sets `[1,0]`, `[2,0,1]`,
+`[3,0,1,2]`, `[3,1,2]`, `[3,2]` and `[3]`. Ten fresh echoes and both
+endpoint queries followed every acknowledgement. Stationary runs
+had two groups of ten markers separated by 20.043 seconds with 4-byte
+nonces and 20.087 seconds with 12-byte nonces. Separate counts on the
+fixed segment ruled out unanswered offers.
+
+The [report](../nix/microvms/path_report.py) verified the plan, hashes,
+five captures, marker order, path timing and socket queries. H15 also
+tested eight changes at each nonce size on temporary copies of P08.
+Replay rejected a missing locator, a marker on the previous path,
+a changed cookie, reordered cuts, a missing query, a 19.999-second
+interval, an incorrect ACK count and a mismatched artifact hash.
+
+| P09 artifact | Location or SHA-256 |
+|---|---|
+| Results and captures | `/nix/store/72mrirjgq8mw47hnlvfiaiwqasx9hj8p-ilnp-paths-kvm` |
+| Trace verifier | `/nix/store/hvi7sl4q20dlgbih5dp66nz0b5zd1vli-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+| `variants.json` | `09c21c04bf1866de25deb79f4b608f6f7b40783fc13ae7ba681a40c125340a8a` |
+
+### Queued delivery evidence
+
+Q01 captured the intentional drop and a second difference. The final
+zero-payload TCP ACK left the router 40.805 or 50.581 ms after the last
+request, after the server had stopped. Q02 kept the server running for
+250 ms after pausing the client. Both calibrations then accounted for
+74 deliveries from 75 packets. The expected total includes the ten clean
+echoes after recovery, bringing it to 24.
+
+Q03 ran [the serial delivery target](../nix/README.md#queued-delivery).
+The queue logged the two marked requests as inputs 15 and 16. The
+independent server capture showed them at positions 16 and 15 in the
+forward direction in all four runs. The Go probes verified both records
+in sequence. Both MOVE-012 runs then confirmed the two locator exchanges
+and returned ten more echoes on link 1 after withdrawal of link 0.
+
+| Q03 run | Packets at rs / s0 | Marked echoes | Queue delay (ms) | Longest gap (ms) | Result SHA-256 prefix |
+|---|---:|---:|---:|---:|---|
+| `T09-T01/go-4` | 67 / 66 | 24 | 25.246 | 215.845 | `fb6909c21775` |
+| `T09-T01/go-12` | 67 / 66 | 24 | 25.095 | 216.013 | `3f1b4fed5db1` |
+| `MOVE-012/go-4` | 163 / 163 | 23 | — | 101.220 | `518641c86154` |
+| `MOVE-012/go-12` | 248 / 248 | 23 | — | 101.580 | `02afbd6902f5` |
+
+Only MOVE-012 contributes to the variant count. Calibration exercised
+hold, release, delay and one intentional loss on the forward path.
+The [report](../nix/microvms/delivery_report.py) removed the drop record
+from a copy of each calibration and required rejection. H16 also
+changed the output time, ingress interface and delivery occurrence
+individually, then substituted the router capture for the server's.
+All four changes failed replay for every run. The return path remained
+direct throughout Q01–Q03.
+
+| Q03 artifact | Location or SHA-256 |
+|---|---|
+| Results and captures | `/nix/store/g7ksgdwjsp74a0b6sbzwkjm5hrq1n2nc-ilnp-delivery-kvm` |
+| Trace verifier | `/nix/store/0pvpz4qzp1h7lc12zd6hp2k7q0f7m2qy-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+| `delivery.json` | `96f04f152234028c0902ef24be0d463f3074e565cf478adae7b286404e7c2814` |
+
+### Locator recovery evidence
+
+Q04 ran the ten [recovery schedules](../nix/README.md#locator-replies)
+directly. Q05 repeated them with fresh guests after the two
+calibrations and both MOVE-012 runs. The ten Q05 recovery cases
+recorded 4,032 ILNP packets at rs, 274 marked echoes, 38 offers and
+24 acknowledged locator exchanges. Each connection changed paths
+once. The server capture at s0 included 14 more packets than rs,
+exactly the replies scheduled for loss.
+
+| Q05 run | Packets at rs | Marked echoes | Switch (s) | Longest gap (ms) | Result SHA-256 prefix |
+|---|---:|---:|---:|---:|---|
+| `MOVE-007/go-4` | 371 | 31 | 6.238 | 540.151 | `6c190b5c9c2c` |
+| `MOVE-007/go-12` | 465 | 31 | 6.240 | 228.268 | `c039ef38535e` |
+| `MOVE-007/c-4` | 411 | 31 | 7.975 | 473.184 | `a49acde611a8` |
+| `MOVE-007/c-12` | 442 | 31 | 6.216 | 121.345 | `67ca7a159bb3` |
+| `MOVE-008/go-4` | 286 | 22 | 7.227 | 114.426 | `2f8a20330335` |
+| `MOVE-008/go-12` | 299 | 22 | 7.373 | 113.901 | `754fe800bade` |
+| `MOVE-008/c-4` | 185 | 22 | 4.489 | 174.655 | `6f3f3659ff0a` |
+| `MOVE-008/c-12` | 279 | 22 | 7.461 | 205.407 | `0c9a647496d1` |
+| `MOVE-013/go-4` | 577 | 31 | 4.893 | 432.513 | `a2e7b3c62330` |
+| `MOVE-013/go-12` | 717 | 31 | 9.107 | 140.909 | `3b2719a0beff` |
+
+MOVE-007 held each reply for 50.139–95.230 ms. The reply reached
+r0 after removal of B. Ten further echoes used A. The three
+acknowledged exchanges include the cancelled offer. In MOVE-008
+a fresh echo on A fell between the first dropped reply and the retry.
+
+In MOVE-013 the controller observed the kernel timeout 5.163 s
+and 5.152 s after the first dropped reply at 4 and 12 bytes
+respectively. Both runs completed ten further echoes on A before
+removing B. Switch times start when raising the link that ultimately
+carried the flow.
+
+Every periodic query agreed with a single move on the original
+sockets. The [report](../nix/microvms/delivery_report.py) rejected
+a copy missing one drop from each of the six recovery runs with
+loss and both calibrations. H17 also changed the interface,
+occurrence and output time independently in all ten recovery runs.
+A fourth check per run changed the release or timeout timestamp
+or added a query showing an extra switch. All were rejected.
+
+| Q05 artifact | Location or SHA-256 |
+|---|---|
+| Results and captures | `/nix/store/mk5fpc2s928c2wv931x7x3g17fg51phs-ilnp-delivery-kvm` |
+| Trace verifier | `/nix/store/j8rxv1swl67vzbrlz4w444mzxahl5fi3-ilnp-trace-0.1.0-dev/bin/ilnp-trace` |
+| `delivery.json` | `0756e953cc47c75d521657997c046ebaf3ac4d8a8688831a03a539ac96be7511` |
 
 ### Scheduled listener evidence
 
@@ -996,7 +1148,9 @@ separately while the set of sockets is stable. No concurrent attach or
 detach is inferred from those samples. The scale cases briefly stop sending
 timer records for capture checks. The five-second echo deadline remains
 active throughout.
-Controlled disruption, endurance and debug acceptance remain open.
+The results above span several development builds. Eight controlled
+disruption cases, endurance runs, debug builds and acceptance on a
+single candidate remain open.
 
 ### Implementation log
 
@@ -1017,6 +1171,9 @@ Controlled disruption, endurance and debug acceptance remain open.
 | 2026-12-26 | T06 | Added isolated TCP and MTU rows, reproduced slow bulk sends and disabled GSO on strict sockets | N01, F009, H12, N02, S12, K10, M03, P07 |
 | 2026-12-26 | T06-T02 | Verified original sockets and segmented traffic across routed MTU changes and the IPv6 minimum | H13, N03 |
 | 2026-12-26 | T06-T01 and T06-T03 | Checked orderly shutdown, moved half-close and shared session counts through 16 simultaneous flows | F010, F011, F012, N04, H14, N05, S13, K11 |
+| 2026-12-26 | T08 | Verified four overlapping links and stationary traffic, then replayed all 16 variants | H15, P08, P09 |
+| 2026-12-26 | T09-T01 and T09-T03 | Calibrated the private queue and verified handover after out-of-order delivery | F013, Q01–Q03, H16 |
+| 2026-12-26 | T09-T02 | Verified late locator replies, first-reply loss and timeout recovery. All P0 rows have passing evidence | Q04, Q05, H17 |
 
 ## Task and variant registers
 
@@ -1457,8 +1614,8 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T08-T01 | Forward, reverse and reuse | Complete | — | P02, P07 | Twelve live schedules passed with independent replay |
-| T08-T02 | Overlapping and stationary paths | Not started | — | — | — |
+| T08-T01 | Forward, reverse and reuse | Complete | — | P02, P07, P09 | Twelve live schedules passed with independent replay |
+| T08-T02 | Overlapping and stationary paths | Complete | — | P08, P09 | Six complete replacement sets or 20 seconds without an update, both nonce sizes |
 
 ### [T08-T01 Forward, reverse and reuse](linux-ilnp-testing-implementation-plan.md#t08-t01-forward-reverse-and-reuse)
 
@@ -1481,10 +1638,10 @@ will retain its original classification and link to a finding.
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| MOVE-006/go-4 | Upper boundary | Four links overlap | Each newest eligible link leads its full set, confirm sets of sizes 2,3,4,3,2,1 with fresh echoes after each, finally only 3 | New | Not started | Not run | — |
-| MOVE-006/go-12 | Upper boundary | Four links overlap | Each newest eligible link leads its full set, confirm sets of sizes 2,3,4,3,2,1 with fresh echoes after each, finally only 3 | New | Not started | Not run | — |
-| MOVE-009/go-4 | Lower boundary | Remain stationary | No LU, unchanged queries and ten additional fresh echoes | Partial | Not started | Not run | — |
-| MOVE-009/go-12 | Lower boundary | Remain stationary | No LU, unchanged queries and ten additional fresh echoes | Partial | Not started | Not run | — |
+| MOVE-006/go-4 | Upper boundary | Four links overlap | Each newest eligible link leads its full set, confirm sets of sizes 2,3,4,3,2,1 with fresh echoes after each, finally only 3 | New | Complete | Pass | P09, 70 echoes, result `ebeb014821ec` |
+| MOVE-006/go-12 | Upper boundary | Four links overlap | Each newest eligible link leads its full set, confirm sets of sizes 2,3,4,3,2,1 with fresh echoes after each, finally only 3 | New | Complete | Pass | P09, 70 echoes, result `5ed239abf26f` |
+| MOVE-009/go-4 | Lower boundary | Remain stationary | No LU, unchanged queries and ten additional fresh echoes | Partial | Complete | Pass | P09, 20 echoes, result `5336432d9f5a` |
+| MOVE-009/go-12 | Lower boundary | Remain stationary | No LU, unchanged queries and ten additional fresh echoes | Partial | Complete | Pass | P09, 20 echoes, result `85d6faba2e3d` |
 
 ## T09 register
 
@@ -1492,24 +1649,24 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T09-T01 | Calibrate impairment evidence | Not started | — | — | — |
-| T09-T02 | Cancel and retry updates | Not started | — | — | — |
-| T09-T03 | Delay and reorder data | Not started | — | — | — |
+| T09-T01 | Calibrate impairment evidence | Complete | — | Q02, Q03, H16 | Six captures, measured delay, explicit loss and recovery, missing record rejected |
+| T09-T02 | Cancel and retry updates | Complete | — | Q04, Q05, H17 | Ten runs across both nonce sizes, one path change per connection |
+| T09-T03 | Delay and reorder data | In progress | — | Q02, Q03, H16 | MOVE-012 passed. MOVE-010, MOVE-011 and MOVE-014 remain |
 
 ### [T09-T02 Cancel and retry updates](linux-ilnp-testing-implementation-plan.md#t09-t02-cancel-and-retry-updates)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| MOVE-007/go-4 | Negative | Cancel pending offer | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Not started | Not run | — |
-| MOVE-007/go-12 | Negative | Cancel pending offer | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Not started | Not run | — |
-| MOVE-007/c-4 | Negative | Cancel pending offer | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Not started | Not run | — |
-| MOVE-007/c-12 | Negative | Cancel pending offer | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Not started | Not run | — |
-| MOVE-008/go-4 | Corner | Lose first LU reply | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Not started | Not run | — |
-| MOVE-008/go-12 | Corner | Lose first LU reply | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Not started | Not run | — |
-| MOVE-008/c-4 | Corner | Lose first LU reply | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Not started | Not run | — |
-| MOVE-008/c-12 | Corner | Lose first LU reply | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Not started | Not run | — |
-| MOVE-013/go-4 | Negative | Recover after timeout | LU-005 then Move A → C, old timed-out offer does not commit | Partial | Not started | Not run | — |
-| MOVE-013/go-12 | Negative | Recover after timeout | LU-005 then Move A → C, old timed-out offer does not commit | Partial | Not started | Not run | — |
+| MOVE-007/go-4 | Negative | Cancel pending offer | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Complete | Pass | Q05, 31 echoes, result `6c190b5c9c2c` |
+| MOVE-007/go-12 | Negative | Cancel pending offer | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Complete | Pass | Q05, 31 echoes, result `c039ef38535e` |
+| MOVE-007/c-4 | Negative | Cancel pending offer | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Complete | Pass | Q05, 31 echoes, result `a49acde611a8` |
+| MOVE-007/c-12 | Negative | Cancel pending offer | Stay on A after late replies arrive. Move A → C on fresh offer, no switch to B | New | Complete | Pass | Q05, 31 echoes, result `67ca7a159bb3` |
+| MOVE-008/go-4 | Corner | Lose first LU reply | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Complete | Pass | Q05, 22 echoes, result `2f8a20330335` |
+| MOVE-008/go-12 | Corner | Lose first LU reply | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Complete | Pass | Q05, 22 echoes, result `754fe800bade` |
+| MOVE-008/c-4 | Corner | Lose first LU reply | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Complete | Pass | Q05, 22 echoes, result `6f3f3659ff0a` |
+| MOVE-008/c-12 | Corner | Lose first LU reply | A continues to echo, a repeated offer is acknowledged, one move to 1, no duplicate cut | New | Complete | Pass | Q05, 22 echoes, result `0c9a647496d1` |
+| MOVE-013/go-4 | Negative | Recover after timeout | LU-005 then Move A → C, old timed-out offer does not commit | Partial | Complete | Pass | Q05, 31 echoes, result `a2e7b3c62330` |
+| MOVE-013/go-12 | Negative | Recover after timeout | LU-005 then Move A → C, old timed-out offer does not commit | Partial | Complete | Pass | Q05, 31 echoes, result `3b2719a0beff` |
 
 ### [T09-T03 Delay and reorder data](linux-ilnp-testing-implementation-plan.md#t09-t03-delay-and-reorder-data)
 
@@ -1521,8 +1678,8 @@ will retain its original classification and link to a finding.
 | MOVE-011/go-4-100ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Not started | Not run | — |
 | MOVE-011/go-12-25ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Not started | Not run | — |
 | MOVE-011/go-12-100ms | Corner | Delay candidate traffic | Move within lab budgets, measured delay present, post-cut echoes continue after restoration | New | Not started | Not run | — |
-| MOVE-012/go-4 | Corner | Reorder two data segments | Observed reordering, exact ordered application delivery, subsequent Move succeeds | New | Not started | Not run | — |
-| MOVE-012/go-12 | Corner | Reorder two data segments | Observed reordering, exact ordered application delivery, subsequent Move succeeds | New | Not started | Not run | — |
+| MOVE-012/go-4 | Corner | Reorder two data segments | Observed reordering, exact ordered application delivery, subsequent Move succeeds | New | Complete | Pass | Q03, 23 echoes, result `518641c86154` |
+| MOVE-012/go-12 | Corner | Reorder two data segments | Observed reordering, exact ordered application delivery, subsequent Move succeeds | New | Complete | Pass | Q03, 23 echoes, result `02afbd6902f5` |
 | MOVE-014/go-4 | Corner | Interrupt new path briefly | First post-cut marker eventually echoed on B within five seconds, original sockets and payload intact | New | Not started | Not run | — |
 | MOVE-014/go-12 | Corner | Interrupt new path briefly | First post-cut marker eventually echoed on B within five seconds, original sockets and payload intact | New | Not started | Not run | — |
 

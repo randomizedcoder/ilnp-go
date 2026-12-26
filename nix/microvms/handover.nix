@@ -8,6 +8,9 @@ let
     root = ./.;
     fileset = pkgs.lib.fileset.unions [
       ./runner.py
+      ./delivery.py
+      ./recovery.py
+      ./path_matrix.py
       ./routed_mtu.py
       ./stress.py
       ./tcp_matrix.py

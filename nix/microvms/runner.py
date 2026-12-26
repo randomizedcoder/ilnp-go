@@ -14,6 +14,9 @@ from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 
+import delivery
+import path_matrix
+import recovery
 import routed_mtu
 import tcp_matrix
 
@@ -141,16 +144,19 @@ PATHS = {"MOVE-001": [0, 1, 2, 3], "MOVE-002": [3, 2, 1, 0],
 SHARED = {"MULTI-001": PATHS["MOVE-001"], "MULTI-002": [0, 1, 2], "MULTI-003": [0, 1]}
 GROUPS = {f"MULTI-004/{n}": n for n in (4, 8, 16)}
 STREAMS = {"TCP-001": [0], "TCP-005": [0, 1]}
-MATRICES = {"paths": PATHS, "mtu": routed_mtu.CASES, "streams": STREAMS,
+MATRICES = {"recovery": recovery.CASES,
+            "calibrate": {delivery.CALIBRATE: delivery.CASES[delivery.CALIBRATE]},
+            "reorder": {delivery.REORDER: delivery.CASES[delivery.REORDER]},
+            "paths": PATHS, "overlap": path_matrix.OVERLAP, "mtu": routed_mtu.CASES, "streams": STREAMS,
             "shared": {**SHARED, **{case: [0, 1] for case in GROUPS}}}
-RECIPES = {**PATHS, **STREAMS, **MATRICES["shared"],
+RECIPES = {**recovery.CASES, **delivery.CASES, **PATHS, **path_matrix.OVERLAP, **STREAMS, **MATRICES["shared"],
            **{case: list(range(len(mtus))) for case, mtus in routed_mtu.CASES.items()}}
 
 
 def probes(case):
     if case == "TCP-001":
         return ("c",)
-    return ("go", "c") if case == "MOVE-001" else ("go",)
+    return ("go", "c") if case in ("MOVE-001", recovery.CANCEL, recovery.RETRY) else ("go",)
 
 
 def resolve_scenario(data):
@@ -195,6 +201,16 @@ def path_schedule(case, probe, nonce, seed, ports=None):
                     events=[dict(action="move", to=i) for i in links[1:]],
                     expect=dict(moves=moves, markers_per_flow=markers, handshakes_per_flow=1),
                     budgets_s=dict(move=30, echo_gap=5, run=180))
+    if case in recovery.CASES:
+        expected["events"] = recovery.actions(case)
+        expected["expect"].update(moves=1, markers_per_flow=22 if case == recovery.RETRY else 31,
+                                  exchanges=3 if case == recovery.CANCEL else 2)
+    if case in delivery.CASES:
+        expected["events"] = delivery.actions(case)
+        expected["expect"]["markers_per_flow"] = 24 if case == delivery.CALIBRATE else 23
+    if case in path_matrix.OVERLAP:
+        expected["events"] = path_matrix.events(case)
+        expected["expect"]["markers_per_flow"] = 10 * (1 + len(expected["events"]))
     if case in routed_mtu.CASES:
         mtus = routed_mtu.CASES[case]
         expected["access_mtu"] = mtus.copy()
@@ -233,9 +249,14 @@ def check_schedule(schedule, wire, journal):
     counts = expect["markers_per_flow"]
     totals = dict(zip(ports, counts if isinstance(counts, list) else [counts] * len(ports), strict=True))
     if (wire["Flows"], wire["Markers"], wire["Exchanges"]) != (
-            len(totals), sum(totals.values()), 2 * expect["moves"]):
+            len(totals), sum(totals.values()), expect.get("exchanges", 2 * expect["moves"])):
         raise RuntimeError(f"unexpected final counts: {wire}, expected {expect}")
     markers = Counter(e["Port"] for e in journal if "Marker" in e)
+    if schedule["case"] in delivery.CASES:
+        delivery.barriers(schedule["case"], journal)
+        markers.update(e["Port"] for e in journal if e.get("Pair"))
+    if schedule["case"] in recovery.CASES:
+        recovery.barriers(schedule["case"], journal)
     if markers != totals:
         raise RuntimeError(f"unexpected marker count per port: {markers}, expected {totals}")
     # Check the planned barriers independently of packet replay.
@@ -268,6 +289,8 @@ def check_schedule(schedule, wire, journal):
             updates += 1
     if controls != planned:
         raise RuntimeError(f"unexpected flow controls: {controls}, expected {planned}")
+    if schedule["case"] in path_matrix.OVERLAP:
+        path_matrix.barriers(schedule, journal)
     if schedule["case"] in GROUPS:
         initial = [(p, 0) for p in ports] * 10
         moved = [(p, 1) for p in ports]
@@ -325,7 +348,7 @@ def stop(proc):
 
 
 class Guest:
-    def __init__(self, stack, role, kernel, image, tmp, out):
+    def __init__(self, stack, role, kernel, image, tmp, out, queue=None):
         self.role = role
         args = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "2048",
                 "-nodefaults", "-no-reboot", "-display", "none", "-kernel", kernel,
@@ -334,10 +357,12 @@ class Guest:
         if role != "router" and os.environ.get("ILNP_EXPECT_KUNIT") == "1":
             args += ["-smp", "3"]  # Allow both path readers to run alongside the writer.
         for local, remote, mac in interfaces(role):
+            if queue and local == queue.source:
+                remote = "queued-" + local
             args += ["-netdev", f"dgram,id={local},local.type=unix,local.path={local},"
                      f"remote.type=unix,remote.path={remote}",
                      "-device", f"virtio-net-pci,netdev={local},mac={mac}"]
-            if role == "router":
+            if role == "router" or (queue and local == "s0"):
                 args += ["-object", f"filter-dump,id=cap{local},netdev={local},"
                          f"file={out}/{local}.pcap,maxlen=65535"]
         (out / f"{role}.json").write_text(json.dumps(args))
@@ -645,7 +670,7 @@ def exercise_controls(client, server, out, progress, expected, ports, identities
     return (idle,)
 
 
-def control(router, client, server, out, progress, reference=None, strict=None, mode=None, schedule=None):
+def control(router, client, server, out, progress, reference=None, strict=None, mode=None, schedule=None, queue=None):
     expected = []
     ports = probe_ports(mode, schedule)
     probe = "/ilnp-probe" if mode.startswith("go") else "/ilnp_tcp"
@@ -710,6 +735,10 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             for port in ports:
                 if client.call("marker", "pause", port) != "paused":
                     raise RuntimeError("probe failed before final verification")
+        if queue:
+            # The client has stopped writing, but its delayed TCP ACK
+            # still needs the live server-side capture before teardown.
+            time.sleep(.25)
         check(paused=True)
         log = (out / "client.log").read_text(errors="replace")
         gap = max(map(int, re.findall(r"gap_us=(\d+)", log))) / 1e6
@@ -755,18 +784,43 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
         if client.call("reference", marker) != marker:
             raise RuntimeError("historical marker mismatch")
 
+    def cut(link):
+        r, c, prefix = LINKS[link]
+        progress(f"cut {r}")
+        router.call("stop-ra", r)
+        client.ip("link", "set", c, "down")
+        router.ip("-6", "addr", "del", prefix + "1/64", "dev", r)
+        router.ip("link", "set", r, "down")
+        if router.ip("-6", "route", "show", "exact", prefix + "/64").strip():
+            raise RuntimeError("old route survived")
+        if retain:
+            table = str(100 + link)
+            client.ip("-6", "rule", "del", "priority", table, "from", prefix + "/64", "table", table)
+            if (client.ip("-6", "addr", "show", "dev", c, "scope", "global").strip()
+                    or client.ip("-6", "route", "show", "table", "all", "dev", c).strip()):
+                raise RuntimeError(f"old address or route survived on {c}")
+
+    retain = schedule and schedule["case"] == "MOVE-006"
     reuse_after = None
     steps = [0, 1, 2, 3]
     if mode == "go-reuse":
         steps.append(0)
     if schedule:
-        steps = [schedule["initial_link"]] + [event["to"] for event in schedule["events"]]
+        steps = RECIPES[schedule["case"]]
+    events = schedule["events"] if schedule else []
+    recovering = isinstance(queue, recovery.Replies)
+    if queue and not recovering:
+        events = [event for event in events if event["action"] == "move"]
     configured = set()
     for step, i in enumerate(steps):
         progress(f"step {step} bring up r{i}")
-        previous = steps[step-1]
-        event = schedule["events"][step-1] if schedule and step else {}
+        previous = 0 if recovering else steps[step-1]
+        event = events[step-1] if step and events else {}
         idle = None
+        if retain and step:
+            # The previous address is already usable. Leave another
+            # full poll interval before starting the next RA and DAD.
+            time.sleep(1)
         if "idle_until_overlap" in event:
             progress("idle before overlap")
             idle = start_idle(client, expected, event["idle_until_overlap"], previous)
@@ -885,14 +939,44 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                 finish()
                 return
             else:
+                if recovering and step == 1:
+                    queue.exercise(client, out, cut, markers, expected, check, progress)
+                    if queue.case != recovery.RETRY:
+                        continue
                 progress(f"r{previous} overlap update for r{i}")
-                expected.append(dict(Link=previous, Set=[i, previous]))
+                expected.append(dict(Link=previous, Set=event["locators"] if retain else [i, previous]))
                 check(8)
-                markers(i, 1, idle)
+                markers(i, 10 if retain else 1, idle)
                 switches.append(time.monotonic() - started)
             progress(f"r{i} ordinary connectivity")
             ordinary(router, fixed + "1")
             ordinary(client, address)
+            if queue and not recovering and step == 0:
+                progress("private router queue exercise")
+                queue.exercise(client, ports[0], expected)
+                check()
+                if schedule["case"] == delivery.CALIBRATE:
+                    progress("clean path after queue exercise")
+                    markers(i, 10)
+                    finish()
+                    return
+            if schedule and schedule["case"] == "MOVE-009":
+                progress("stationary traffic on r0")
+                time.sleep(schedule["events"][0]["seconds"])
+                markers(i, 10)
+                finish()
+                return
+            if retain:
+                if step < len(steps) - 1:
+                    continue
+                for withdrawal in schedule["events"][step:]:
+                    cut(withdrawal["link"])
+                    progress(f"r{i} withdrawal of r{withdrawal['link']}")
+                    expected.append(dict(Link=i, Set=withdrawal["locators"]))
+                    check(8)
+                    markers(i, 10)
+                finish()
+                return
             if step == 0:
                 if mode in ("c", "go"):
                     finish()
@@ -910,16 +994,9 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             for _ in range(10):
                 echo(9000)
         else:
-            old_r, old_c, old_prefix = LINKS[previous]
-            progress(f"cut {old_r}")
             if not reference and not strict and i == 1:
                 echo(9000)
-            router.call("stop-ra", old_r)
-            client.ip("link", "set", old_c, "down")
-            router.ip("-6", "addr", "del", old_prefix + "1/64", "dev", old_r)
-            router.ip("link", "set", old_r, "down")
-            if router.ip("-6", "route", "show", "exact", old_prefix + "/64").strip():
-                raise RuntimeError("old route survived")
+            cut(previous)
         if strict:
             progress(f"r{i} withdrawal")
             expected.append(dict(Link=i, Set=[i]))
@@ -1040,7 +1117,11 @@ def scenario(args, out, reference, cancel=None):
             tmp = stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
             if cancel:
                 result["cleanup"]["before"] = inventory(Path(tmp))
-            guests = [Guest(stack, role, args.kernel if role == "router" else endpoint, image, tmp, out)
+            queue = None
+            if schedule and (schedule["case"] in delivery.CASES or schedule["case"] in recovery.CASES):
+                queue = stack.enter_context(delivery.link(tmp, out, schedule["case"]))
+            guests = [Guest(stack, role, args.kernel if role == "router" else endpoint, image, tmp, out,
+                            queue=queue)
                       for role, image in zip(ROLES, [args.images[0], *args.old_images] if reference else args.images)
                       if (args.mode not in ("smoke", "cancel") or role == "router")
                       and (args.mode not in NAMESPACE_MODES or role == "client")]
@@ -1077,7 +1158,7 @@ def scenario(args, out, reference, cancel=None):
             elif args.mode == "smoke":
                 guests[0].call("smoke")
             else:
-                control(*guests, out, progress, reference, strict, args.mode, schedule)
+                control(*guests, out, progress, reference, strict, args.mode, schedule, queue)
             progress("guest shutdown")
         for guest in guests:
             progress(f"{guest.role} kernel log")
@@ -1128,6 +1209,19 @@ def scenario(args, out, reference, cancel=None):
             if schedule:
                 journal = json.loads((out / "expectations.json").read_text())
                 check_schedule(schedule, result["wire"], journal)
+                if queue:
+                    progress("independent fixed segment delivery replay")
+                    if schedule["case"] in recovery.CASES:
+                        recovery.check_run(out, schedule["case"])
+                    result["delivery"] = json.loads(subprocess.check_output(
+                        [os.environ["ILNP_TRACE"], "-dir", out, "-nonce", strict, "-delivery"], timeout=5))
+                if schedule["case"] in path_matrix.OVERLAP:
+                    progress("locator traffic and client link order")
+                    with (out / "rs.pcap").open("rb") as capture:
+                        counts = json.loads(subprocess.check_output([os.environ["ILNP_TRACE"]], stdin=capture))
+                    transcript = [json.loads(line) for line in (out / "client.jsonl").read_text().splitlines()]
+                    path_matrix.check_capture(schedule["case"], counts, transcript)
+                    result["locator_traffic"] = counts
                 if "access_mtu" in schedule:
                     progress("routed path MSS and packet lengths")
                     routed_mtu.check(schedule, result["wire"], journal, json.loads((out / "mtu.json").read_text()))

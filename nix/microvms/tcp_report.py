@@ -55,6 +55,10 @@ def routed_queries(schedule, queries):
             barriers.append((21, 0))
         else:
             barriers.extend([(13 + 14 * step, event["to"]), (24 + 14 * step, event["to"])])
+    return single_flow_queries(schedule, queries, barriers)
+
+
+def single_flow_queries(schedule, queries, barriers):
     cookies = {}
     expected = []
     for barrier, link in barriers:

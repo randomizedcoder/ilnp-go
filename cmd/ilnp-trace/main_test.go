@@ -39,7 +39,7 @@ func TestScenarioReplay(t *testing.T) {
 			if tc.scenario != "" {
 				write("scenario.json", []byte(tc.scenario))
 			}
-			if _, err := verify(dir, 4, 0); err == nil || !strings.Contains(err.Error(), tc.expected) {
+			if _, err := verify(dir, 4, 0, false); err == nil || !strings.Contains(err.Error(), tc.expected) {
 				t.Fatalf("got %v, want %q", err, tc.expected)
 			}
 		})

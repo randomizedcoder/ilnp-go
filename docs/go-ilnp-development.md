@@ -2,6 +2,9 @@
 
 Experimental engineering plan — 23 December 2026
 
+See the [README](../README.md) for the DNS implementation, Linux 7.4 port
+and verified TCP handovers. The upstream API changes below are proposals.
+
 ## 1. Scope and standards
 
 Start with ILNPv6 on Linux. Keep DNS support independent of kernel support. ILNP separates a 64-bit node identifier from a 64-bit routing locator; an identifier-locator vector (I-LV) has the same width as an IPv6 address, but ordinary IPv6 communication is not thereby ILNP communication.
@@ -152,11 +155,16 @@ Configure your test DNS server on port 5353 first. Unit tests should use the sta
 
 ## 7. Phase D — connection integration (kernel dependent)
 
-See the [four-link handover test design](ilnp-handover-test.md) and the
-[Linux port design](linux-ilnp-port.md) for the reference implementation,
-proposed socket interface and Nix VM tests.
+The [Linux 7.4 port](linux-ilnp-port.md) passed the [four-link test](ilnp-handover-test.md)
+with Go endpoints. The C selftest first verified the [socket ABI](../upstream/patches/linux/README.md#socket-contract)
+on the port. The [historical kernel](../nix/README.md#reference-experiment)
+panicked before the first exchange, so the tests establish interoperability
+between two patched 7.4 endpoints only.
 
-Before editing socket code, demonstrate a working ILNP connection with the reference implementation's C application. Establish whether it uses ordinary AF_INET6 sockets, a socket option, special address semantics, or another API. Determine whether libc already performs ILNP selection. If ordinary sockets suffice with kernel support, Go may need only resolver and selection changes; otherwise add Linux-specific socket setup based on the documented ABI. Never invent constants or assume a concatenated address activates ILNP.
+The [Go probe](../cmd/ilnp-probe/) resolves a name once, selects a numeric
+IPv6 address and opts in before connecting or listening. It checks the
+negotiated mode on the connected and accepted sockets. Assembling an
+address alone cannot activate ILNP.
 
 For ILNPv6, the preferred locator and identifier can be assembled into a 128-bit I-LV:
 
@@ -173,7 +181,9 @@ For the fixture above this yields `2001:db8:1140:1000:14:4fff:ff20:ee64`. Keep t
 
 Prototype an explicit opt-in dial helper (e.g. `DialILNPContext`) before modifying normal DialContext. Use the RFC preferences, preserve the original hostname for TLS and HTTP, and apply a shared deadline across candidate attempts. Make fallback to ordinary IP an explicit policy; strict mode must not silently downgrade. Once proven, consider a Dialer option and transparent integration with net/http via Transport.DialContext. Investigate listener and accepted socket semantics as a separate task.
 
-Test two ILNP-capable Linux VMs, two locators per endpoint, and a local DNS server. Compare with ordinary IPv6. Establish a long-lived TCP stream, change one locator using the reference implementation's supported mechanism, and verify application data continues on the same connection without reconnecting. Capture packets with tcpdump/Wireshark to verify actual ILNP signaling, not merely IPv6 reachability. Repeat with UDP if supported. Test TLS hostname verification and ordinary fallback.
+For future dialer changes, repeat the [KVM acceptance tests](linux-ilnp-implementation-plan.md#l11-final-integration-tests)
+with the new API. Test TLS hostname verification and any explicit fallback
+policy separately.
 
 ## 8. Build and regression workflow
 
@@ -207,4 +217,7 @@ Read [Go contribution guide](https://go.dev/doc/contribute) and [proposal proces
 
 DNS milestone: all four RR types decode correctly, native resolver returns owner-scoped data, LP works, existing DNS behavior is unchanged. Networking milestone: packet capture confirms ILNP and a locator change does not break a long-lived session. Upstream milestone: maintainers agree on API and platform support.
 
-This is a design and implementation guide, not a compiled patch. The current reference kernel ABI, exact Go checkout and identity of the IETF contact have not been verified. Linux-first, ILNPv6-first and opt-in behavior are proposed engineering choices, not requirements imposed by the RFCs. Review the current application draft with its authors before finalizing the socket design.
+The [source pins](../upstream/pins.json) and [patches](../upstream/README.md)
+identify the tested Go and x/net versions. The experimental Linux socket
+ABI is a project choice. Review the application draft with its authors
+before proposing a public API.

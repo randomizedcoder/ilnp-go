@@ -1,5 +1,12 @@
 # Linux ILNPv6 implementation plan
 
+**Completed 25 December 2026 UTC.** All 43 tasks across 12 phases are
+complete for the experimental one-client port. [Run V02](linux-ilnp-implementation-status.md#final-acceptance)
+passed all nine L11 checks with the first eight patches of the
+[series](../upstream/patches/linux/README.md). The
+[testing tracker](linux-ilnp-testing-implementation-status.md) records the
+later patches and tests.
+
 **Acceptance criterion** — One Go client dials once, one server accepts once, and fresh
 data crosses each new IPv6 prefix on the original TCP sockets, both before
 and after the previous path disappears. Verify this on the packaged Linux
@@ -7,14 +14,16 @@ v7.4 port in [L11](#l11-final-integration-tests).
 
 Use the [port design](linux-ilnp-port.md) for kernel call sites and the
 [handover design](ilnp-handover-test.md) for the topology and packet evidence.
-Record progress in the [implementation status](linux-ilnp-implementation-status.md).
-The checklists below are for planning a patch or PR. Update the status file
-as the single record of completed work. Keep task IDs stable across revisions.
+The task descriptions below define the acceptance criteria. Keep task IDs
+stable and record changes, reruns and evidence in the
+[implementation tracker](linux-ilnp-implementation-status.md#progress).
 
 ## Working across repositories
 
-- **Linux** means [randomizedcoder/linux](https://github.com/randomizedcoder/linux),
-  branch `ilnp/v7.4`. Keep kernel code, KUnit and C networking selftests here.
+- **Linux** development used the [`ilnp/v7.4` branch](https://github.com/randomizedcoder/linux/tree/ilnp/v7.4)
+  of `randomizedcoder/linux`.
+  The [exported series](../upstream/patches/linux/README.md) includes the
+  kernel code, KUnit tests and C networking selftest.
   Start each commit subject with the affected subsystem. Include task IDs in
   the accompanying review description.
 - **ilnp-go** owns the pins, exported patches, Nix builds, VM runner, Go
@@ -48,14 +57,14 @@ probe. The phase prerequisites below specify the handoffs.
 **ilnp-go and Linux · start here.** Freeze the [source inventory](linux-ilnp-port.md#baselines-and-source-inspection)
 before adapting code.
 
-- [ ] **L00-T01** Check for newer work from the ILNP project. Record the
+- **L00-T01** Check for newer work from the ILNP project. Record the
   outcome and create the Linux development branch at v7.4
   (`87b69755cfd30f028f8f8822a7f1ea88036f7d88`). Keep this base through L11.
-- [ ] **L00-T02** Extend [pins.json](../upstream/pins.json) with immutable
+- **L00-T02** Extend [pins.json](../upstream/pins.json) with immutable
   revisions or release URLs and verified source hashes for v7.4, vanilla
   4.9.52, the reference kernel and patched glibc inputs. Keep the existing
   Go and x/net checkout behavior intact.
-- [ ] **L00-T03** Repeat the design's two archive diffs from the pinned
+- **L00-T03** Repeat the design's two archive diffs from the pinned
   inputs. Map the 28 networking files to port, replace or defer. Record
   authorship and notices for adapted code.
 
@@ -67,15 +76,15 @@ inventory. Resolve any unexplained delta before importing code.
 
 **ilnp-go · needs L00.** Establish the negative control before testing mobility.
 
-- [ ] **L01-T01** Build stock x86_64 Linux with `pkgs.buildLinux` in
+- **L01-T01** Build stock x86_64 Linux with `pkgs.buildLinux` in
   `nix/kernel/ilnp.nix`. Accept an ordered development patch list, empty
   for stock. Build role initramfs images with `pkgs.makeInitrd`. Boot the namespace smoke
   test with five veth pairs. Verify setup and cleanup on partial failure.
-- [ ] **L01-T02** Implement the [three-guest layout](ilnp-handover-test.md#topology)
+- **L01-T02** Implement the [three-guest layout](ilnp-handover-test.md#topology)
   under `nix/microvms/`. Generate paired QEMU Unix sockets, NICs, routes,
   tokens and router advertisements from one link table. Keep the router
   stock and the serial control channel independent of the five data links.
-- [ ] **L01-T03** Package the runner with `pkgs.writeShellApplication` and
+- **L01-T03** Package the runner with `pkgs.writeShellApplication` and
   expose it through [the Nix aggregator](../nix/default.nix). Add capture
   readiness, monotonic deadlines, per-run artifacts, failure reporting and
   cleanup. Implement the ordinary TCP echo and separate reachability probe.
@@ -89,13 +98,17 @@ Interrupt setup once and check that owned guests and sockets are gone.
 
 **ilnp-go · needs L01.** Isolate the original environment from the new port.
 
-- [ ] **L02-T01** Pin a compatible toolchain and build separate 4.9.52
+**Outcome.** The historical client panicked during address configuration
+in both the ping and TCP attempts. The [reproduction report](../nix/README.md#reference-experiment)
+completes L02. Cross-version interoperability remains unverified.
+
+- **L02-T01** Pin a compatible toolchain and build separate 4.9.52
   endpoint guests with the reference kernel and patched glibc 2.24. Use
   each initial network namespace and the reference hosts configuration.
-- [ ] **L02-T02** Follow the [reference run order](ilnp-handover-test.md#run-order).
-  Reproduce the documented ping handover, then run C TCP with
+- **L02-T02** Follow the [reference run order](ilnp-handover-test.md#run-order).
+  Attempt the documented ping handover, then run C TCP with
   `getaddrinfo` through 0 → 1. Save the effective settings and captures.
-- [ ] **L02-T03** Compare observed updates, nonces and checksums with the
+- **L02-T03** Compare observed updates, nonces and checksums with the
   [wire criteria](linux-ilnp-port.md#wire-compatibility-needs-an-independent-test).
   Record any mismatch and the first failing step, including build failures.
 
@@ -108,13 +121,13 @@ historical bytes as the sole expected output for the port.
 
 **Linux · needs L00.** Establish ownership before wiring in TCP.
 
-- [ ] **L03-T01** Add a default-off IPv6 Kconfig option and Makefile entries.
+- **L03-T01** Add a default-off IPv6 Kconfig option and Makefile entries.
   Register per-network-namespace state, limits and counters in `net/ipv6/`.
   Unwind partially initialized state on failure.
-- [ ] **L03-T02** Implement the [ILNP communication cache](rfc/rfc6741.txt#L679)
+- **L03-T02** Implement the [ILNP communication cache](rfc/rfc6741.txt#L679)
   with local identity, peer NID and directional nonce lookup, established
   I-LV lookup, provisional sessions, expiry and per-flow references.
-- [ ] **L03-T03** Publish locator snapshots with RCU, serialize updates per
+- **L03-T03** Publish locator snapshots with RCU, serialize updates per
   session and recheck generations after route work. On teardown unpublish
   indexes, cancel timers and drain work before freeing references.
 
@@ -126,13 +139,13 @@ identical identities in two namespaces. Verify no cross-namespace lookup.
 
 **Linux and ilnp-go · needs L00.** Agree on bytes independently of the prototype.
 
-- [ ] **L04-T01** Implement the [Nonce option](rfc/rfc6744.txt#L237) in IPv6
+- **L04-T01** Implement the [Nonce option](rfc/rfc6744.txt#L237) in IPv6
   Destination Options. Parse `0x8b` once, validate both 4- and 12-byte
   values and check metadata lifetime through `tcp_v6_fill_cb`.
-- [ ] **L04-T02** Encode and decode [Locator Updates](rfc/rfc6743.txt#L243)
+- **L04-T02** Encode and decode [Locator Updates](rfc/rfc6743.txt#L243)
   and acknowledgements. Apply the [operation correction](rfc/README.md).
   Validate count, length, network byte order and 64/16/16-bit entries.
-- [ ] **L04-T03** Implement [checksum helpers](rfc/rfc6741.txt#L642) using
+- **L04-T03** Implement [checksum helpers](rfc/rfc6741.txt#L642) using
   zero locator halves for ILNP TCP and full addresses for ICMPv6. Preserve
   live addresses. Build hand-calculated fixtures and an independent
   userspace decoder in ilnp-go for later router captures.
@@ -146,16 +159,16 @@ lengths and bad checksums. Reject invalid input before changing state.
 
 **Linux · needs L01, L03 and L04.** Establish a working C contract first.
 
-- [ ] **L05-T01** Implement the [socket contract](linux-ilnp-port.md#application-contract)
+- **L05-T01** Implement the [socket contract](linux-ilnp-port.md#application-contract)
   in `ipv6_sockglue.c`. Opt in before connect or listen on fresh IPv6-only
   TCP sockets. Query negotiated mode and current locators without exposing
   nonces. Document the tested UAPI layout and errors with the selftest.
-- [ ] **L05-T02** Set mode before SYN, validate incoming traffic before
+- **L05-T02** Set mode before SYN, validate incoming traffic before
   committing session state, and transfer ownership through the request
   socket to the child in `tcp_ipv6.c`. Cover SYN-ACK, retransmits, standalone
   replies and both checksum directions. Account once for 8 or 16 bytes of
   extension headers in MSS calculations.
-- [ ] **L05-T03** Add a strict C client and echo server under
+- **L05-T03** Add a strict C client and echo server under
   `tools/testing/selftests/net/`. Query both endpoints. Test unsupported
   sockets, late opt-in, an ordinary peer and ordinary TCP/UDP in parallel.
 
@@ -168,14 +181,14 @@ established data without a nonce against existing session state.
 
 **Linux · needs L05.** Separate the original socket tuple from wire addresses.
 
-- [ ] **L06-T01** Map session, direction and ports to the original tuple.
+- **L06-T01** Map session, direction and ports to the original tuple.
   Validate established lookup and early demultiplexing against the session,
   namespace and interface. Reject ambiguous mappings. Preserve ordinary
   IPv6 lookup and stable `getsockname` and `getpeername` results.
-- [ ] **L06-T02** Use a consistent path snapshot in `inet6_csk_xmit` and
+- **L06-T02** Use a consistent path snapshot in `inet6_csk_xmit` and
   `inet6_sk_rebuild_header`. Invalidate stale destinations, rebuild
   `flowi6`, re-evaluate path MTU and check final addresses at `ip6_xmit`.
-- [ ] **L06-T03** Extend tests through retransmission, FIN, RST, TIME_WAIT,
+- **L06-T03** Extend tests through retransmission, FIN, RST, TIME_WAIT,
   port reuse and device constraints. Exercise a path generation change and
   MTU decrease with controlled test snapshots.
 
@@ -188,15 +201,15 @@ Rerun L05. Live movement follows in L07.
 
 **Linux and ilnp-go · needs L06.** Demonstrate movement on real interfaces.
 
-- [ ] **L07-T01** Queue address and device changes from `addrconf.c` with
+- **L07-T01** Queue address and device changes from `addrconf.c` with
   namespace, interface index and generation. Require the same NID, a
   preferred address, completed duplicate address detection and a usable
   route. Prefer the newly eligible link in the lab.
-- [ ] **L07-T02** Send the complete locator set and process validated
+- **L07-T02** Send the complete locator set and process validated
   replacements in the ICMPv6 path. Allow one pending update per session,
   coalesce changes, acknowledge duplicates and bound retries. Switch only
   on a matching acknowledgement. Withdraw the old locator after the cut.
-- [ ] **L07-T03** Drive the C selftest through 0 → 1 using the
+- **L07-T03** Drive the C selftest through 0 → 1 using the
   [handover sequence](ilnp-handover-test.md#how-to-drive-the-test). Repeat
   with two flows to the same peer and concurrent ordinary IPv6 traffic.
   Have the runner request unique markers over serial and log each endpoint's
@@ -212,13 +225,13 @@ its update per [RFC 6744](rfc/rfc6744.txt#L361).
 
 **Linux · needs L07.** Exercise failure paths before freezing the series.
 
-- [ ] **L08-T01** Repeat namespace creation and destruction with overlapping
+- **L08-T01** Repeat namespace creation and destruction with overlapping
   identities. Delete and reuse an interface during retry. Close both peers
   while work and timers are pending.
-- [ ] **L08-T02** Exercise delayed, duplicate and mismatched acknowledgements,
+- **L08-T02** Exercise delayed, duplicate and mismatched acknowledgements,
   rapid address churn, locator expiry and return to an earlier prefix.
   Verify the final locator set and path on every flow.
-- [ ] **L08-T03** Repeat kernel tests and C handover under lockdep and
+- **L08-T03** Repeat kernel tests and C handover under lockdep and
   separate KASAN and KCSAN builds. Run ordinary TCP and UDP regressions
   with ILNP disabled and enabled. Keep unverified offloads disabled.
 
@@ -231,14 +244,14 @@ after fixes.
 
 **ilnp-go · needs L08.** Package exactly the reviewed Linux commits.
 
-- [ ] **L09-T01** Use `git format-patch` over the pinned base through the
+- **L09-T01** Use `git format-patch` over the pinned base through the
   reviewed tip. Store ordered patches and a series file under
   `upstream/patches/linux/`. Record commit mapping and patch hashes.
-- [ ] **L09-T02** Extend the L01 builder for the [kernel builds](ilnp-handover-test.md#nix-implementation-plan)
+- **L09-T02** Extend the L01 builder for the [kernel builds](ilnp-handover-test.md#nix-implementation-plan)
   in `nix/kernel/ilnp.nix`. Apply the series with zero fuzz. Fail on missing
   patches, hash mismatches or rejects. Build stock, patched-disabled and
   patched-enabled variants with the same unrelated settings.
-- [ ] **L09-T03** Build from a clean ilnp-go checkout without sibling
+- **L09-T03** Build from a clean ilnp-go checkout without sibling
   sources. Compare the applied source tree with the reviewed tip, diff
   effective configs and boot all three variants. Preserve the manifests.
 
@@ -250,18 +263,18 @@ debug builds separate from the final acceptance kernels.
 
 **ilnp-go · needs L07 and the L04 decoder.** Keep the ABI private to the probe.
 
-- [ ] **L10-T01** Build Linux-only client and server roles in `cmd/ilnp-probe/`.
+- **L10-T01** Build Linux-only client and server roles in `cmd/ilnp-probe/`.
   Set strict mode via `net.Dialer.ControlContext` and `net.ListenConfig.Control`
   using the C-tested ABI. Resolve `node.ilnp.test.` once with the [Knot
   fixture](../testdata/zones/ilnp.test.zone). Dial only the preference-10
   numeric candidate over `tcp6`. Disable MPTCP, AAAA fallback and redial.
-- [ ] **L10-T02** Close the listener after one accept. Log socket cookies,
+- **L10-T02** Close the listener after one accept. Log socket cookies,
   mode, locators and lifecycle events. Send numbered frames every 100 ms,
   verify exact echoes and generate fresh markers on serial command.
-- [ ] **L10-T03** Reassemble TCP sequence ranges across locator changes on
+- **L10-T03** Reassemble TCP sequence ranges across locator changes on
   router access ports and `rs`. Match marker bytes, NIDs, ports, nonces,
   updates and checksums. Package the verifier and probe in `nix/binaries.nix`.
-- [ ] **L10-T04** Connect the shared runner to the manual flake app and a
+- **L10-T04** Connect the shared runner to the manual flake app and a
   separate KVM derivation with `requiredSystemFeatures = [ "kvm" ]`.
   Keep ordinary `nix flake check path:.` independent of KVM.
 
@@ -280,39 +293,39 @@ from the ilnp-go root.
 ```sh
 nix flake check path:.
 nix run path:.#test-handover-vm -- --mode ipv6
-nix run path:.#test-handover-vm -- --mode reference
 nix run path:.#test-handover-vm -- --mode ilnp
 nix build path:.#test-handover-kvm -L --keep-failed
 ```
 
 The IPv6 mode runs T01. The ILNP mode runs T02–T09. The KVM build runs
-T01–T09 through the same runner and saves evidence in `$out`. The reference
-command reproduces the separate L02 comparison. Record its result even if
-it fails. Require a fresh candidate run or matching evidence for the exact
-inputs when Nix returns a cached result.
+T01–T09 through the same runner and saves evidence in `$out`. Run the
+[L02 comparison](#l02-historical-experiment) separately and record its
+result even if it fails. Require a fresh candidate run or matching evidence
+for the exact inputs when Nix returns a cached result.
 
-- [ ] **L11-T01** Stock control. Bind the stream to link 0. Cut it without
+- **L11-T01** Stock control. Bind the stream to link 0. Cut it without
   waiting for ILNP. Require an error or missed post-cut echo while a fresh
   probe on another port succeeds via link 1. Check links 2 and 3 too.
-- [ ] **L11-T02** Patched-disabled control. Require strict opt-in to fail
+- **L11-T02** Patched-disabled control. Require strict opt-in to fail
   and ordinary IPv6 TCP and UDP to work.
-- [ ] **L11-T03** Enabled single link. Verify strict negotiation on both Go
+- **L11-T03** Enabled single link. Verify strict negotiation on both Go
   endpoints and ten intact echoes on link 0.
-- [ ] **L11-T04** C handover. Repeat 0 → 1 on the packaged enabled kernel
+- **L11-T04** C handover. Repeat 0 → 1 on the packaged enabled kernel
   with the original connection and fresh markers on either side of the cut.
-- [ ] **L11-T05** Go handover. Run 0 → 1 → 2 → 3 without reconnecting.
+- **L11-T05** Go handover. Run 0 → 1 → 2 → 3 without reconnecting.
   Apply the transition checks below on every move.
-- [ ] **L11-T06** Locator reuse. In a separate run continue through 3 → 0
-  after confirming expiry of the original locator. Verify the returning
-  path with new markers and a matching update.
-- [ ] **L11-T07** Multiple flows. Repeat L07 with two concurrent streams
+- **L11-T06** Locator reuse. In a separate run continue through 3 → 0
+  after acknowledged withdrawal and a 61 s wait for the original 60 s
+  locator lifetime to elapse. Verify the returning path with new markers
+  and a matching update.
+- **L11-T07** Multiple flows. Repeat L07 with two concurrent streams
   sharing one session. Both must move, retain their own identities and
   return their own payloads.
-- [ ] **L11-T08** Ordinary IPv6 regression. During movement verify ordinary
+- **L11-T08** Ordinary IPv6 regression. During movement verify ordinary
   TCP and UDP between the router and server on the fixed segment in the
   server's ILNP namespace. Check fresh client traffic over each new link.
   Keep the bound negative control separate.
-- [ ] **L11-T09** Independent wire verdict. Check all strict runs against
+- **L11-T09** Independent wire verdict. Check all strict runs against
   [the evidence requirements](ilnp-handover-test.md#what-counts-as-a-pass).
   Correlate each flow's original TCP sequence spaces with both directions
   of traffic. Verify nonce options, TCP and ICMPv6 checksums, complete

@@ -32,7 +32,6 @@ rec {
     # Packet inspection (Phase D: verify real ILNP signalling)
     tcpdump
     wireshark-cli
-    iproute2
 
     # Plumbing
     jq
@@ -44,5 +43,8 @@ rec {
     versions.statix
   ];
 
-  allDevPackages = nativeBuildInputs ++ devTools;
+  # ip(8): the ILNP kernel work is Linux only, and so is iproute2.
+  linuxTools = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.iproute2 ];
+
+  allDevPackages = nativeBuildInputs ++ devTools ++ linuxTools;
 }

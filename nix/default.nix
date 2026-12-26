@@ -9,6 +9,11 @@
 }:
 
 let
+  inherit (pkgs.stdenv.hostPlatform) isLinux isx86_64;
+  # The handover guests use the x86_64 serial console and PCI topology, and
+  # the lab runs them under KVM.
+  kvmLab = isLinux && isx86_64;
+
   versions = import ./versions.nix { inherit pkgs; };
   stock = import ./kernel/ilnp.nix { inherit pkgs; };
   variant =
@@ -127,10 +132,9 @@ let
   };
 in
 {
-  # The handover guests use the x86_64 serial console and PCI topology.
   packages =
     binaries
-    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
+    // lib.optionalAttrs kvmLab {
       handover-stock = stock;
       handover-enabled = enabled;
       handover-disabled = disabled;
@@ -179,17 +183,21 @@ in
       test-handover-kvm = kvm false;
       test-ilnp-contract = kvm true;
     }
+    # The baselines unpack Linux trees, which need a case-sensitive file
+    # system; nixpkgs marks PowerDNS broken on macOS.
+    // lib.optionalAttrs isLinux {
+      handover-baselines = import ./kernel/baselines.nix { inherit pkgs; };
+      pdns-patched = upstream.pdnsPatched;
+      pdns-test-server = pdnsTestServer;
+    }
     // {
       default = binaries.ilnp-lookup;
-      handover-baselines = import ./kernel/baselines.nix { inherit pkgs; };
       inherit (goModules) vendoredSource;
       fuzz-all = fuzzAll.script;
       dns-test-server = dnsTestServer;
       upstream-checkout = upstreamCheckout;
       x-net-patched = upstream.xnetPatched;
       go-patched = upstream.goPatched;
-      pdns-patched = upstream.pdnsPatched;
-      pdns-test-server = pdnsTestServer;
     };
 
   devShells.default = import ./devshell.nix {
@@ -205,13 +213,13 @@ in
   inherit checks;
 
   apps =
-    lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 { test-handover-vm = mkApp handover; }
+    lib.optionalAttrs kvmLab { test-handover-vm = mkApp handover; }
+    // lib.optionalAttrs isLinux { pdns-test-server = mkApp pdnsTestServer; }
     // {
       default = mkApp binaries.ilnp-lookup;
       ilnp-lookup = mkApp binaries.ilnp-lookup;
       fuzz-all = mkApp fuzzAll.script;
       dns-test-server = mkApp dnsTestServer;
-      pdns-test-server = mkApp pdnsTestServer;
       upstream-checkout = mkApp upstreamCheckout;
     };
 

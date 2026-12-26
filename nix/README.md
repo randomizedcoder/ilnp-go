@@ -7,6 +7,32 @@ below. Modelled on xtcp2's layout.
 > Use `path:.` flake refs (`nix build path:.#…`); a bare `.` fails with
 > `unknown object format 'sha256'`. `path:` also includes untracked files.
 
+## Platforms
+
+The flake has outputs for three systems. A target that cannot work on a
+system is absent there, so `nix flake check path:.` passes on each.
+
+| Output | `x86_64-linux` | `aarch64-linux` | `aarch64-darwin` |
+|---|:-:|:-:|:-:|
+| Dev shell, `ilnp-lookup`, `ilnp-trace`, `fuzz-all`, `dns-test-server`, `upstream-checkout` | ✓ | ✓ | ✓ |
+| `x-net-patched`, `go-patched`, `vendoredSource` | ✓ | ✓ | ✓ |
+| Every [check](#checks) except `test-pdns-ilnp` | ✓ | ✓ | ✓ |
+| `ilnp-probe` | ✓ | ✓ | — |
+| `pdns-patched`, `pdns-test-server`, `test-pdns-ilnp` | ✓ | ✓ | — |
+| `handover-baselines` | ✓ | ✓ | — |
+| Kernels and the [handover lab](#linux-handover-lab) (`handover-*`, `test-handover-*`, `test-ilnp-*`) | ✓ | — | — |
+
+- **`ilnp-probe`** drives the Linux ILNP socket options; its sources are
+  all `_linux.go`. On macOS `ilnpnet` builds with a stub that reports the
+  options as unsupported, and the dev shell omits `iproute2`.
+- **PowerDNS** is marked broken on macOS in nixpkgs.
+- **`handover-baselines`** unpacks Linux trees, which hold file names that
+  differ only by case. The default macOS file system folds case.
+- **The handover lab** boots x86_64 guests under KVM.
+
+On macOS the Go checks run with `__darwinAllowLocalNetworking`, because
+the tests and the DNS servers they query listen on loopback.
+
 ## Targets
 
 | Command | What |
@@ -15,14 +41,14 @@ below. Modelled on xtcp2's layout.
 | `nix build path:.` | `ilnp-lookup` (default package; `#ilnp-lookup` too) |
 | `nix run path:. -- <args>` | `ilnp-lookup <args>` |
 | `nix flake check path:. -L` | Every check below |
-| `nix build path:.#checks.x86_64-linux.<name> -L` | One check |
+| `nix build path:.#checks.<system>.<name> -L` | One check; `<system>` as in [Platforms](#platforms) |
 | `nix run path:.#dns-test-server` | knotd serving `ilnp.test.` on 127.0.0.1:5353 (`LISTEN=addr@port`) |
-| `nix run path:.#pdns-test-server` | [Patched PowerDNS](../upstream/README.md#powerdns) serving `rfc6742.test.` on 127.0.0.1:5354 (`LISTEN=addr:port`) |
+| `nix run path:.#pdns-test-server` | Linux. [Patched PowerDNS](../upstream/README.md#powerdns) serving `rfc6742.test.` on 127.0.0.1:5354 (`LISTEN=addr:port`) |
 | `nix run path:.#fuzz-all` | Every `Fuzz*` target, `FUZZTIME` (30s) each, `FUZZ_FILTER=<regex>` |
 | `nix run path:.#upstream-checkout` | go + x/net at `upstream/pins.json` into `./build/` |
 | `nix build path:.#x-net-patched` | x/net source with the patch series applied |
 | `nix build path:.#go-patched` | Go toolchain with `upstream/patches/go` applied (`./result/bin/go`) |
-| `nix fmt path:.` | nixfmt |
+| `nixfmt $(git ls-files '*.nix')` | Format, from the dev shell. `nix fmt` reads the flake as `.`, which fails on this repository's SHA-256 objects |
 
 ### Checks
 

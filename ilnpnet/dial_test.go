@@ -31,7 +31,7 @@ func ilnpRR(name string, r dnsrr.Resource) dnsmessage.Resource {
 	return dnstest.RR(name, 60, &u)
 }
 
-func nidRR(name, id string) dnsmessage.Resource {
+func nidRR(name, id string) dnsmessage.Resource { //nolint:unparam // the Linux-only stock kernel test passes the loopback identifier
 	n, err := ilnp.ParseNodeID(id)
 	if err != nil {
 		panic(err)

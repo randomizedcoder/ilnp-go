@@ -42,6 +42,6 @@ versions.buildGoModule {
     description = "ilnp-go ${name}";
     license = lib.licenses.mit;
     mainProgram = name;
-    platforms = lib.platforms.linux;
+    platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };
 }

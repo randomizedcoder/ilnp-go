@@ -6,6 +6,8 @@
 # bash with errexit and pipefail, so any failing command fails the check
 # (errexit would be ignored inside `if ! ( ... )`). Output (stdout and
 # stderr) becomes $out; on failure it is printed and the build fails.
+# On macOS the sandbox blocks loopback unless a derivation asks for it; the
+# tests and the DNS servers they query listen there.
 {
   pkgs,
   vendoredSource,
@@ -21,9 +23,14 @@ in
   cgo ? false,
 }:
 (if cgo then pkgs.runCommandCC else pkgs.runCommand) "ilnp-go-${name}"
-  {
-    nativeBuildInputs = [ versions.go ] ++ nativeBuildInputs;
-  }
+  (
+    {
+      nativeBuildInputs = [ versions.go ] ++ nativeBuildInputs;
+    }
+    // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+      __darwinAllowLocalNetworking = true;
+    }
+  )
   ''
     cp -r ${vendoredSource} ./src && chmod -R +w ./src
     cd ./src

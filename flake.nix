@@ -7,7 +7,7 @@
 #
 #   nix develop path:.                                   # dev shell (ilnp-help lists commands)
 #   nix flake check path:. -L                            # lint, unit, race, fuzz smoke, DNS zone
-#   nix build path:.#checks.x86_64-linux.test-dns-zone -L
+#   nix build path:.#checks.<system>.test-dns-zone -L
 #                                                        # knotd in the sandbox + integration test
 #   nix build path:.                                     # ilnp-lookup (the default package)
 #   nix run path:.#dns-test-server                       # knotd serving ilnp.test. on 127.0.0.1:5353
@@ -30,7 +30,16 @@
       flake-utils,
       ...
     }:
-    flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (
+    let
+      # nix/README.md lists what each system provides: the kernel lab needs
+      # x86_64 Linux; PowerDNS and ilnp-probe need Linux.
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "aarch64-darwin"
+      ];
+    in
+    flake-utils.lib.eachSystem systems (
       system:
       let
         pkgs = import nixpkgs { inherit system; };

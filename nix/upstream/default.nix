@@ -12,7 +12,8 @@
 #          its vendor tree (checks.test-go-xnet-patched): the module must
 #          work with either codec.
 #   pdns   the nixpkgs PowerDNS Authoritative Server with
-#          upstream/patches/pdns applied; see ./pdns.nix.
+#          upstream/patches/pdns applied; see ./pdns.nix. Linux only:
+#          nixpkgs marks PowerDNS broken on macOS.
 {
   pkgs,
   lib,
@@ -22,6 +23,10 @@
 let
   versions = import ../versions.nix { inherit pkgs; };
   pins = lib.importJSON ../../upstream/pins.json;
+  inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
+  # The Go net tests listen on loopback, which the macOS sandbox blocks
+  # unless a derivation asks for it.
+  loopback = lib.optionalAttrs isDarwin { __darwinAllowLocalNetworking = true; };
 
   patchesIn =
     dir:
@@ -63,9 +68,7 @@ in
 
   # vendor/ holds x/net at the same pin (go.mod), so the patched package
   # files replace the vendored ones one for one.
-  checks = {
-    test-pdns-ilnp = pdns.check;
-
+  checks = lib.optionalAttrs isLinux { test-pdns-ilnp = pdns.check; } // {
     test-go-xnet-patched = mkGoCheck {
       name = "test-go-xnet-patched";
       script = ''
@@ -84,9 +87,12 @@ in
 
     test-upstream-x-net =
       pkgs.runCommand "ilnp-go-test-upstream-x-net"
-        {
-          nativeBuildInputs = [ versions.go ];
-        }
+        (
+          {
+            nativeBuildInputs = [ versions.go ];
+          }
+          // loopback
+        )
         ''
           cp -r ${xnetPatched} ./net && chmod -R +w ./net
           cd ./net
@@ -115,9 +121,12 @@ in
     # go test needs only a writable GOCACHE. runCommandCC: -race needs cgo.
     test-upstream-go =
       pkgs.runCommandCC "ilnp-go-test-upstream-go"
-        {
-          nativeBuildInputs = [ goPatched ];
-        }
+        (
+          {
+            nativeBuildInputs = [ goPatched ];
+          }
+          // loopback
+        )
         ''
           export HOME=$(mktemp -d)
           export GOCACHE=$HOME/go-cache GOTOOLCHAIN=local GOFLAGS=

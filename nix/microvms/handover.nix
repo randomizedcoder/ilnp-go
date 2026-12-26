@@ -8,10 +8,13 @@ let
     root = ./.;
     fileset = pkgs.lib.fileset.unions [
       ./runner.py
+      ./conditions.py
+      ./cycles.py
       ./delivery.py
       ./recovery.py
       ./path_matrix.py
       ./routed_mtu.py
+      ./soak.py
       ./stress.py
       ./tcp_matrix.py
       ./tcp_guest.py
@@ -97,6 +100,9 @@ pkgs.writeShellApplication {
         export ILNP_DISABLED_KERNEL=${development.disabled}/bzImage
       ''}
       export ILNP_EXPECT_KUNIT=${if development.expectKunit or false then "1" else "0"}
+      ${pkgs.lib.optionalString (development.debug or null != null) ''
+        export ILNP_DEBUG_KERNEL=${development.debug}
+      ''}
       export ILNP_TRACE=${pkgs.lib.getExe development.binaries.ilnp-trace}
       export ILNP_DEV_KERNEL=${development.kernel}/bzImage
     ''}

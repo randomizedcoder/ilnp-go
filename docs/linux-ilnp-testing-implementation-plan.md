@@ -756,8 +756,8 @@ go test -count=1 ./internal/ilnpwire ./cmd/ilnp-trace
 nix build path:.#test-ilnp-delivery --no-link --print-out-paths -L
 ```
 
-The [delivery check](../nix/README.md#queued-delivery) covers calibration,
-MOVE-012 and the ten locator recovery variants below.
+The [delivery check](../nix/README.md#queued-delivery) covers calibration
+and all 20 T09 variants below.
 For calibration at each nonce size send ten clean markers on link 0.
 Hold the first segment of a pair until the second passes, delay the next
 marked request by at least 25 ms and drop the following request once.
@@ -798,6 +798,24 @@ copy of each loss journal and require replay to fail.
 | MOVE-013/go-12 | Negative | Recover after timeout | Go, 12 B, link 0 | Suppress LU ACKs through timeout, remove B, restore replies and introduce C | LU-005 then Move A → C, old timed-out offer does not commit | Original sockets | P1 | KVM |
 
 ### T09-T03 Delay and reorder data
+
+Run MOVE-012 with `--mode reorder` and the other eight variants with
+`--mode conditions`. For MOVE-010 set four duplicate address detection
+probes on c1. Observe the same tentative global address twice at least
+two seconds apart, with ten A echoes between observations. Save prefixes
+of the r0 and rs captures before the second observation and reject any
+locator exchange in them. Require a preferred B address before the move.
+
+For MOVE-011 delay every B packet carrying the ILNP option from rs to s0
+through the withdrawal of A. Include the overlap echo. For MOVE-014
+wait for the acknowledged withdrawal, then hold the first marked request
+and all following traffic in that direction for 250 ms. Keep the reverse
+path open. Require that request to return within five seconds.
+
+Replay the FIFO events against both captures by packet bytes and
+occurrence. Check minimum durations and their position relative to
+the cut. Require one switch in the endpoint queries, the original
+cookies and ten ordered B echoes after withdrawal.
 
 | Test ID | Class | Description | Initial state | Input or steps | Expected test outcome | Final state | Priority | Layer |
 |---|---|---|---|---|---|---|---|---|
@@ -865,10 +883,24 @@ nix run path:.#test-handover-vm -- --mode go-ordinary
 **Exit check** — Reconcile every iteration and marker with the schedule. Compare chunked and original verification on short fixtures. Check both sanitizer logs and KUnit totals.
 
 ```sh
-nix run path:.#test-handover-kasan -- --mode stress
+nix build path:.#test-ilnp-debug --out-link result-debug --keep-failed --max-jobs 1 -L
 ```
 
 ### T11-T01 Long-lived and seeded flows
+
+Use the [endurance runner and offline replay](../nix/README.md#endurance-and-seeded-handovers).
+First run the [chunk fixtures](../internal/ilnpwire/chunks_test.go) and
+[seed tables](../nix/microvms/test_soak.py). Compare the original proof
+with replay after splitting a marker or an update from its acknowledgement.
+Count a retransmitted byte only once. Reject conflicting bytes, a new
+handshake, a changed socket or nonce, and a missing or reordered checkpoint.
+
+For each move save four checkpoints covering the offer and acknowledgement,
+overlap echoes, withdrawal and acknowledgement, and post-cut echoes.
+Include the initial ten echoes per flow and the final pause. Expect 402
+checkpoints in SOAK-001 and 18 in each SOAK-002 run. Reconcile the
+captured packets, per-flow byte digests, journal and original cookies.
+Repeat a saved schedule with fresh markers and compare the route and counts.
 
 | Test ID | Class | Description | Initial state | Input or steps | Expected test outcome | Final state | Priority | Layer |
 |---|---|---|---|---|---|---|---|---|
@@ -913,6 +945,16 @@ nix run path:.#test-handover-kasan -- --mode stress
 | SOAK-003 | Upper boundary | Check repeated teardown | One persistent guest | 100 create, transfer, close, delete cycles alternating 4 and 12 B | Correct data every cycle, empty namespace inventory between cycles, no surviving test processes | No processes or namespaces left | P2 | Namespace |
 
 ### T11-T03 Debug builds
+
+Run the [debug matrix](../nix/README.md#debug-kernel-regressions) serially.
+On each kernel, run namespace stress for ROUTE-003 and the TCP matrix
+for TCP-007. Run the C handover control and the two Go recovery scenarios
+at each nonce size. Keep the stock router. Require all 125 named KUnit
+results on every debug endpoint, lockdep and the selected sanitizer at
+boot, and a contiguous kernel log through the last guest command.
+Replay the C and Go captures and compare every row with the saved report.
+The [host tests](../nix/microvms/test_debug.py) cover missing records,
+wrong builds, late diagnostics and incomplete tables.
 
 | Test ID | Class | Description | Initial state | Input or steps | Expected test outcome | Final state | Priority | Layer |
 |---|---|---|---|---|---|---|---|---|
@@ -974,9 +1016,9 @@ nix build path:.#test-handover-kvm --keep-failed --no-link --print-out-paths -L
 ## Target matrix
 
 Run each target with `nix build "path:.#$target" --no-link --print-out-paths --keep-failed -L`
-after assigning its name to `target`. The handover and socket contract
-targets are available. The T02 wire check covers part of the planned
-unit target. T12 packages the remaining suites. Keep Go-only tests available with
+after assigning its name to `target`. The [unit](../nix/README.md#go-and-kernel-unit-tests),
+handover, socket contract and debug targets are available.
+T12 packages the remaining suites. Keep Go-only tests available with
 `go test ./...` independently of guest support.
 
 | Target | Workload | Acceptance |

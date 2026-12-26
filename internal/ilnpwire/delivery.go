@@ -19,7 +19,7 @@ type QueueEvent struct {
 }
 
 // VerifyDelivery checks the independent server capture after the ordinary
-// five-capture proof. Calibration and MOVE-012 queue data towards s0.
+// five-capture proof. Data impairments queue traffic towards s0.
 // The recovery cases queue locator replies in the opposite direction.
 func VerifyDelivery(router io.Reader, server io.ReadSeeker, access [4]io.Reader, want []Expectation, nonceSize int,
 	ports []uint16, scenario string, events []QueueEvent) (Evidence, error) {
@@ -31,6 +31,8 @@ func VerifyDelivery(router io.Reader, server io.ReadSeeker, access [4]io.Reader,
 		markersRequired, exchanges = 24, 0
 	case "MOVE-007", "MOVE-008", "MOVE-013":
 		return verifyRecovery(router, server, access, want, nonceSize, ports, scenario, events)
+	case "MOVE-011/25ms", "MOVE-011/100ms", "MOVE-014":
+		return verifyConditions(router, server, access, want, nonceSize, ports, scenario, events)
 	case "MOVE-012":
 	default:
 		return Evidence{}, fmt.Errorf("unsupported queue scenario %q", scenario)
@@ -144,7 +146,11 @@ func checkQueueOrder(router io.Reader, server io.ReadSeeker, ports listenerPorts
 	if next != len(events) {
 		return fmt.Errorf("unused queue event")
 	}
-	err = walk(server, ports, func(p Packet, ip []byte) error {
+	return checkServerOrder(server, ports, expected)
+}
+
+func checkServerOrder(server io.ReadSeeker, ports listenerPorts, expected [][]byte) error {
+	err := walk(server, ports, func(p Packet, ip []byte) error {
 		side, _, err := directionOf(p)
 		if err != nil || side != 0 {
 			return err

@@ -13,6 +13,26 @@ import (
 	"github.com/randomizedcoder/ilnp-go/internal/ilnpwire"
 )
 
+type scenario struct {
+	Events      []ilnpwire.SeedMove `json:"events"`
+	Case        string              `json:"case"`
+	Version     int                 `json:"version"`
+	Ports       []uint16            `json:"ports"`
+	InitialLink int                 `json:"initial_link"`
+	Nonce       int                 `json:"nonce_bytes"`
+}
+
+func readScenario(data []byte, size, initialLink int) (scenario, error) {
+	var schedule scenario
+	if err := json.Unmarshal(data, &schedule); err != nil {
+		return scenario{}, err
+	}
+	if schedule.Version != 1 || schedule.InitialLink != initialLink || schedule.Nonce != size {
+		return scenario{}, errors.New("scenario version, initial link or nonce mismatch")
+	}
+	return schedule, nil
+}
+
 func verify(dir string, size, initialLink int, delivery bool) (ilnpwire.Evidence, error) {
 	var want []ilnpwire.Expectation
 	root, err := os.OpenRoot(dir)
@@ -48,23 +68,14 @@ func verify(dir string, size, initialLink int, delivery bool) (ilnpwire.Evidence
 	if err != nil {
 		return ilnpwire.Evidence{}, err
 	}
-	var schedule struct {
-		Case        string   `json:"case"`
-		Version     int      `json:"version"`
-		Ports       []uint16 `json:"ports"`
-		InitialLink int      `json:"initial_link"`
-		Nonce       int      `json:"nonce_bytes"`
-	}
-	if err := json.Unmarshal(data, &schedule); err != nil {
+	schedule, err := readScenario(data, size, initialLink)
+	if err != nil {
 		return ilnpwire.Evidence{}, err
-	}
-	if schedule.Version != 1 || schedule.InitialLink != initialLink || schedule.Nonce != size {
-		return ilnpwire.Evidence{}, errors.New("scenario version, initial link or nonce mismatch")
 	}
 	if !delivery {
 		return ilnpwire.VerifyPorts(fixed, access, want, size, initialLink, schedule.Ports)
 	}
-	if initialLink != 0 {
+	if initialLink != 0 && schedule.Case != "SOAK-002" {
 		return ilnpwire.Evidence{}, errors.New("queue requires initial link 0")
 	}
 	server, err := root.Open("s0.pcap")
@@ -80,6 +91,9 @@ func verify(dir string, size, initialLink int, delivery bool) (ilnpwire.Evidence
 	if err = json.Unmarshal(data, &records); err != nil {
 		return ilnpwire.Evidence{}, err
 	}
+	if schedule.Case == "SOAK-002" {
+		return ilnpwire.VerifySeeded(fixed, server, access, want, size, initialLink, schedule.Ports, schedule.Events, records)
+	}
 	return ilnpwire.VerifyDelivery(fixed, server, access, want, size, schedule.Ports, schedule.Case, records)
 }
 
@@ -87,8 +101,18 @@ func main() {
 	dir := flag.String("dir", "", "directory containing expectations.json and the five router captures")
 	size := flag.Int("nonce", 4, "expected nonce length in bytes")
 	initial := flag.Int("initial-link", 0, "expected access link for the handshake")
+	stream := flag.Bool("follow", false, "check successive capture boundaries and new expectations on stdin")
 	delivery := flag.Bool("delivery", false, "also verify queued delivery against s0.pcap and queue.json")
 	flag.Parse()
+	if *stream {
+		if *dir == "" || *delivery {
+			log.Fatal("-follow requires -dir without -delivery")
+		}
+		if err := follow(*dir, *size, *initial, os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *delivery && *dir == "" {
 		log.Fatal("-delivery requires -dir")
 	}

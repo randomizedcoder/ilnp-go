@@ -8,7 +8,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import conditions
 import recovery
+import soak
 
 CALIBRATE = "T09-T01"
 REORDER = "MOVE-012"
@@ -136,7 +138,12 @@ def serve(queue, sock, target):
 
 @contextmanager
 def link(tmp, out, case):
-    queue = recovery.Replies(case) if case in recovery.CASES else Queue(case)
+    if case in conditions.QUEUED or case == soak.SEEDED:
+        queue = conditions.Forward(case)
+    elif case in recovery.CASES:
+        queue = recovery.Replies(case)
+    else:
+        queue = Queue(case)
     path = Path(tmp) / ("queued-" + queue.source)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
         sock.bind(str(path))

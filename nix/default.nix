@@ -26,13 +26,14 @@ let
     enabled = true;
     kunit = true;
   };
-  lab =
-    endpoint:
+  lab = endpoint: makeLab endpoint null;
+  makeLab =
+    endpoint: debug:
     import ./microvms/handover.nix {
       inherit pkgs;
       kernel = stock;
       development = {
-        inherit binaries;
+        inherit binaries debug;
         kernel = endpoint;
         expectKunit = endpoint != enabled;
         probe = import ./kernel/selftest.nix { inherit pkgs; };
@@ -66,6 +67,16 @@ let
       enabled = true;
       kunit = true;
     };
+  debugBuilds = lib.genAttrs [ "kasan" "kcsan" ] (
+    kind:
+    let
+      kernel = sanitizer kind;
+    in
+    {
+      inherit kernel;
+      runner = makeLab kernel kind;
+    }
+  );
 
   # The tree less the files no Go build reads, so a docs- or Nix-only change
   # leaves the Go checks cached. Repo-wide checks (nix-fmt, statix, deadnix)
@@ -125,6 +136,9 @@ in
       handover-disabled = disabled;
       handover-kunit = kunitKernel;
       test-ilnp-wire = wire;
+      test-ilnp-unit = import ./microvms/unit.nix {
+        inherit pkgs mkGoCheck wire;
+      };
       test-ilnp-locators = import ./microvms/locators.nix {
         inherit pkgs wire;
         lab = lab kunitKernel;
@@ -151,11 +165,15 @@ in
           ;
         lab = lab kunitKernel;
       };
-      handover-kasan = sanitizer "kasan";
-      handover-kcsan = sanitizer "kcsan";
+      handover-kasan = debugBuilds.kasan.kernel;
+      handover-kcsan = debugBuilds.kcsan.kernel;
+      test-ilnp-debug = import ./microvms/debug.nix {
+        inherit pkgs debugBuilds;
+        trace = binaries.ilnp-trace;
+      };
       test-handover-kunit = lab kunitKernel;
-      test-handover-kasan = lab (sanitizer "kasan");
-      test-handover-kcsan = lab (sanitizer "kcsan");
+      test-handover-kasan = debugBuilds.kasan.runner;
+      test-handover-kcsan = debugBuilds.kcsan.runner;
       handover-reference = import ./kernel/reference.nix { inherit pkgs; };
       test-handover-vm = handover;
       test-handover-kvm = kvm false;

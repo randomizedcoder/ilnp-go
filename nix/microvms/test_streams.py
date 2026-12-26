@@ -70,6 +70,16 @@ class StreamTest(unittest.TestCase):
             self.assertEqual(entries[i + 2]["Stream"], expected)
             self.assertEqual(summaries[str(port)], expected)
 
+    def test_read_only_replay(self):
+        summaries = runner.check_c_streams(self.out, self.ports)
+        self.assertEqual(runner.check_c_streams(self.out, self.ports, replay=True), summaries)
+        entries = json.loads(self.journal.read_text())
+        entries[-1]["Stream"]["Records"] += 1
+        self.journal.write_text(json.dumps(entries))
+        with self.assertRaisesRegex(ValueError, "stream evidence differs"):
+            runner.check_c_streams(self.out, self.ports, replay=True)
+        self.assertEqual(json.loads(self.journal.read_text()), entries)
+
     def test_reject(self):
         path = self.out / "server.log"
         original = path.read_text()

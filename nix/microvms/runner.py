@@ -14,15 +14,18 @@ from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 
+import conditions
+import cycles
 import delivery
 import path_matrix
 import recovery
 import routed_mtu
+import soak
 import tcp_matrix
 
 STRICT = ("c-timeout", "c-route", "strict-errors", "c", "c-handover", "c-two", "go", "go-handover",
           "go-two", "go-reuse", "go-ilnpnet", "go-ordinary", "go-controls")
-NAMESPACE_MODES = ("stress", "abi", "tcp")
+NAMESPACE_MODES = ("stress", "abi", "tcp", "cycles")
 ROLES = ("router", "client", "server")
 LINKS = [(f"r{i}", f"c{i}", f"2001:db8:10:{i:x}::") for i in range(4)]
 LINKS.append(("rs", "s0", "2001:db8:1140:1000::"))
@@ -84,6 +87,35 @@ KUNIT_PARAMS = {**KUNIT_WIRE, **KUNIT_LOCATORS, **KUNIT_SESSIONS}
 KUNIT_SUITES = {1: {}, 2: KUNIT_WIRE, 3: {**KUNIT_WIRE, **KUNIT_LOCATORS}, 4: KUNIT_PARAMS}
 KUNIT_CASES = (*KUNIT_BASE, *(row for rows in KUNIT_PARAMS.values() for row in rows))
 
+SANITIZERS = {"kasan": "KernelAddressSanitizer initialized (generic)", "kcsan": "kcsan: enabled early"}
+
+
+def check_kernel_log(log, role):
+    for word in ("Kernel panic", "BUG:", "WARNING:", "possible circular locking", "inconsistent lock state",
+                 "suspicious RCU usage", "Oops:", "possible recursive locking", "turning off the locking",
+                 "debugging disabled", "KCSAN: data-race", "KASAN: "):
+        if word in log:
+            raise RuntimeError(f"kernel fault on {role}: {word}")
+
+
+def debug_log(messages, role, kind):
+    """Require uninterrupted /dev/kmsg sequence numbers through the final command."""
+    lines = []
+    for seq, message in enumerate(messages):
+        header, sep, body = message.partition(";")
+        if not sep or header.split(",")[1:2] != [str(seq)] or not body.endswith("\n"):
+            raise ValueError(f"{role} missing kernel log record {seq}")
+        lines.append(body)
+    if not lines or lines[-1] != f"ILNP end of test {role}\n":
+        raise ValueError(f"{role} incomplete kernel log")
+    log = "".join(lines)
+    check_kernel_log(log, role)
+    if role != "router":
+        active = [name for name, banner in SANITIZERS.items() if banner in log]
+        if active != [kind] or "Lock dependency validator:" not in log:
+            raise ValueError(f"{role} missing {kind} or lockdep initialization")
+    return log
+
 
 def check_kunit(log, version=KUNIT_VERSION):
     """Check the complete KTAP suite, allowing unrelated printk lines."""
@@ -144,12 +176,12 @@ PATHS = {"MOVE-001": [0, 1, 2, 3], "MOVE-002": [3, 2, 1, 0],
 SHARED = {"MULTI-001": PATHS["MOVE-001"], "MULTI-002": [0, 1, 2], "MULTI-003": [0, 1]}
 GROUPS = {f"MULTI-004/{n}": n for n in (4, 8, 16)}
 STREAMS = {"TCP-001": [0], "TCP-005": [0, 1]}
-MATRICES = {"recovery": recovery.CASES,
+MATRICES = {"conditions": conditions.CASES, "recovery": recovery.CASES,
             "calibrate": {delivery.CALIBRATE: delivery.CASES[delivery.CALIBRATE]},
             "reorder": {delivery.REORDER: delivery.CASES[delivery.REORDER]},
             "paths": PATHS, "overlap": path_matrix.OVERLAP, "mtu": routed_mtu.CASES, "streams": STREAMS,
             "shared": {**SHARED, **{case: [0, 1] for case in GROUPS}}}
-RECIPES = {**recovery.CASES, **delivery.CASES, **PATHS, **path_matrix.OVERLAP, **STREAMS, **MATRICES["shared"],
+RECIPES = {**conditions.CASES, **recovery.CASES, **delivery.CASES, **PATHS, **path_matrix.OVERLAP, **STREAMS, **MATRICES["shared"],
            **{case: list(range(len(mtus))) for case, mtus in routed_mtu.CASES.items()}}
 
 
@@ -160,6 +192,8 @@ def probes(case):
 
 
 def resolve_scenario(data):
+    if isinstance(data, dict) and data.get("case") in soak.CASES:
+        return soak.resolve(data)
     if not isinstance(data, dict) or not isinstance(data.get("case"), str) or data["case"] not in RECIPES:
         raise ValueError("unknown scenario case")
     case = data["case"]
@@ -201,6 +235,10 @@ def path_schedule(case, probe, nonce, seed, ports=None):
                     events=[dict(action="move", to=i) for i in links[1:]],
                     expect=dict(moves=moves, markers_per_flow=markers, handshakes_per_flow=1),
                     budgets_s=dict(move=30, echo_gap=5, run=180))
+    if case in conditions.CASES:
+        expected["events"] = [conditions.action(case)]
+        if case == conditions.READY:
+            expected["expect"]["markers_per_flow"] = 31
     if case in recovery.CASES:
         expected["events"] = recovery.actions(case)
         expected["expect"].update(moves=1, markers_per_flow=22 if case == recovery.RETRY else 31,
@@ -235,7 +273,7 @@ def path_schedule(case, probe, nonce, seed, ports=None):
 
 def scheduled_args(args, schedule):
     mode = "go-reuse" if schedule["case"] == "MOVE-004" else schedule["probe"] + "-handover"
-    if schedule["case"] in SHARED:
+    if schedule["case"] in SHARED or (schedule["case"] in soak.CASES and len(schedule["ports"]) == 2):
         mode = "go-two"
     if schedule["case"] == "TCP-001":
         mode = "c"
@@ -257,6 +295,10 @@ def check_schedule(schedule, wire, journal):
         markers.update(e["Port"] for e in journal if e.get("Pair"))
     if schedule["case"] in recovery.CASES:
         recovery.barriers(schedule["case"], journal)
+    if schedule["case"] in conditions.CASES:
+        conditions.barriers(schedule["case"], journal)
+    if schedule["case"] in soak.CASES:
+        soak.barriers(schedule, journal)
     if markers != totals:
         raise RuntimeError(f"unexpected marker count per port: {markers}, expected {totals}")
     # Check the planned barriers independently of packet replay.
@@ -320,7 +362,8 @@ def run_paths(args, out, cases=PATHS):
         for probe in probes(case):
             for nonce in ([int(args.nonce)] if args.nonce else [4, 12]):
                 schedule = path_schedule(case, probe, nonce, 17)
-                target = out / f"{case.replace('/', '-')}-{probe}-{nonce}"
+                key = conditions.key(case, nonce) if case in conditions.CASES else f"{case}/{probe}-{nonce}"
+                target = out / key.replace("/", "-")
                 target.mkdir()
                 try:
                     scenario(scheduled_args(args, schedule), target, None)
@@ -378,7 +421,7 @@ class Guest:
         if args:
             self.proc.stdin.write((json.dumps(args) + "\n").encode())
             self.proc.stdin.flush()
-        budget = 16 if args and args[0] != "stress" else 90
+        budget = 16 if args and args[0] not in ("stress", "cycle") else 90
         limit = min(self.deadline, time.monotonic() + budget)
         buf = bytearray()
         with selectors.DefaultSelector() as poll:
@@ -487,7 +530,7 @@ def c_records(log, role, ports):
     return {port: (sockets[listeners[port]][0], values) for port, values in history.items()}
 
 
-def check_c_streams(out, ports):
+def check_c_streams(out, ports, *, replay=False):
     """Bind the final replay to both endpoints after the serial logs close."""
     client, server = (c_records((out / f"{role}.log").read_text(errors="replace"), role, ports)
                       for role in ("client", "server"))
@@ -499,8 +542,12 @@ def check_c_streams(out, ports):
     for port, (source, hashes) in client.items():
         if server[port] != (source, hashes):
             raise ValueError(f"C endpoint stream mismatch on port {port}")
-        last[port]["Stream"] = dict(ClientPort=source, Records=len(hashes), FNV64=hashes[-1])
-    path.write_text(json.dumps(journal, indent=2))
+        summary = dict(ClientPort=source, Records=len(hashes), FNV64=hashes[-1])
+        if replay and last[port].get("Stream") != summary:
+            raise ValueError(f"C stream evidence differs on port {port}")
+        last[port]["Stream"] = summary
+    if not replay:
+        path.write_text(json.dumps(journal, indent=2))
     return {str(port): entry["Stream"] for port, entry in last.items()}
 
 
@@ -670,17 +717,23 @@ def exercise_controls(client, server, out, progress, expected, ports, identities
     return (idle,)
 
 
-def control(router, client, server, out, progress, reference=None, strict=None, mode=None, schedule=None, queue=None):
+def control(router, client, server, out, progress, reference=None, strict=None, mode=None, schedule=None, queue=None, live=None):
     expected = []
     ports = probe_ports(mode, schedule)
     probe = "/ilnp-probe" if mode.startswith("go") else "/ilnp_tcp"
     switches = []
     identities = {}
     plain = {"markers": []}
+    case = schedule["case"] if schedule else None
 
     def check(timeout=3, paused=False):
         (out / "expectations.json").write_text(json.dumps(expected, indent=2))
-        if schedule and schedule["case"] in GROUPS and not paused:
+        if live:
+            if paused:
+                live.check(expected, timeout)
+            else:
+                sample_group(client, ports, lambda: live.check(expected, timeout))
+        elif (case in GROUPS or case in conditions.DELAYS) and not paused:
             sample_group(client, ports, lambda: verify(out, strict, timeout, steps[0]))
         else:
             verify(out, strict, timeout, steps[0])
@@ -697,6 +750,8 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                     idle = None
                     continue
                 marker = secrets.token_hex(16)
+                if case == conditions.INTERRUPT and expected and expected[-1].get("Set") == [1]:
+                    queue.marker = marker.encode()
                 if client.call("marker", marker, port) != marker:
                     raise RuntimeError("strict echo mismatch")
                 expected.append(dict(Link=link, Port=port, Marker=marker))
@@ -805,11 +860,13 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
     steps = [0, 1, 2, 3]
     if mode == "go-reuse":
         steps.append(0)
-    if schedule:
+    if case in soak.CASES:
+        steps = [schedule["initial_link"]] + [e["to"] for e in schedule["events"]]
+    elif schedule:
         steps = RECIPES[schedule["case"]]
     events = schedule["events"] if schedule else []
     recovering = isinstance(queue, recovery.Replies)
-    if queue and not recovering:
+    if case in delivery.CASES:
         events = [event for event in events if event["action"] == "move"]
     configured = set()
     for step, i in enumerate(steps):
@@ -817,6 +874,8 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
         previous = 0 if recovering else steps[step-1]
         event = events[step-1] if step and events else {}
         idle = None
+        if step and case == soak.SEEDED:
+            queue.arm(event)
         if retain and step:
             # The previous address is already usable. Leave another
             # full poll interval before starting the next RA and DAD.
@@ -861,7 +920,12 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                 finish()
                 return
         router.ip("-6", "addr", "add", prefix + "1/64", "dev", r, "nodad")
+        if case == conditions.READY and i == 1 and client.call("extend-dad") != 4:
+            raise RuntimeError("failed to extend DAD on c1")
         router.call("advertise", r, prefix)
+        if case == conditions.READY and i == 1:
+            progress("tentative B while A continues to echo")
+            conditions.tentative(client, markers, lambda: check_blocked(out))
         client.call("ready", c, address)
         client.ip("-6", "route", "replace", "table", str(100 + i), prefix + "/64", "dev", c)
         if i not in configured:
@@ -951,7 +1015,7 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             progress(f"r{i} ordinary connectivity")
             ordinary(router, fixed + "1")
             ordinary(client, address)
-            if queue and not recovering and step == 0:
+            if case in delivery.CASES and step == 0:
                 progress("private router queue exercise")
                 queue.exercise(client, ports[0], expected)
                 check()
@@ -1014,6 +1078,8 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                 check()
             progress(f"r{i} post-cut connectivity")
             ordinary(router, fixed + "1")
+            if live:
+                print(f"{case} {step}/{len(steps)-1} r{previous} -> r{i} verified", flush=True)
             if (not schedule and mode in ("c-handover", "c-route", "c-two", "go-ilnpnet")) or step == len(steps)-1:
                 finish()
                 return
@@ -1083,6 +1149,7 @@ def scenario(args, out, reference, cancel=None):
         endpoint = os.environ["ILNP_DEV_KERNEL"]
     kunit = (endpoint == os.environ.get("ILNP_DEV_KERNEL")
              and os.environ.get("ILNP_EXPECT_KUNIT") == "1")
+    debug = os.environ.get("ILNP_DEBUG_KERNEL") if kunit else None
     expected = {"smoke": "router ready", "stress": "namespace stress completes",
                 "abi": "28 isolated C socket cases",
                 "tcp": "23 TCP and MTU namespace variants",
@@ -1098,6 +1165,8 @@ def scenario(args, out, reference, cancel=None):
               "observed": {}, "first_failed_barrier": "startup"}
     if kunit:
         result["kunit"] = {"version": KUNIT_VERSION, "required": KUNIT_CASES, "passed": {}}
+    if args.mode == "cycles":
+        result.update(id="SOAK-003", layer="Namespace", expected="100 fresh pairs, verified echoes and clean teardown")
     if cancel:
         result.update(id="NETNS-003", variant=cancel, expected="SIGTERM and complete cleanup", cleanup={})
     schedule = getattr(args, "schedule", None)
@@ -1118,7 +1187,8 @@ def scenario(args, out, reference, cancel=None):
             if cancel:
                 result["cleanup"]["before"] = inventory(Path(tmp))
             queue = None
-            if schedule and (schedule["case"] in delivery.CASES or schedule["case"] in recovery.CASES):
+            if schedule and (schedule["case"] in delivery.CASES or schedule["case"] in recovery.CASES
+                             or schedule["case"] in conditions.QUEUED or schedule["case"] == soak.SEEDED):
                 queue = stack.enter_context(delivery.link(tmp, out, schedule["case"]))
             guests = [Guest(stack, role, args.kernel if role == "router" else endpoint, image, tmp, out,
                             queue=queue)
@@ -1128,7 +1198,8 @@ def scenario(args, out, reference, cancel=None):
             for guest in guests:
                 if guest.call() != guest.role:
                     raise RuntimeError("guest role mismatch")
-            deadline = time.monotonic() + 180
+            budget = schedule["budgets_s"]["run"] if schedule else (cycles.BUDGET if args.mode == "cycles" else 180)
+            deadline = time.monotonic() + budget
             for guest in guests:
                 guest.deadline = deadline
             ready = True
@@ -1137,6 +1208,8 @@ def scenario(args, out, reference, cancel=None):
                 interrupt_lab(guests[0], Path(tmp), cancel, progress, result["cleanup"])
             elif args.mode == "stress":
                 guests[0].call("stress")
+            elif args.mode == "cycles":
+                cycles.run(guests[0], progress)
             elif args.mode == "tcp":
                 result["cases"] = []
                 for inputs in tcp_matrix.cases():
@@ -1158,17 +1231,26 @@ def scenario(args, out, reference, cancel=None):
             elif args.mode == "smoke":
                 guests[0].call("smoke")
             else:
-                control(*guests, out, progress, reference, strict, args.mode, schedule, queue)
+                live = None
+                if schedule and schedule["case"] in soak.CASES:
+                    live = soak.Live(out, stack.enter_context(soak.follow(out, schedule)))
+                control(*guests, out, progress, reference, strict, args.mode, schedule, queue, live)
+            messages = {}
+            if debug:
+                result["debug"] = debug
+                for guest in guests:
+                    progress(f"{guest.role} collect kernel log")
+                    messages[guest.role] = guest.call("kernel-log")
+                    (out / f"{guest.role}.kmsg").write_text("".join(messages[guest.role]))
             progress("guest shutdown")
         for guest in guests:
             progress(f"{guest.role} kernel log")
             log = (out / f"{guest.role}.log").read_text(errors="replace")
-            if any(word in log for word in ("Kernel panic", "BUG:", "WARNING:", "possible circular locking",
-                                           "inconsistent lock state", "suspicious RCU usage")):
-                raise RuntimeError(f"kernel fault on {guest.role}")
+            check_kernel_log(log, guest.role)
+            kernel_log = debug_log(messages[guest.role], guest.role, debug) if debug else log
             if guest.role != "router" and kunit:
                 progress(f"{guest.role} ilnp-cache")
-                result["kunit"]["passed"][guest.role] = check_kunit(log)
+                result["kunit"]["passed"][guest.role] = check_kunit(kernel_log)
                 if schedule and schedule["case"] in MATRICES["shared"]:
                     progress(f"{guest.role} session membership")
                     result.setdefault("membership", {})[guest.role] = membership(log, guest.role, schedule)
@@ -1209,12 +1291,24 @@ def scenario(args, out, reference, cancel=None):
             if schedule:
                 journal = json.loads((out / "expectations.json").read_text())
                 check_schedule(schedule, result["wire"], journal)
+                if schedule["case"] in soak.CASES:
+                    progress("endurance checkpoint and transition replay")
+                    soak.replay_chunks(out, schedule, journal, result["wire"])
+                    transcript = [json.loads(line) for line in (out / "client.jsonl").read_text().splitlines()]
+                    delays = json.loads((out / "queue.json").read_text()) if queue else []
+                    soak.check_transcript(schedule, journal, transcript, delays)
+                if schedule["case"] in conditions.CASES:
+                    progress("link condition observations")
+                    result["condition"] = conditions.check_run(out, schedule["case"], os.environ["ILNP_TRACE"])
                 if queue:
                     progress("independent fixed segment delivery replay")
                     if schedule["case"] in recovery.CASES:
                         recovery.check_run(out, schedule["case"])
                     result["delivery"] = json.loads(subprocess.check_output(
-                        [os.environ["ILNP_TRACE"], "-dir", out, "-nonce", strict, "-delivery"], timeout=5))
+                        [os.environ["ILNP_TRACE"], "-dir", out, "-nonce", strict,
+                         "-initial-link", str(schedule["initial_link"]), "-delivery"], timeout=5))
+                    if schedule["case"] == soak.SEEDED and result["wire"] != result["delivery"]:
+                        raise RuntimeError("endurance queue and router evidence differ")
                 if schedule["case"] in path_matrix.OVERLAP:
                     progress("locator traffic and client link order")
                     with (out / "rs.pcap").open("rb") as capture:
@@ -1227,8 +1321,11 @@ def scenario(args, out, reference, cancel=None):
                     routed_mtu.check(schedule, result["wire"], journal, json.loads((out / "mtu.json").read_text()))
                     if schedule["expect"]["moves"] == 0:
                         check_blocked(out)
-        result.update({"pass": True, "verdict": "pass", "first_failed_barrier": None,
-                       "observed": result.get("wire", {"completed": args.mode, "guests": [g.role for g in guests]})})
+        observed = result.get("wire", {"completed": args.mode, "guests": [g.role for g in guests]})
+        if args.mode == "cycles":
+            progress("SOAK-003 transcript")
+            observed = cycles.report(out)
+        result.update({"pass": True, "verdict": "pass", "first_failed_barrier": None, "observed": observed})
     except BaseException as error:
         if cancel and "after" in result["cleanup"]:
             result["cleanup"]["after"].update(inventory(Path(tmp)))
@@ -1250,7 +1347,7 @@ def main():
     modes = ["ipv6", "smoke", "cancel", "reference"]
     if "ILNP_DEV_KERNEL" in os.environ:
         modes.extend(STRICT)
-        modes.extend([*NAMESPACE_MODES, *MATRICES])
+        modes.extend([*NAMESPACE_MODES, *MATRICES, "endurance", "seeded"])
     if "ILNP_DISABLED_KERNEL" in os.environ:
         modes.extend(["disabled", "ilnp"])
     selection = parser.add_mutually_exclusive_group(required=True)
@@ -1271,6 +1368,23 @@ def main():
         out.mkdir(parents=True)
     if (args.mode == "shared" or (args.scenario and args.schedule["case"] in GROUPS)) and os.getenv("ILNP_EXPECT_KUNIT") != "1":
         parser.error("session counts require test-handover-kunit")
+    if args.mode in ("endurance", "seeded") and args.nonce:
+        parser.error("endurance scenarios supply their own nonce size")
+    if args.mode == "seeded":
+        failures = []
+        for seed in range(32):
+            target = out / f"seed-{seed:02}"
+            target.mkdir()
+            try:
+                scenario(scheduled_args(args, soak.schedule(seed)), target, None)
+            except Exception as error:
+                failures.append((target.name, str(error)))
+        if failures:
+            raise RuntimeError(failures)
+        return
+    if args.mode == "endurance":
+        scenario(scheduled_args(args, soak.schedule()), out, None)
+        return
     if args.mode in MATRICES:
         run_paths(args, out, MATRICES[args.mode])
         return

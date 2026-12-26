@@ -213,6 +213,10 @@ func (v *proof) observe(p Packet, side, link int) error {
 }
 
 func (v *proof) match(want []Expectation) error {
+	return v.matchWindow(want, false)
+}
+
+func (v *proof) matchWindow(want []Expectation, continuation bool) error {
 	after := 0
 	seen := map[string]bool{}
 	summaries := map[uint16]*StreamSummary{}
@@ -299,7 +303,7 @@ func (v *proof) match(want []Expectation) error {
 		return fmt.Errorf("missing resume")
 	}
 	for port, f := range v.flows {
-		if len(f.sides[0].data) == 0 || !bytes.Equal(f.sides[0].data, f.sides[1].data) || slices.Contains(f.sides[0].order, 0) || slices.Contains(f.sides[1].order, 0) {
+		if (!continuation && len(f.sides[0].data) == 0) || !bytes.Equal(f.sides[0].data, f.sides[1].data) || slices.Contains(f.sides[0].order, 0) || slices.Contains(f.sides[1].order, 0) {
 			return fmt.Errorf("incomplete TCP stream")
 		}
 		if len(summaries) != 0 {

@@ -1,0 +1,462 @@
+# ILNP records in Docker's embedded DNS
+
+**Design, proposed · no code written yet · Docker Engine (moby) at `02a6a8329638`**
+
+Can one container reach another over ILNP by name? Not today. Containers
+share the host kernel, so on an ILNP kernel their sockets can already opt
+in. But Docker's embedded DNS does not answer NID or L64 queries for
+container names, and this repository's dialer takes the NID reply as the
+test for ILNP ([RFC 6742 governs](ilnp-dns-additional-section-conflict.md#recommendation)).
+
+This document analyses what Docker does now and designs the change: a
+per-network option that makes the embedded DNS publish NID and L64
+records for the containers on that network. Many people test network
+software in Docker, so this should make ILNP much easier to try.
+
+Two documents follow once this design is agreed: an implementation plan
+and an implementation status record, as for the
+[testing design](linux-ilnp-testing-design.md).
+
+| To check | Start here |
+|---|---|
+| What works in Docker without any change | [What works today](#what-works-today) |
+| What the user types | [The network option](#d1-the-network-option) |
+| Which query gets which reply | [Replies](#d4-replies) |
+| Unit test tables | [Test case catalogue](#test-case-catalogue) |
+| How the patch is pinned, built and proven | [Repository layout and Nix](#repository-layout-and-nix) |
+| What is unknown or left out | [Limits and risks](#limits-and-risks) and [open questions](#open-questions) |
+
+## Scope
+
+**In scope**
+
+- NID and L64 records for container names, aliases and
+  `<name>.<network>` names, on networks that turn the option on.
+- An authoritative empty reply to NID, L64, L32 and LP queries for any
+  name Docker owns, on every network.
+- Table-driven unit tests and integration tests in moby.
+- A Nix check: the patched daemon on the ILNP kernel, two containers, one
+  ILNP TCP connection made by container name.
+
+**Out of scope**
+
+| Left out | Why |
+|---|---|
+| LP and L32 records | The Linux port is ILNPv6 only. LP is a [later phase](#phases) |
+| Swarm services and overlay networks | They publish no AAAA records, so there is no IPv6 address to derive from (`service_common.go:15`, `:58`) |
+| Mobility between Docker networks | Needs a stable NID per container, see [R2](#limits-and-risks) |
+| Windows containers | No ILNP kernel |
+| A pull request to `moby/moby` | The change goes to the fork only, written to moby's rules so it could be proposed later |
+
+## Sources
+
+Moby paths are relative to `daemon/libnetwork/` in
+[randomizedcoder/moby](https://github.com/randomizedcoder/moby/tree/02a6a8329638181e54b7e3d9afbcd70a99bba381)
+at `02a6a8329638181e54b7e3d9afbcd70a99bba381` (`master`, 27 December
+2026) unless they start with `daemon/`, `vendor/` or `integration/`.
+Paths in this repository are relative to its root, at `77df0a8`.
+
+## What works today
+
+### Sockets: probably, untested
+
+- The Linux port keeps its ILNP state per network namespace, and the
+  repository already makes ILNP connections between namespaces over veth
+  (`nix/README.md:291-305`).
+- An application opts in per socket with `IPV6_ILNP_STRICT`
+  ([socket contract](../upstream/patches/linux/README.md#socket-contract)).
+  A container needs no extra privilege for that.
+- Nothing here has been run under Docker. [R3 to R5](#limits-and-risks)
+  list what may get in the way.
+
+### DNS for container names: no
+
+The embedded resolver answers five types from its own records and
+forwards the rest:
+
+| QTYPE | Handling | Source |
+|---|---|---|
+| A, AAAA, MX, PTR, SRV | Answered from Docker's records | `resolver.go:402-412` |
+| Anything else, NID, L64, L32 and LP included | Forwarded to the external servers, even for a name Docker owns | `resolver.go:413-414`, spec row `docs/spec/container-dns.md:125` |
+
+The external servers do not know container names. An NID query for one
+therefore ends in one of two ways:
+
+| Upstream | Reply | Effect on `ilnpnet.Dialer` |
+|---|---|---|
+| Reachable | NXDOMAIN | "Not ILNP". Falls back to A/AAAA if `Fallback` is set (`ilnpnet/dial.go:169-172`) |
+| None, or forwarding is off (`--internal` network) | SERVFAIL (`resolver.go:473-477`) | A hard error, with no fallback (`ilnpnet/dial.go:159-174`) |
+
+The SERVFAIL case is deliberate on the client side: a server failure must
+not become a silent downgrade. So the resolver has to give a real answer.
+Each such query also sends a container name to an outside server.
+
+### DNS for outside names: probably
+
+A query for a name Docker does not own is relayed and the reply returned
+with all its sections (`resolver.go:511-585`). ILNP queries for outside
+names should work unchanged. [DDNS-025](#resolver-replies) confirms it.
+
+### The DNS library needs no change
+
+The vendored `github.com/miekg/dns` v1.1.74 (`go.mod:63`) already has the
+four types (`vendor/github.com/miekg/dns/types.go:93-96`) and their
+structs (`types.go:1365-1408`):
+
+```go
+type NID struct { Hdr RR_Header; Preference uint16; NodeID uint64 }
+type L64 struct { Hdr RR_Header; Preference uint16; Locator64 uint64 }
+```
+
+## Design
+
+### D1 The network option
+
+A network option, off by default:
+
+```sh
+docker network create --ipv6 -o com.docker.network.ilnp=true ilnp6
+docker run -d --name server --network ilnp6 …
+```
+
+```yaml
+networks:
+  ilnp6:
+    enable_ipv6: true
+    driver_opts:
+      com.docker.network.ilnp: "true"
+```
+
+- It is a libnetwork option, not a driver option, so it works with
+  bridge, macvlan and ipvlan alike. It follows
+  `com.docker.network.advertise_addr_nmsgs`: a constant in
+  `netlabel/labels.go:50`, read from `n.DriverOptions()`
+  (`network_unix.go:31-45`), validated from `validateConfiguration`
+  (`network.go:394-405`).
+- Driver options are a free-form map, so there is no Engine API or CLI
+  change. `docker network inspect` shows the option.
+- Creating the network fails, with an error that names the option, when:
+
+  | Condition | Why |
+  |---|---|
+  | The value is not a Go bool | As for `enable_ipv6` (`daemon/network.go:324-328`) |
+  | IPv6 is off | There is no address to derive records from |
+  | Any IPv6 subnet is not a /64 | The kernel only uses /64 addresses (`upstream/patches/linux/0006.patch:300`), and L64 is 64 bits. Docker accepts any length today (`drivers/bridge/bridge_linux.go:267-279`) |
+  | The network is Swarm-scoped | Out of scope |
+  | The daemon runs on Windows | No ILNP kernel |
+
+- The daemon does not probe the kernel for ILNP. The option numbers are
+  private to the experiment, and DNS records do no harm on their own.
+  Running an ILNP kernel is the operator's job.
+
+**A network, not a container.** A strict ILNP client cannot connect to a
+plain listener. A name that has an NID record but whose service never
+opted in fails for strict clients. Putting ILNP services on their own
+network keeps that visible. A per-container override is a
+[later phase](#phases).
+
+### D2 Deriving the records
+
+Docker stores each name's IPv6 addresses as strings, per network
+(`svcIPv6Map`, `network.go:54-66`). An endpoint's address is added when
+it joins and removed when it leaves (`network.go:1312-1349`). The records
+are derived from those addresses at query time. Nothing new is stored.
+
+| Record | Value | Matches |
+|---|---|---|
+| L64 | High 64 bits of the address | `ilnp.ILV` (`ilnp.go:98-105`) |
+| NID | Low 64 bits of the address | The kernel: the NID is the low 64 bits of the socket's address |
+
+- Preference is 10 on every record: Docker makes no ordering claim.
+- An address gives no record when it is IPv4, IPv4-mapped, link-local,
+  or has a zero NID.
+- Duplicate values are sent once. Three containers on one /64 behind one
+  alias give three NIDs and one L64.
+- A client rebuilds the address as L64 followed by NID, which is the
+  address Docker assigned. The AAAA record for the same name stays as it
+  is.
+
+### D3 Backend interface
+
+The resolver reads records through `DNSBackend` (`resolver.go:31-51`).
+One method is added:
+
+```go
+// ResolveILNP returns the IPv6 addresses to derive ILNP records from.
+// The bool is true if the name exists in the Docker domain. The slice is
+// empty if the first network that has the name does not publish ILNP
+// records, or has no IPv6 address for it.
+ResolveILNP(ctx context.Context, name string) ([]netip.Addr, bool)
+```
+
+- `*Sandbox` implements it with the name search it already has
+  (`sandbox.go:444-545`): candidates `a.b.c`, `a.b` in network `c`, and
+  so on, aliases first, and the first network that knows the name
+  decides. That is the rule for AAAA (spec row
+  `docs/spec/container-dns.md:126`).
+- `*Network`, the backend on Windows (`network_windows.go:51`), returns
+  no addresses.
+- One method, not `ResolveName` plus a flag lookup: both answers then
+  come from the same network.
+- Every test fake that embeds `DNSBackend` needs the method
+  (`resolver_test.go:218-228`).
+
+### D4 Replies
+
+A new `handleILNPQuery` takes the four types in the `serveDNS` switch.
+
+| Name | QTYPE | Answer | Additional | Forwarded |
+|---|---|---|---|---|
+| Docker name, ILNP network | NID | Its NIDs | Its L64s | No |
+| Docker name, ILNP network | L64 | Its L64s | Its NIDs | No |
+| Docker name, ILNP network | L32, LP | Empty, NOERROR | None | No |
+| Docker name, other network | Any of the four | Empty, NOERROR | None | No |
+| Not a Docker name | Any of the four | Upstream's | Upstream's | Yes, as today |
+| Any | A, AAAA and the rest | As today | No ILNP records | As today |
+
+- The additional records follow RFC 6742 §2.1.4 and §2.3.4, the rule the
+  [PowerDNS patches](../upstream/README.md#powerdns) implement. A and
+  AAAA replies get none (§1.2). This repository's resolver uses the
+  additional records of an NID reply and skips the L64 query
+  (`resolver/lookup.go:361-403`), so a lookup costs one round trip.
+- **Behaviour change.** Rows 3 and 4 change one existing rule: today
+  every unhandled type is forwarded, for Docker names too
+  (`docs/spec/container-dns.md:125`). After the change the four ILNP
+  types are answered for Docker names on every network, option or not.
+  This fixes the SERVFAIL case above and stops those queries leaving the
+  host. Other types are forwarded as before.
+- Answers are shuffled, as A and AAAA answers are (`resolver.go:307`).
+
+### D5 TTL and size
+
+- TTL is 600 seconds, the same as the AAAA record of the same address
+  (`respTTL`, `resolver.go:57`).
+- The resolver already truncates its own replies to the client's buffer
+  (`resolver.go:440-454`). `Msg.Truncate` sets TC when it drops any
+  record, additional ones included
+  (`vendor/github.com/miekg/dns/msg_truncate.go:86-87`).
+- So `handleILNPQuery` removes the ILNP additional records itself when
+  the full reply does not fit. TC is then set only when the answers do
+  not fit. This is the rule of the PowerDNS patches: all the additional
+  records or none, and no TC for their sake.
+
+### D6 Documentation in moby
+
+- New rows in `docs/spec/container-dns.md` §2 for each row of
+  [D4](#d4-replies), and row `:125` reworded.
+- The option documented beside the other `com.docker.network.*` options.
+
+## Limits and risks
+
+| ID | Limit or risk | Consequence | Handling |
+|---|---|---|---|
+| R1 | A name with several addresses gets every NID and every L64, and DNS cannot pair them | On one /64 every pair is valid. On a network with two IPv6 subnets a client may try pairs that do not exist | Document. One subnet per ILNP network in the tests |
+| R2 | A container on two networks has a different NID on each: IPAM picks the low bits (`endpoint.go:1218-1296`) | The kernel needs the same NID on every locator, so moving between Docker networks keeps no connection | Out of scope. `--ip6` with matching low bits works by hand. [Later phase](#phases) |
+| R3 | veth needs `ethtool -K <dev> tx off`, or an ILNP connection times out (`nix/README.md:315-318`) | A container needs `NET_ADMIN` and `ethtool` to turn it off on `eth0` | The Nix test does it and records whether the host end needs it too. Kernel follow-up: turn checksum offload off at opt-in, as patch 0015 does for GSO |
+| R4 | An ILNP checksum leaves the locators out. Connection tracking validates checksums, and every container namespace has NAT rules for 127.0.0.11 (`resolver_unix.go:21-34`) | Packets may be marked invalid, and dropped where a rule drops invalid packets | Measure in the Nix test, with `nf_conntrack_checksum` on and off |
+| R5 | Docker needs bridge, netfilter NAT and more in the kernel. The `ilnp-vm` kernel is a `defconfig` with modules off (`nix/kernel/ilnp.nix:39-41`) | The current guest cannot run Docker | A Docker-capable kernel variant, see [Nix](#end-to-end-check) |
+| R6 | The fork's `libnet-resolver-metrics` branch is not merged and changes 110 lines of `resolver.go` | Conflict when both land | Base on `master`. See [open questions](#open-questions) |
+| R7 | The option is accepted on a kernel without ILNP | Records are published that no socket can use. Strict clients fail, clients with a fallback use AAAA | Document |
+
+## Tests
+
+Unit tests are table-driven. Each table covers positive, negative,
+boundary and corner cases. Each Go row has:
+
+- `description`: what the row tests, starting with its ID from the
+  catalogue, so a failure names its row.
+- `expected`: the expected outcome. For a reply that is the rcode, the
+  answer and additional records, the TC bit and the number of queries
+  forwarded.
+
+```go
+tests := []struct {
+	description string
+	query       query        // name, qtype, transport, EDNS buffer
+	backend     fakeBackend  // names, addresses, which networks publish ILNP
+	expected    expectedReply
+}{ … }
+```
+
+| Layer | Where | Runs |
+|---|---|---|
+| Unit: derivation | New test beside the function in `daemon/libnetwork/` | `make test-unit TESTDIRS=./daemon/libnetwork`, and the Nix check |
+| Unit: replies | `resolver_test.go`, with `tstwriter` (`:35`), a fake backend and a counting upstream as in `TestProxyNXDOMAIN` (`:270`) | Same |
+| Unit: option validation | Beside `validateConfiguration` | Same |
+| Integration | `integration/networking/`, a real daemon and containers | `make test-integration TEST_FILTER=…` |
+| End to end | Nix guest on the ILNP kernel | `nix run path:.#…`, see [below](#end-to-end-check) |
+
+## Test case catalogue
+
+Class is positive, negative, boundary or corner. The implementation plan
+expands each row into its inputs. "Forwarded" is the number of queries
+the fake upstream server receives.
+
+### Derivation
+
+One IPv6 address in, one NID and one L64 out.
+
+| ID | Class | Description and input | Expected outcome |
+|---|---|---|---|
+| DDNS-001 | Positive | `2001:db8:1140:1000:14:4fff:ff20:ee64` | L64 `2001:0db8:1140:1000`, NID `0014:4fff:ff20:ee64` |
+| DDNS-002 | Positive | A ULA address from Docker's default pool | L64 is the pool's /64, NID the low 64 bits |
+| DDNS-003 | Negative | An IPv4 address | No record |
+| DDNS-004 | Negative | IPv4-mapped `::ffff:192.0.2.1` | No record |
+| DDNS-005 | Negative | The zero `netip.Addr` | No record |
+| DDNS-006 | Boundary | Low 64 bits all ones | NID `ffff:ffff:ffff:ffff`, exact |
+| DDNS-007 | Boundary | Low 64 bits `::1` | NID `0000:0000:0000:0001` |
+| DDNS-008 | Boundary | Low 64 bits zero (subnet-router anycast) | No record |
+| DDNS-009 | Corner | A link-local `fe80::/64` address | No record |
+| DDNS-010 | Corner | An address with a zone, `%eth0` | Zone ignored, records as DDNS-001 |
+
+### Resolver replies
+
+One query in, one reply out. Unless a row says otherwise the query is
+over UDP with no EDNS, and the name has one address on one ILNP network.
+
+| ID | Class | Description and input | Expected outcome |
+|---|---|---|---|
+| DDNS-020 | Positive | NID query | NOERROR, 1 NID answer, preference 10, TTL 600, 1 L64 additional, forwarded 0 |
+| DDNS-021 | Positive | L64 query | NOERROR, 1 L64 answer, 1 NID additional, forwarded 0 |
+| DDNS-022 | Positive | NID query over TCP | Records as DDNS-020 |
+| DDNS-023 | Positive | NID query for `<name>.<network>` | As DDNS-020 |
+| DDNS-024 | Positive | NID query for a network alias | As DDNS-020 |
+| DDNS-025 | Positive | NID query, name not Docker's, upstream answers NID with L64 additional | Upstream's answer and additional relayed, forwarded 1 |
+| DDNS-026 | Negative | NID query, Docker name on a network without the option | Empty NOERROR, forwarded 0 |
+| DDNS-027 | Negative | L32 query | Empty NOERROR, forwarded 0 |
+| DDNS-028 | Negative | LP query | Empty NOERROR, forwarded 0 |
+| DDNS-029 | Negative | NID query, the name has an IPv4 address only | Empty NOERROR, forwarded 0 |
+| DDNS-030 | Negative | NID query, name not Docker's, upstream answers NXDOMAIN | NXDOMAIN relayed, forwarded 1 |
+| DDNS-031 | Negative | AAAA query | AAAA answer as today, no ILNP record in additional |
+| DDNS-032 | Negative | A query | A answer as today, no ILNP record in additional |
+| DDNS-033 | Boundary | NID query, the answers fit in 512 bytes and the additional records do not | Every NID answer, additional empty, TC clear |
+| DDNS-034 | Boundary | NID query, the answers alone exceed 512 bytes | Truncated answer, TC set |
+| DDNS-035 | Boundary | As DDNS-034 with an EDNS buffer of 1232 | Every answer, TC clear |
+| DDNS-036 | Boundary | As DDNS-034 over TCP | Every answer and additional record |
+| DDNS-037 | Boundary | A reply that is exactly 512 bytes, and one a byte longer | Whole reply. Additional dropped, TC clear |
+| DDNS-038 | Corner | NID query, an alias shared by three containers on one /64 | 3 NID answers, 1 L64 additional |
+| DDNS-039 | Corner | L64 query for the same alias | 1 L64 answer, 3 NID additional |
+| DDNS-040 | Corner | Name on two of the client's networks, the first with the option | Records from the first network only |
+| DDNS-041 | Corner | As DDNS-040, the first network without the option | Empty NOERROR: the first network decides, as for AAAA |
+| DDNS-042 | Corner | NID query for a Docker name, no upstream configured and forwarding off | Records as DDNS-020, never SERVFAIL |
+| DDNS-043 | Corner | NID query, the name in mixed case | Same reply as lower case |
+| DDNS-044 | Corner | NID query for a single-label name not Docker's, `ndots` set | Forwarded 1, as other types are today |
+| DDNS-045 | Corner | The backend returns a good address and one that fails derivation | Records for the good address only |
+
+### Option validation
+
+Network create.
+
+| ID | Class | Description and input | Expected outcome |
+|---|---|---|---|
+| DDNS-060 | Positive | Option `true`, IPv6 on, one /64 subnet | Created, records published |
+| DDNS-061 | Positive | Option `1` | As DDNS-060 |
+| DDNS-062 | Negative | Option `true`, IPv6 off | Create fails, the error names the option |
+| DDNS-063 | Negative | Option `yes`, not a Go bool | Create fails |
+| DDNS-064 | Negative | Option `true`, Swarm-scoped network | Create fails |
+| DDNS-065 | Boundary | IPv6 subnet /64 | Created |
+| DDNS-066 | Boundary | IPv6 subnet /63 | Create fails |
+| DDNS-067 | Boundary | IPv6 subnet /65 | Create fails |
+| DDNS-068 | Boundary | Two IPv6 subnets, a /64 and an /80 | Create fails |
+| DDNS-069 | Corner | Option `false`, a /80 subnet | Created, no records |
+| DDNS-070 | Corner | Option absent | Created, no records, replies as DDNS-026 |
+| DDNS-071 | Corner | Option `true`, IPv4 off | Created, records published |
+| DDNS-072 | Corner | Option `true`, no subnet given, default pool of /64s (`daemon/daemon.go:1825-1834`) | Created, records published |
+| DDNS-073 | Corner | Option `true`, no subnet given, a configured default pool of /80s | Create fails |
+
+### Integration and end to end
+
+Real containers. DDNS-080 to 083 run in moby's integration suite on any
+kernel. DDNS-090 onward need the ILNP kernel and run in the
+[Nix guest](#end-to-end-check).
+
+| ID | Class | Description and input | Expected outcome |
+|---|---|---|---|
+| DDNS-080 | Positive | A container queries NID and L64 for another on an ILNP network | The other's address, split as in D2 |
+| DDNS-081 | Negative | The same on a network without the option | Empty NOERROR for NID, AAAA still answers |
+| DDNS-082 | Boundary | An `--internal`, IPv6-only ILNP network | Records as DDNS-080, no SERVFAIL |
+| DDNS-083 | Corner | The named container is stopped, then started with a new address | No records while stopped, then the new address |
+| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed |
+| DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 |
+| DDNS-092 | Negative | The same client on a network without the option, no fallback | `ErrNotILNP`, no SYN with a Nonce option |
+| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails. This is the cost recorded under D1 |
+| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0` | Observed, not asserted: settles R3 |
+| DDNS-095 | Corner | DDNS-092 with a fallback dialer | Ordinary IPv6 connection by AAAA |
+| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off | Observed, not asserted: settles R4 |
+
+## Repository layout and Nix
+
+### Where the change lives
+
+| Step | Where | Notes |
+|---|---|---|
+| 1. Branch | `~/Downloads/moby`, from `master` at the pinned commit, in its own git worktree | The checkout has other worktrees and untracked files that must stay untouched |
+| 2. Pull request | Into `randomizedcoder/moby` `master` | Moby's rules apply, see below |
+| 3. Patch copy | `upstream/patches/moby/NNNN-*.patch`, from `git format-patch <pin>..HEAD` | As for [PowerDNS](../upstream/README.md#powerdns) |
+| 4. Pin | `upstream/pins.json`, key `moby`: `url`, `rev`, `branch`, `hash` | `hash` is the NAR hash, as for `x-net` |
+
+Moby's contribution rules differ from this repository's
+(`CONTRIBUTING.md:64-108` in moby):
+
+- Every commit has a `Signed-off-by` trailer from a real identity.
+- No `Co-Authored-By` trailer for an AI. The pull request description
+  says which tools were used and ends with `Created with: …`.
+- Commit subjects start with the component, `libnetwork:`.
+- Commits are atomic. Proposed series: the option and its validation,
+  the resolver change with its tests, the spec rows, the integration
+  test.
+
+### Nix build and checks
+
+A new `nix/upstream/moby.nix`, after `nix/upstream/pdns.nix`:
+
+| Output | What it is |
+|---|---|
+| `moby-patched` | The pinned source with `upstream/patches/moby` applied, built into `dockerd` |
+| `checks.test-upstream-moby` | The patches apply, and the derivation and reply unit tests pass. They need no root and no network namespace |
+
+Nixpkgs builds Docker 29.10.1 from a release tag. The fork's `master` is
+ahead of that tag, so the build method is the plan's first task:
+
+1. Override the moby source of the nixpkgs `docker_29` package.
+2. If that recipe does not build `master`: a plain `buildGoModule` of
+   `cmd/dockerd` and `cmd/docker-proxy`. The source vendors its
+   dependencies, so `vendorHash = null`.
+
+### End-to-end check
+
+A second guest beside [`ilnp-vm`](../nix/README.md#ilnp-vm), with the
+same PASS rule (`nix/vm/default.nix`).
+
+| Part | Design |
+|---|---|
+| Kernel | A new variant of `nix/kernel/ilnp.nix` with what Docker needs (bridge, netfilter NAT, connection tracking, the cgroup controllers). The existing kernels keep their derivations. Accepted when moby's `contrib/check-config.sh` passes in the guest |
+| Daemon | `virtualisation.docker` with `moby-patched` |
+| Images | Built by `dockerTools` and loaded at boot: the guest has no network |
+| Client | Needs a probe that reads `/etc/resolv.conf`. `ilnp-lookup` does. `ilnp-probe` has its server and name fixed (`cmd/ilnp-probe/main_linux.go:236-239`), so it gains a way to take both. That change gets table-driven tests of its own |
+| Cases | DDNS-090 to 096 |
+| Hosts | x86_64 Linux first. The guest is Linux on macOS too, so the same module should serve there |
+
+## Phases
+
+| Phase | Content |
+|---|---|
+| 1, this design | The option, NID and L64, empty replies for Docker names, tests, Nix check |
+| 2 | LP: each container's LP points at one name per network that holds the L64 |
+| 3 | A stable NID per container, so every network gives it the same low 64 bits |
+| 4 | Mobility: `docker network connect` and `disconnect` as a handover, L64 TTL lowered |
+| Later | A per-container override. L32 if the Linux port gains ILNPv4 |
+
+## Open questions
+
+1. **Option name.** `com.docker.network.ilnp`, or a name that says DNS,
+   such as `com.docker.network.dns.ilnp`?
+2. **Sign-off.** Which name and address go in `Signed-off-by` on the moby
+   commits?
+3. **Base.** `master`, or on top of `libnet-resolver-metrics` if that
+   lands first?
+4. **L64 TTL.** 600 seconds matches AAAA. Phase 4 needs less. Lower it
+   now?
+5. **Empty replies on every network.** D4 changes behaviour for networks
+   that never set the option. Limit it to ILNP networks instead, and
+   accept SERVFAIL elsewhere?

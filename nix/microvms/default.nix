@@ -101,6 +101,7 @@ let
     runner = runnerFor kernel.kernels.${kind} kind;
   });
 
+  # Extended links every suite; optional regressions are separate packages.
   suites = {
     test-ilnp-contract = call ./kvm.nix { contract = true; };
     test-ilnp-wire = call ./wire.nix { };
@@ -108,7 +109,6 @@ let
     test-ilnp-locators = call ./locators.nix { };
     test-ilnp-sessions = call ./sessions.nix { };
     test-ilnp-delivery = call ./paths.nix { queued = true; };
-    test-ilnp-late-echo = call ./late.nix { };
     test-ilnp-paths = call ./paths.nix { };
     test-ilnp-tcp = call ./tcp.nix { };
   };
@@ -134,6 +134,7 @@ in
   packages = lib.optionalAttrs host.kvm (
     suites
     // {
+      test-ilnp-late-echo = call ./late.nix { };
       test-ilnp-campaign = pkgs.writeShellApplication {
         name = "test-ilnp-campaign";
         runtimeInputs = [ pkgs.python3 ];

@@ -26,11 +26,13 @@ multihome — without breaking connections. DNS publishes the parts as the
 | **DNS server patches** | PowerDNS returns a node's other ILNP records with the answer, as RFC 6742 allows | [PowerDNS patches](#powerdns-patches) |
 | **Go and x/net patches** | Typed ILNP records for the DNS message package the Go standard library uses | [`upstream/`](upstream/README.md) |
 | **Test lab** | Nix builds the kernels and boots a router, a moving client and a fixed server under KVM. Each run saves packet captures and a verdict that can be rechecked offline | [Integration tests](#integration-tests), [lab instructions](nix/README.md#linux-handover-lab) |
+| **ILNP VM** | NixOS on the patched kernel in one virtual machine, on Apple silicon macOS and on Linux, with the probes on its `PATH` and a self-check | [ILNP VM](nix/README.md#ilnp-vm) |
 | **Design and status records** | The port design, the test design, progress trackers with the evidence for each result, and the nine ILNP RFCs | [`docs/`](docs/README.md) |
 
 Everything builds from one [Nix flake](nix/README.md) with pinned sources,
 on x86_64 Linux, arm64 Linux and Apple silicon macOS. The kernel lab needs
-x86_64 Linux with KVM.
+x86_64 Linux with KVM. A Mac boots the patched kernel in one virtual
+machine with `nix run path:.#ilnp-vm`.
 
 ## How this helps the ILNP project
 
@@ -95,6 +97,7 @@ ILNP on software in use today, and records the answer as code and tests.
 | You want to | Go to |
 |---|---|
 | Resolve an ILNP name, on any of the three systems | [Quick start](#quick-start) |
+| Try the ILNP kernel on a Mac, or in one virtual machine on Linux | [ILNP VM](nix/README.md#ilnp-vm) |
 | Watch a TCP connection survive four moves (x86_64 Linux with KVM) | [TCP handover](#tcp-handover), or the [five fast handovers](nix/README.md#fast-handovers) |
 | Use ILNP from a Go program | [Quick start](#quick-start) and the [package examples](ilnpnet/example_test.go) |
 | Review the kernel changes | [Port design](docs/linux-ilnp-port.md), then the [patch series](upstream/patches/linux/README.md) |
@@ -582,13 +585,15 @@ The [target index](nix/README.md#checks) lists them.
 
 | System | What the flake provides |
 |---|---|
-| `x86_64-linux` | Everything, including the patched kernels and the KVM handover lab |
-| `aarch64-linux` | Everything except the kernels and the lab |
-| `aarch64-darwin` (Apple silicon macOS) | Dev shell, `ilnp-lookup`, `ilnp-trace`, the DNS test server, the patched Go and x/net, and every check that runs without Linux |
+| `x86_64-linux` | Everything, including the patched kernels, the KVM handover lab and the ILNP VM |
+| `aarch64-linux` | Everything except the lab and its kernels |
+| `aarch64-darwin` (Apple silicon macOS) | Dev shell, `ilnp-lookup`, `ilnp-trace`, the DNS test server, the patched Go and x/net, every check that runs without Linux, and the ILNP VM |
 
-On macOS there is no `ilnp-probe`, PowerDNS or kernel lab: each needs
-Linux. A target a system cannot run is absent there, so
-`nix flake check path:.` passes on all three.
+On macOS there is no native `ilnp-probe`, PowerDNS or kernel lab: each
+needs Linux. The [ILNP VM](nix/README.md#ilnp-vm) is the way to the
+patched kernel there: `nix run path:.#ilnp-vm` boots an arm64 NixOS guest
+on it, with the probes inside. A target a system cannot run is absent
+there, so `nix flake check path:.` passes on all three.
 
 Each system also cross-compiles the binaries for the others:
 

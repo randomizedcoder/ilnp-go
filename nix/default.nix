@@ -12,7 +12,15 @@
 # A misspelt or missing name stops evaluation with the file and line.
 # nix/README.md ("How the Nix code fits together") has the recipes.
 #
-{ pkgs, src }:
+# `microvm` is the microvm.nix flake, and `guest` the scope of the Linux
+# system a VM boots here (nix/vm). Both are optional, for the expressions
+# outside the flake: without them there is no `ilnp-vm`.
+{
+  pkgs,
+  src,
+  microvm ? null,
+  guest ? null,
+}:
 
 let
   inherit (pkgs) lib;
@@ -30,7 +38,9 @@ let
       src
       call
       callWith
+      microvm
       ;
+    guest = if guest != null then guest else scope;
 
     # What this system can run. A module leaves out what does not work here.
     host = {
@@ -63,6 +73,7 @@ let
     upstream = call ./upstream { };
     kernel = call ./kernel { };
     lab = call ./microvms { };
+    vm = call ./vm { };
   };
 
   modules = with scope; [
@@ -75,6 +86,7 @@ let
     upstream
     kernel
     lab
+    vm
   ];
 
   # One output set from every module. Two modules using the same name is an

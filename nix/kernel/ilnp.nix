@@ -9,6 +9,8 @@
 #   enabled   CONFIG_IPV6_ILNP=y (off otherwise, when a series is applied)
 #   kunit     add the in-kernel unit tests
 #   debug     "kasan" or "kcsan": that sanitizer, plus lock proving
+#   nixos     the kernel of `ilnp-vm` (../vm): this architecture's defconfig
+#             plus what NixOS and its hypervisors need, all built in
 #
 # Returns a function from those options to a kernel.
 {
@@ -25,6 +27,7 @@
   kunit ? false,
   packaged ? false,
   debug ? null,
+  nixos ? false,
 }:
 let
   series = if packaged then patchSeries else patches;
@@ -35,7 +38,7 @@ let
     kernelPatches = series;
     autoModules = false;
     enableCommonConfig = false;
-    defconfig = "x86_64_defconfig";
+    defconfig = if nixos then "defconfig" else "x86_64_defconfig";
     structuredExtraConfig =
       with lib.kernel;
       {
@@ -63,7 +66,48 @@ let
         PROVE_LOCKING = yes;
       }
       // lib.optionalAttrs (debug == "kasan") { KASAN = yes; }
-      // lib.optionalAttrs (debug == "kcsan") { KCSAN = yes; };
+      // lib.optionalAttrs (debug == "kcsan") { KCSAN = yes; }
+      // lib.optionalAttrs nixos (
+        {
+          # systemd, as nixos/modules/system/boot/systemd.nix requires.
+          CGROUPS = yes;
+          CGROUP_BPF = yes;
+          BPF_SYSCALL = yes;
+          AUTOFS_FS = yes;
+          FHANDLE = yes;
+          SECCOMP = yes;
+          TMPFS_POSIX_ACL = yes;
+          TMPFS_XATTR = yes;
+          CRYPTO_USER_API_HASH = yes;
+          RD_ZSTD = yes;
+          # vfkit and QEMU: the console, and the host's /nix/store as a
+          # share (virtiofs on macOS, 9p on Linux).
+          VIRTIO_MMIO = yes;
+          VIRTIO_BLK = yes;
+          VIRTIO_CONSOLE = yes;
+          HW_RANDOM_VIRTIO = yes;
+          FUSE_FS = yes;
+          VIRTIO_FS = yes;
+          NET_9P = yes;
+          NET_9P_VIRTIO = yes;
+          "9P_FS" = yes;
+          OVERLAY_FS = yes;
+          # The lab's guest scripts clear tcp_syncookies, which x86_64's
+          # defconfig provides and arm64's does not.
+          SYN_COOKIES = yes;
+          # `zcat /proc/config.gz` shows CONFIG_IPV6_ILNP inside the guest.
+          IKCONFIG = yes;
+          IKCONFIG_PROC = yes;
+        }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
+          # QEMU's microvm machine has no PIT or PIC: the guest takes its
+          # clock from KVM.
+          HYPERVISOR_GUEST = yes;
+          PARAVIRT = yes;
+          KVM_GUEST = yes;
+          X86_X2APIC = yes;
+        }
+      );
   };
 in
 if !packaged then

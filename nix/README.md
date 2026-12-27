@@ -5,6 +5,8 @@ one system from the files below.
 
 - To build or run something, go to [Targets](#targets) and [Checks](#checks).
 - To change the Nix code, read [How the Nix code fits together](#how-the-nix-code-fits-together).
+- To try the ILNP kernel in one virtual machine, on macOS too, go to
+  [ILNP VM](#ilnp-vm).
 - The handover lab's manual starts at [Linux handover lab](#linux-handover-lab).
 
 > This repository uses SHA-256 git objects, which Nix's libgit2 cannot open.
@@ -31,6 +33,7 @@ nix/
   upstream/            patched x/net, Go and PowerDNS, and their checks
   kernel/              the guest kernels of the handover lab
   microvms/            the handover lab: guests, runner, suites, reports
+  vm/                  `ilnp-vm`: one NixOS guest on the ILNP kernel
   scripts/             shell scripts and config templates the files above read
 ```
 
@@ -62,7 +65,9 @@ asked for it. `call` is `lib.callPackageWith scope`, the function behind
 | `goSrc` | the repository without docs and Nix, so Go checks stay cached across those edits |
 | `goModules` | the vendored module tree; `goModules.vendoredSource` is the source with `vendor/` in place |
 | `mkGoBinary`, `mkGoCheck`, `mkLoggedCheck` | builders: one `cmd/` binary, one sandboxed Go check, one sandboxed check that keeps its log |
-| `binaries`, `staticChecks`, `goTests`, `fuzzAll`, `tools`, `cross`, `upstream`, `kernel`, `lab` | the modules below |
+| `microvm` | the [microvm.nix](https://github.com/astro/microvm.nix) flake, the one input besides nixpkgs; `null` outside the flake |
+| `guest` | the scope of the Linux system `ilnp-vm` boots: this scope on Linux, the `aarch64-linux` one on macOS |
+| `binaries`, `staticChecks`, `goTests`, `fuzzAll`, `tools`, `cross`, `upstream`, `kernel`, `lab`, `vm` | the modules below |
 | `call`, `callWith` | for a module that calls files of its own |
 
 ### Modules
@@ -155,6 +160,8 @@ system is absent there, so `nix flake check path:.` passes on each.
 | `ilnp-probe` | ✓ | ✓ | — |
 | `pdns-patched`, `pdns-test-server`, `test-pdns-ilnp` | ✓ | ✓ | — |
 | `handover-baselines` | ✓ | ✓ | — |
+| [ILNP VM](#ilnp-vm): `ilnp-vm`, `ilnp-vm-check` | ✓ | built, not booted | ✓ |
+| `ilnp-vm-kernel` | ✓ | ✓ | — |
 | Kernels and the [handover lab](#linux-handover-lab) (`handover-*`, `test-handover-*`, `test-ilnp-*`) | ✓ | — | — |
 
 - **`ilnp-probe`** drives the Linux ILNP socket options; its sources are
@@ -165,6 +172,11 @@ system is absent there, so `nix flake check path:.` passes on each.
 - **PowerDNS** is marked broken on macOS in nixpkgs.
 - **`handover-baselines`** unpacks Linux trees, which hold file names that
   differ only by case. The default macOS file system folds case.
+- **The ILNP VM** is a Linux guest, so on macOS its packages are
+  `aarch64-linux` builds and need a [Linux builder](#on-macos).
+  `ilnp-vm-kernel` is that kernel alone, a Linux package. On
+  `aarch64-linux` the guest is the one macOS boots; its QEMU runner has
+  not been run.
 - **The handover lab** boots x86_64 guests under KVM.
 
 On macOS the Go checks run with `__darwinAllowLocalNetworking`, because
@@ -195,6 +207,129 @@ option it does not know by itself, without asking the kernel, so under it
 the ILNP options report unsupported on any kernel. The kernel lab stays
 x86_64 only.
 
+## ILNP VM
+
+One NixOS guest on the ILNP kernel, for a machine that cannot run the
+[handover lab](#linux-handover-lab) and for trying the socket options by
+hand. `nix/vm` builds it with [microvm.nix](https://github.com/astro/microvm.nix).
+
+| Host | Hypervisor | Guest |
+|---|---|---|
+| Apple silicon macOS | vfkit, on Apple's Virtualization framework | arm64 Linux |
+| x86_64 Linux | QEMU with KVM | x86_64 Linux |
+
+```sh
+nix run path:.#ilnp-vm         # a root shell on the console; `poweroff` leaves
+nix run path:.#ilnp-vm-check   # runs `ilnp-check`, powers off, exits 0 on a pass
+```
+
+`ilnp-check` runs what the lab runs inside one guest, between network
+namespaces: each of the 28 [socket contract](#socket-contract-tests) cases
+in a fresh pair, then the [namespace tests](#session-and-isolation-tests)
+(`--mode stress` in the lab) with 4 and 12 byte nonces. Its last line is
+the verdict:
+
+```text
+ilnp-check: Linux 7.4.0 aarch64
+ilnp-check: CONFIG_IPV6_ILNP=y
+…
+ilnp-check: PASS (28 socket cases, namespace runs with 4 and 12 byte nonces)
+```
+
+`ilnp-vm-check` reads that line from the console, because a hypervisor's
+exit status says nothing about what ran in the guest.
+
+The guest keeps no state and changes nothing on the host:
+
+- The root file system is memory. `/nix/store` is the host's, read only
+  (virtiofs on macOS, 9p on Linux).
+- There is no network device. The tests run between namespaces inside the
+  guest, and on macOS no `vmnet` interface appears.
+- It has 2 CPUs and 1 GB of memory. No file is left in the directory it
+  starts from.
+
+A handover between prefixes needs a router and a second machine. That
+stays in the lab, on x86_64 Linux with KVM.
+
+### On macOS
+
+The guest is Linux, so its kernel and system are `aarch64-linux` builds,
+and Nix needs a Linux builder for them: nix-darwin's
+`nix.linux-builder.enable = true`, the Linux builder of Determinate Nix,
+or a remote `aarch64-linux` machine in `builders`. Without one the build
+stops with
+`a 'aarch64-linux' with features {} is required to build …`.
+
+- The first run compiles the kernel, which no binary cache holds: about
+  nine minutes through a three-job builder. Later runs start at once.
+- The guest boots in about six seconds, and `ilnp-vm-check` takes about
+  18 seconds in all.
+- vfkit comes from nixpkgs. Nothing is installed.
+- vfkit's console needs a terminal. `ilnp-vm-check` borrows one from
+  `script(1)` when it has none, for example under `ssh` without `-t`.
+
+### On Linux
+
+QEMU boots the guest on its `microvm` machine, with read/write access to
+`/dev/kvm`. On a busy 24-core host `ilnp-vm-check` takes about a minute,
+most of it NixOS starting over 9p.
+
+On `aarch64-linux` the outputs build, as the same guest macOS boots, but
+QEMU has not run it there.
+
+### In the guest
+
+| Command | What |
+|---|---|
+| `ilnp-check` | The checks above |
+| `ilnp_tcp` | The C probe from the patched tree: `ilnp_tcp server\|client <address> 4\|12`, and `ilnp_tcp abi` lists the socket cases |
+| `ilnp-lookup`, `ilnp-trace` | As on the host |
+| `ilnp-probe` | The Go probe. Its client dials the lab's DNS name through a server on 127.0.0.1:5353, so by hand use `ilnp_tcp` |
+| `ip`, `ethtool`, `tcpdump` | For the namespaces below |
+| `zcat /proc/config.gz` | The kernel's configuration |
+
+One ILNPv6 connection by hand, between two namespaces:
+
+```sh
+ip netns add left; ip netns add right
+ip link add vleft netns left type veth peer name vright netns right
+ip -n left link set vleft up; ip -n right link set vright up
+ip -n left addr add 2001:db8:1::1/64 dev vleft nodad
+ip -n right addr add 2001:db8:1::2/64 dev vright nodad
+ip netns exec left ethtool -K vleft tx off
+ip netns exec right ethtool -K vright tx off
+
+ip netns exec right tcpdump -ni vright -c 2 -v 'ip6 and not icmp6' &
+ip netns exec right ilnp_tcp server 2001:db8:1::2 4 &
+echo hello | ip netns exec left ilnp_tcp client 2001:db8:1::2 4
+```
+
+The client prints `connected` once `IPV6_ILNP_INFO` reports a negotiated
+session, then the echo. tcpdump shows the Nonce destination option on the
+SYN and on its reply:
+
+```text
+IP6 (… next-header DSTOPT (60) …) 2001:db8:1::1 > 2001:db8:1::2: DSTOPT (unknown opt-type 0x8b len=4) 38632 > 9002: Flags [S], cksum 0xf2da (incorrect -> 0x9766) …
+```
+
+tcpdump calls the checksum incorrect because an ILNP checksum leaves the
+locators out. `tx off` is needed: the lab turns checksum offload off as
+well, and the series [makes no claim](../docs/linux-ilnp-implementation-status.md)
+about offloads. Without it the connection times out.
+
+### The kernel
+
+`nix build path:.#ilnp-vm-kernel` is the guest's kernel alone, on Linux.
+It is the pinned Linux with the same reviewed patch series as the lab's
+`handover-enabled`, and differs only in configuration: the architecture's
+`defconfig`, `CONFIG_IPV6_ILNP=y`, and what NixOS and the two hypervisors
+need, all built in (`nixos = true` in `kernel/ilnp.nix`). The lab's
+kernels and their derivation paths are unchanged.
+
+On macOS this is the series built for arm64, which the lab never does.
+`ilnp-check` passing there is the only arm64 result: no handover has run
+on that architecture.
+
 ## Targets
 
 | Command | What |
@@ -203,6 +338,8 @@ x86_64 only.
 | `nix build path:.` | `ilnp-lookup` (default package; `#ilnp-lookup` too) |
 | `nix run path:. -- <args>` | `ilnp-lookup <args>` |
 | `nix flake check path:. -L` | Every check below |
+| `nix run path:.#ilnp-vm` | [NixOS on the ILNP kernel](#ilnp-vm), to a root shell: vfkit on macOS, QEMU with KVM on Linux |
+| `nix run path:.#ilnp-vm-check` | The same guest runs its checks, powers off, and the command exits 0 on a pass |
 | `nix build path:.#checks.<system>.<name> -L` | One check; `<system>` as in [Platforms](#platforms) |
 | `nix run path:.#test-ilnp-campaign -- /tmp/ilnp-run-1` | [Fresh acceptance builds](#fresh-campaigns) on x86_64 KVM |
 | `nix build path:.#test-ilnp-fast --max-jobs 1` | [Five development handovers](#fast-handovers) on x86_64 KVM |

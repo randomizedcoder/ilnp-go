@@ -14,14 +14,22 @@
 #                                                        # ilnp-lookup against it
 #   nix run path:.#fuzz-all                              # every Fuzz* target (FUZZTIME=30s each)
 #   nix run path:.#upstream-checkout                     # go + x/net at upstream/pins.json in ./build
+#   nix run path:.#ilnp-vm                               # NixOS on the ILNP kernel (macOS: vfkit; Linux: QEMU)
 #
 {
   description = "ilnp-go — experimental ILNP (RFC 6740-6744) support for Go";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # The NixOS guest of `ilnp-vm`, on vfkit (macOS) or QEMU (Linux).
+    microvm = {
+      url = "github:astro/microvm.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
 
   outputs =
-    { nixpkgs, ... }:
+    { nixpkgs, microvm, ... }:
     let
       inherit (nixpkgs) lib;
 
@@ -39,6 +47,10 @@
         import ./nix {
           pkgs = nixpkgs.legacyPackages.${system};
           src = ./.;
+          inherit microvm;
+          # What `ilnp-vm` boots: this system, or on macOS the Linux of the
+          # same CPU.
+          guest = perSystem.${lib.replaceStrings [ "darwin" ] [ "linux" ] system}.scope;
         }
       );
     in

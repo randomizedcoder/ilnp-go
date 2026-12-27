@@ -13,12 +13,26 @@ import tty
 from contextlib import contextmanager
 from pathlib import Path
 
+
+def open_port(path, flags):
+    # devtmpfs may still be registering the virtio ports when PID 1 starts.
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            return os.open(path, flags)
+        except FileNotFoundError as error:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"waiting for {path}") from error
+            time.sleep(min(0.01, remaining))
+
+
 role = sys.argv[1]
 if Path("/reference").exists():
     control = os.open("/dev/ttyS1", os.O_RDWR | os.O_NOCTTY)
     tty.setraw(control)
 else:
-    control = os.open("/dev/vport0p2", os.O_RDWR)
+    control = open_port("/dev/vport0p2", os.O_RDWR)
 streams = {}
 console_lock = threading.Lock()
 
@@ -162,7 +176,7 @@ def command(op, *args):
             Path("/proc/sys/net/ipv4", knob).write_text("0")
         flags = ["-ilnpnet"] if op == "ilnpnet" else []
         if "probe_log" not in streams:
-            fd = os.open("/dev/vport0p1", os.O_WRONLY)
+            fd = open_port("/dev/vport0p1", os.O_WRONLY)
             streams["probe_log"] = os.fdopen(fd, "w", buffering=1)
         # Go emits one write per record. Use the port directly so a probe
         # cannot acknowledge markers while its queries queue behind other

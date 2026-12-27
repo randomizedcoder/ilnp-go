@@ -239,8 +239,10 @@ Run the [extended tests](nix/README.md#extended-tests) to check all
 286 required variants on x86_64 Linux with KVM. The combined report
 connects each test ID to its Go, KUnit, C, namespace or KVM evidence.
 Run the [soak tests](nix/README.md#endurance-and-seeded-handovers)
-separately for the 34 endurance cases. Keep other KVM labs idle during
-these runs.
+separately for the 34 endurance cases. The lab runs one live test per
+builder at a time. For a [fresh campaign](nix/README.md#fresh-campaigns)
+with a new run ID, use `nix run path:.#test-ilnp-campaign -- /tmp/ilnp-run-1`
+and choose a new directory for each attempt.
 
 ```sh
 nix build path:.#test-ilnp-extended --out-link result-extended --max-jobs 1 --keep-failed -L

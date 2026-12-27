@@ -9,6 +9,8 @@
 }:
 let
   inherit (import ./matrix.nix { inherit pkgs handover; }) mode;
+  live = import ./live.nix { inherit pkgs; };
+  run = if contract then pkgs.runCommand else live.run;
   variants = { inherit stock enabled disabled; };
   metadata = pkgs.writeText "ilnp-build.json" (
     builtins.toJSON {
@@ -20,9 +22,8 @@ let
     }
   );
 in
-pkgs.runCommand (if contract then "ilnp-contract-kvm" else "ilnp-handover-kvm")
+run (if contract then "ilnp-contract-kvm" else "ilnp-handover-kvm")
   (pkgs.lib.optionalAttrs (!contract) {
-    requiredSystemFeatures = [ "kvm" ];
     nativeBuildInputs = [ handover ];
   })
   ''

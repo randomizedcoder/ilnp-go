@@ -2,11 +2,11 @@
 { pkgs, handover }:
 let
   inherit (pkgs) lib;
+  live = import ./live.nix { inherit pkgs; };
   run =
     name: args:
-    pkgs.runCommand "ilnp-${name}"
+    live.run "ilnp-${name}"
       {
-        requiredSystemFeatures = [ "kvm" ];
         nativeBuildInputs = [ handover ];
       }
       ''
@@ -14,7 +14,17 @@ let
       '';
   mode =
     name: nonce:
-    run name (
+    let
+      kernel =
+        if name == "ipv6" || name == "cancel" then
+          "stock"
+        else if name == "disabled" then
+          "disabled"
+        else
+          handover.ilnpKernel;
+      suffix = lib.optionalString (nonce != null) "-${nonce}";
+    in
+    run "${kernel}-${name}${suffix}" (
       [
         "--mode"
         name
@@ -26,7 +36,7 @@ let
     );
   variant =
     name:
-    run name [
+    run "${handover.ilnpKernel}-${name}" [
       "--variant"
       name
     ];

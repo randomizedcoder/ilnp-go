@@ -50,6 +50,27 @@ class GuestLogTest(unittest.TestCase):
                 if "probe" in expected:
                     self.assertIn("virtserialport,chardev=probe,nr=1,name=ilnp-probe", args)
 
+    def test_virtio_port_registration(self):
+        for description, number, replies, times, expected, delays in [
+            ("control ready at boot", 2, [7], [0], 7, []),
+            ("control registered late", 2, [FileNotFoundError(), 7], [0, 0], 7, [0.01]),
+            ("probe registered late", 1, [FileNotFoundError(), 8], [0, 0], 8, [0.01]),
+            ("absent at deadline", 2, [FileNotFoundError()], [0, 2], TimeoutError, []),
+            ("permanent failure", 1, [PermissionError()], [0], PermissionError, []),
+        ]:
+            with (self.subTest(description=description, expected=expected),
+                  patch("time.monotonic", side_effect=times), patch("time.sleep") as sleep,
+                  patch("os.open", side_effect=replies) as opened):
+                port = f"/dev/vport0p{number}"
+                flags = os.O_WRONLY if number == 1 else os.O_RDWR
+                if isinstance(expected, int):
+                    self.assertEqual(self.guest["open_port"](port, flags), expected)
+                else:
+                    with self.assertRaises(expected):
+                        self.guest["open_port"](port, flags)
+                self.assertEqual(opened.call_args_list, [call(port, flags)] * len(replies))
+                self.assertEqual(sleep.call_args_list, [call(delay) for delay in delays])
+
     def test_debug_console(self):
         for role, legacy, kind, headless in [
             ("client", False, "kcsan", True),

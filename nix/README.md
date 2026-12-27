@@ -71,6 +71,7 @@ x86_64 only.
 | `nix run path:. -- <args>` | `ilnp-lookup <args>` |
 | `nix flake check path:. -L` | Every check below |
 | `nix build path:.#checks.<system>.<name> -L` | One check; `<system>` as in [Platforms](#platforms) |
+| `nix run path:.#test-ilnp-campaign -- /tmp/ilnp-run-1` | [Fresh acceptance builds](#fresh-campaigns) on x86_64 KVM |
 | `nix build path:.#test-ilnp-fast --max-jobs 1` | [Five development handovers](#fast-handovers) on x86_64 KVM |
 | `nix build path:.#test-ilnp-extended --max-jobs 1` | [P0 and P1 tests](#extended-tests) on x86_64 KVM |
 | `nix build path:.#test-ilnp-soak --max-jobs 1` | [Endurance, seeded handovers and namespace cycling](#endurance-and-seeded-handovers) on x86_64 KVM |
@@ -156,8 +157,17 @@ QEMU writes the kernel console to `ROLE.log` and probe diagnostics to
 Modern guests use separate virtio serial ports for probes and commands.
 This keeps kernel messages from splitting a socket query and lets
 the controller retrieve complete debug logs before the paused server
-times out. Historical endpoints keep ttyS1 for commands. Replay also
-understands older combined logs.
+times out. The guest retries a missing virtio device for up to two
+seconds while the kernel registers it. Other open errors fail immediately.
+Historical endpoints keep ttyS1 for commands. Replay also understands
+older combined logs.
+
+The [live runner](microvms/live.nix) holds an exclusive file lock on
+one shared store file. Direct runners and sandboxed builds using the
+same local store wait for the current lab to finish before booting
+guests. Soak and L11 keep the lock across all their modes. The soak
+clock starts after the wait. Separate builders have separate locks.
+Use `--max-jobs 1` to avoid tying up extra workers waiting for this lock.
 
 The private router has a unique fixed MAC on each access link. Its
 link-local address skips duplicate address detection just like its static
@@ -371,8 +381,8 @@ Run the T09 queue calibration, ten
 [locator recovery variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t02-cancel-and-retry-updates)
 and ten
 [link condition and reordering variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t03-delay-and-reorder-data)
-on x86_64 Linux with KVM. With one build job, the two nonce sizes
-run serially. Each live run starts fresh guests.
+on x86_64 Linux with KVM. The two nonce sizes run serially.
+Each live run starts fresh guests.
 
 ```sh
 out=$(nix build path:.#test-ilnp-delivery --max-jobs 1 --no-link --print-out-paths -L)
@@ -476,9 +486,10 @@ jq 'map_values(.observed.wire)' result-fast/fast.json
 
 Every [matrix entry](microvms/matrix.nix) builds independently. Nix can
 reuse successful labs when a sibling fails or just the report changes.
-Each live handover gets new guests. Use `--max-jobs 1` for reliable timing.
-Two independent jobs can request 12 GiB of guest RAM. One two-job run
-passed, but another hit an echo timeout during MOVE-004 on link 3
+Each live handover gets new guests. The build names include the kernel
+and any requested nonce size, for example `ilnp-kasan-c-handover-12`.
+Before the shared lock, two simultaneous labs could request 12 GiB of
+guest RAM. One such run hit an echo timeout during MOVE-004 on link 3
 ([F018](../docs/linux-ilnp-testing-implementation-status.md#findings-and-regressions)).
 Preserve the failed evidence before rerunning. Check the build log
 for cache hits when measuring wall time.
@@ -491,6 +502,41 @@ for the shared-session cases.
 run=$(mktemp -d)/retry
 nix run path:.#test-handover-vm -- --variant MOVE-008-go-4 --artifacts "$run"
 nix run path:.#ilnp-trace -- -dir "$run" -nonce 4 -delivery
+```
+
+### Fresh campaigns
+
+Use the [campaign launcher](microvms/campaign.py) to collect evidence
+for [T13](../docs/linux-ilnp-testing-implementation-plan.md#t13-acceptance-and-follow-up).
+Give it a new directory outside the checkout. It uses the host Nix CLI
+to build one snapshot of the flake and keeps all result links and logs
+under that directory.
+
+```sh
+run=$(mktemp -d)/campaign
+nix run path:.#test-ilnp-campaign -- "$run"
+jq -r '[.run_id, .target, .status] | @tsv' "$run/campaign.jsonl"
+```
+
+Each attempt creates a UUID and passes it to Nix as `ILNP_RUN_ID` with
+`--impure`. This refreshes the Go and Scapy test outputs and all live
+labs. Kernels and guest images remain cacheable. The launcher builds
+unit, contract, extended, debug, soak and finally L11 in that order.
+Extended reuses the current attempt's unit and contract results.
+Each target must have the expected number of distinct `result.json`
+files, all with the same `run_id`.
+
+The journal records the command before each build and the outcome
+afterwards. The first failed build or evidence check stops the campaign.
+Keep that directory and the failed build tree reported by `--keep-failed`.
+A retry requires a new directory and receives a new ID. Review the
+individual reports and replay the L11 captures before recording acceptance.
+
+To refresh just one suite for development, supply a unique ID explicitly.
+Reusing an ID allows cache hits. Ordinary pure builds ignore this variable.
+
+```sh
+ILNP_RUN_ID=$(cat /proc/sys/kernel/random/uuid) nix build --impure path:.#test-ilnp-fast --max-jobs 1 --keep-failed -L
 ```
 
 ### Extended tests
@@ -922,7 +968,7 @@ out=$(readlink -f result-debug)
 PATH="$out:$PATH" python3 -B nix/microvms/debug_report.py "$out" | cmp - "$out/debug.json"
 ```
 
-With one build job, the [debug target](microvms/debug.nix) starts one lab at a time.
+The [debug target](microvms/debug.nix) starts one lab at a time.
 The debug endpoints use serial consoles with the emulated PS/2
 controller disabled. Two boots with that device enabled reported a
 KCSAN race in the PS/2 driver before network setup. The stock router
@@ -1000,8 +1046,10 @@ Nix compiler builds a C client against the shipped glibc 2.24-ilnp-1.3
 startup objects and headers. Only the client probe loads that libc.
 Both guests use the reference kernel and the router stays on v7.4.
 
-The 2026-12-25 run failed in both experiments. The original client guest
-reported a kernel panic while awaiting its first preferred address on c0.
+The 2026-12-26 repeat confirmed that both historical endpoints answered
+commands over ttyS1 in each experiment. The router answered over virtio.
+As on 2026-12-25, the original client guest reported a kernel panic
+while awaiting its first preferred address on c0.
 Neither probe reached its first exchange. The available captures cover
 setup only, so there is no wire compatibility verdict. This experiment
 uses the shipped binaries and does not establish a source rebuild.

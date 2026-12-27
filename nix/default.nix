@@ -31,10 +31,25 @@ let
     enabled = true;
     kunit = true;
   };
+  live = import ./microvms/live.nix { inherit pkgs; };
+  # Pin the campaign inputs without retaining the checkout's build trees,
+  # Git history or previous output links in the launcher's closure.
+  campaignSource = lib.cleanSourceWith {
+    inherit src;
+    filter =
+      path: type:
+      let
+        rel = lib.removePrefix "${toString src}/" (toString path);
+      in
+      lib.hasInfix "/" rel
+      || !(
+        rel == "build" || lib.hasPrefix "result" rel || (type == "directory" && lib.hasPrefix "." rel)
+      );
+  };
   lab = endpoint: makeLab endpoint null;
   makeLab =
     endpoint: debug:
-    import ./microvms/handover.nix {
+    (import ./microvms/handover.nix {
       inherit pkgs;
       kernel = stock;
       development = {
@@ -44,14 +59,25 @@ let
         probe = import ./kernel/selftest.nix { inherit pkgs; };
       }
       // lib.optionalAttrs (endpoint != kunitKernel) { inherit disabled; };
+    })
+    // {
+      ilnpKernel =
+        if debug != null then
+          debug
+        else if endpoint == kunitKernel then
+          "kunit"
+        else
+          "enabled";
     };
 
   handover = lab enabled;
+  campaignGoCheck = args: (mkGoCheck args).overrideAttrs live.stamp;
   wire = import ./microvms/wire.nix {
-    inherit pkgs mkGoCheck;
+    inherit pkgs;
+    mkGoCheck = campaignGoCheck;
     kernel = kunitKernel;
     lab = lab kunitKernel;
-    scapy = checks.test-ilnpv6-scapy;
+    scapy = checks.test-ilnpv6-scapy.overrideAttrs live.stamp;
   };
   kvm =
     contract:
@@ -135,7 +161,8 @@ let
     test-ilnp-contract = kvm true;
     test-ilnp-wire = wire;
     test-ilnp-unit = import ./microvms/unit.nix {
-      inherit pkgs mkGoCheck wire;
+      inherit pkgs wire;
+      mkGoCheck = campaignGoCheck;
     };
     test-ilnp-locators = import ./microvms/locators.nix {
       inherit pkgs wire;
@@ -180,6 +207,13 @@ in
       handover-enabled = enabled;
       handover-disabled = disabled;
       handover-kunit = kunitKernel;
+      test-ilnp-campaign = pkgs.writeShellApplication {
+        name = "test-ilnp-campaign";
+        runtimeInputs = [ pkgs.python3 ];
+        text = ''
+          exec python3 -B ${campaignSource}/nix/microvms/campaign.py "$@"
+        '';
+      };
       test-ilnp-fast = import ./microvms/fast.nix {
         inherit
           pkgs
@@ -204,11 +238,11 @@ in
         inherit pkgs debugBuilds;
         trace = binaries.ilnp-trace;
       };
-      test-handover-kunit = lab kunitKernel;
-      test-handover-kasan = debugBuilds.kasan.runner;
-      test-handover-kcsan = debugBuilds.kcsan.runner;
+      test-handover-kunit = live.public (lab kunitKernel);
+      test-handover-kasan = live.public debugBuilds.kasan.runner;
+      test-handover-kcsan = live.public debugBuilds.kcsan.runner;
       handover-reference = import ./kernel/reference.nix { inherit pkgs; };
-      test-handover-vm = handover;
+      test-handover-vm = live.public handover;
       test-handover-kvm = kvm false;
     }
     # The baselines unpack Linux trees, which need a case-sensitive file
@@ -241,7 +275,7 @@ in
   inherit checks;
 
   apps =
-    lib.optionalAttrs kvmLab { test-handover-vm = mkApp handover; }
+    lib.optionalAttrs kvmLab { test-handover-vm = mkApp (live.public handover); }
     // lib.optionalAttrs isLinux { pdns-test-server = mkApp pdnsTestServer; }
     // {
       default = mkApp binaries.ilnp-lookup;

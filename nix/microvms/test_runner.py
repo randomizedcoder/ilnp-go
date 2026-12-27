@@ -98,6 +98,24 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(result["kunit"]["passed"]["client"], result["kunit"]["required"])
         self.assertEqual(result["observed"]["completed"], "stress")
 
+    def test_run_id(self):
+        for label, tag, verdict in [
+            ("default cache", "", "pass"),
+            ("new campaign", "attempt-1", "pass"),
+            ("failed startup", "attempt-2", "inconclusive"),
+        ]:
+            with self.subTest(description=label, expected=verdict), patch.dict(os.environ, ILNP_RUN_ID=tag):
+                if verdict == "pass":
+                    self.call.side_effect = ["client", True]
+                    runner.scenario(self.args, self.out, None)
+                else:
+                    self.call.side_effect = EOFError()
+                    with self.assertRaises(EOFError):
+                        runner.scenario(self.args, self.out, None)
+                saved = self.read()
+                self.assertEqual(saved["verdict"], verdict)
+                self.assertEqual(saved.get("run_id"), tag or None)
+
     def test_mismatch_retains_log(self):
         self.log.write_text(GOOD.replace("ilnp_test_wire", "unexpected_case"))
         with self.assertRaisesRegex(ValueError, "ilnp_test_wire"):

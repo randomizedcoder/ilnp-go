@@ -6,11 +6,11 @@
   trace,
 }:
 let
+  live = import ./live.nix { inherit pkgs; };
   # Preserve one monotonic timeline, including teardown between modes.
   campaign =
-    pkgs.runCommand "ilnp-soak-campaign"
+    live.run "ilnp-soak-campaign"
       {
-        requiredSystemFeatures = [ "kvm" ];
         nativeBuildInputs = [
           handover
           pkgs.python3

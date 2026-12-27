@@ -1021,10 +1021,14 @@ nix build path:.#test-handover-kvm --keep-failed --no-link --print-out-paths -L
 
 ## Target matrix
 
-Run each target with
-`nix build "path:.#$target" --out-link "result-$target" --max-jobs 1 --keep-failed -L`
-after assigning its name to `target`. Run one target at a time to avoid
-interference between labs. Retain the links through offline replay.
+For acceptance, use the [fresh campaign](../nix/README.md#fresh-campaigns)
+on a pinned candidate. Retain its run ID, journal, links and logs through
+offline replay. Start a new campaign for every retry and keep the failed
+attempt. L11 runs last.
+
+For development, assign a target name to `target` and run
+`nix build "path:.#$target" --out-link "result-$target" --max-jobs 1 --keep-failed -L`.
+This can reuse earlier successful labs.
 See the [unit](../nix/README.md#go-and-kernel-unit-tests),
 [extended](../nix/README.md#extended-tests) and
 [soak](../nix/README.md#endurance-and-seeded-handovers) instructions.

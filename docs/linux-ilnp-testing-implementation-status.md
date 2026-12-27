@@ -10,8 +10,10 @@ down from 35 minutes 9 seconds. All 16 [debug variants](#debug-kernel-evidence)
 passed in 6 minutes 19 seconds. The [fast subset](#development-test-timings)
 took about 90 seconds with prebuilt images.
 
-Use one build job for timing. A two-job repeat hit an echo timeout
-during MOVE-004 (F018). Acceptance on a single candidate remains open.
+Live tests now share a lock on each builder. An earlier two-job repeat
+hit an echo timeout during MOVE-004 (F018). Use the
+[fresh campaign launcher](../nix/README.md#fresh-campaigns) to collect
+new evidence. Acceptance on a single candidate remains open.
 
 The last eight
 [link condition runs](#link-condition-evidence) kept the original sockets
@@ -227,6 +229,7 @@ T07 and T10 passed their exit checks on D16. T06 passed on D21, T09 on D25 and T
 | D34 | D33 with [both guest modules in one directory](../nix/microvms/handover.nix) | Same as D20 | Same as D09 | Same toolchain as B01 | Development timing runs with prebuilt kernels |
 | D35 | D34 with a [virtio control port](../nix/microvms/runner.py) for modern guests | Same as D20 | Same as D09 | Same toolchain as B01 | Reference endpoints keep ttyS1 |
 | D36 | D35 with the emulated PS/2 controller removed from debug endpoints | Same as D20 | Same as D09 | Same toolchain as B01 | Non-debug guests retain their usual device lists |
+| D37 | `b5202a7` plus the PR 36 review changes | Same as D20 | Same as D09 | Same toolchain as B01 | Per-builder lock, distinct lab names, run IDs and a bounded wait for virtio ports |
 
 The ordered patch hashes for B01 through D02 (first nine entries of the
 [current manifest](../upstream/patches/linux/SHA256SUMS)) have
@@ -276,9 +279,9 @@ with L11 on the same revisions.
 |---|---|---|---|
 | `test-ilnp-unit` | All selected Go rows and TAP names pass with no skips | Pass on development build | W04, X07 |
 | `test-ilnp-contract` | Expected errors, negotiated state and ordinary reachability agree | Pass on development build | S13, X07 |
-| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K11, K12 |
+| `test-handover-kvm` | Nine checks and independent replay of all strict traces | Pass on development build | K11, K12, K13 |
 | `test-ilnp-extended` | Every required flow and scheduled event accounted for, clean teardown | Pass on development build | X01, X07 |
-| `test-ilnp-soak` | 100 continuous moves, 32 schedules, 100 clean cycles within four hours | Pass on development build | E08, E11 |
+| `test-ilnp-soak` | 100 continuous moves, 32 schedules, 100 clean cycles within four hours | Pass on development build | E08, E11, E14 |
 | `test-ilnp-debug` | All required KUnit, stress, C handover and SOAK-004 cases pass without diagnostics | Pass on development build | E06, E13 |
 
 ## Findings and regressions
@@ -434,6 +437,11 @@ Record actual results per layer in the linked artifact.
 | X06 · 2026-12-26 | D35 | T12 | Isolated retry of X05 | Rebuilt one lab and two reports in 77.795 s. All 286 variants passed and replay matched | F018 remains open |
 | H28 · 2026-12-26 | D36 | T12 | Serial fast run and replay | Five fresh runs in 95.798 s. Replay took 0.29 s and rejected nine damaged copies | [Development test timings](#development-test-timings) |
 | X07 · 2026-12-26 | D36 | T12 | Serial extended run after H28 | All 286 variants passed in 1124.747 s. Replayed 78 runs and rejected 14 modified copies | [Extended target evidence](#extended-target-evidence) |
+| H29 · 2026-12-26 | D37 | T12 | Runner tests and Nix graph comparison | 120 runner tests passed. Two new run IDs each refreshed all 95 live builds while retaining the six kernels | [Review checks](#review-checks) |
+| R01 · 2026-12-26 | D37 | Reference | Legacy ping and TCP | Both ttyS1 channels worked. The original guest panicked before its first preferred address in both attempts | [Reference experiment](../nix/README.md#reference-experiment) |
+| E14 · 2026-12-26 | D37 | T12 | Fresh soak and offline replay | All 34 cases passed in 1299.274 s. Verified all 62 manifest entries and 894 per-run hashes | [Review checks](#review-checks) |
+| K13 · 2026-12-26 | D37 | L11 | Fresh regression and independent replay | All nine checks passed. Five strict traces and both ordinary control paths matched | [Review checks](#review-checks) |
+| H30 · 2026-12-26 | D37 | T12 | Fast with two Nix jobs alongside E14 and K13 | Five handovers passed. All 46 transcript intervals were disjoint | [Review checks](#review-checks) |
 
 K02 output is `/nix/store/vj4mav02pya1k4a311bgcwccxcrpm2bf-ilnp-handover-kvm`.
 The kernel and config hashes matched B01. The same manifest procedure
@@ -1032,6 +1040,46 @@ UDP markers agreed on both the access and fixed segments.
 |---|---|
 | Output | `/nix/store/ljz50w3blhcpmkxiqp05acdbqngz6mq6-ilnp-handover-kvm` |
 | Sorted 35-capture manifest | `ea5479135b1c10b811d81f9985457ff22c1b6a55951bed2181bc915459976346` |
+
+### Review checks
+
+D37 used `review36-20261226T231701Z` for focused development checks.
+The [launcher tests](../nix/microvms/test_campaign.py) cover a failed
+build, a second attempt, duplicate links and stale or missing run IDs.
+Comparing the default build graph with two distinct IDs showed 95
+unique live names per graph. Each ID changed all 95 live derivations
+while preserving the six kernel builds. The five fast derivations are
+shared with extended within each graph. The 77 extended derivations
+produce 78 results because cancellation tests two interruptions.
+
+The historical ping and TCP attempts each recorded four successful
+client commands or greetings and seven server responses over ttyS1.
+The router answered over virtio. In both attempts the Linux 4.9.52
+client panicked after bringing up c0. No compatibility verdict is available.
+
+E14 completed 228 moves, 3,702 marked echoes, 456 update exchanges and
+100 namespace cycles. The largest echo gap was 1.305208 s. The original
+output is `/nix/store/2982hiyp48cl0b9c1gh8zfrdxmppgswj-ilnp-soak-kvm`.
+Its `variants.json` SHA-256 is
+`b9abaa1ab62cc9ac5e30d0b1c04aae686c87d6a54447ae46f6dac0d3e19cc4fe`.
+
+K13 ran all nine L11 checks while other builds were queued. The five
+strict traces matched their saved results. Stock IPv6 lost its original
+stream on the cut and a new probe worked on each link. All TCP and UDP
+controls passed. The 35-capture manifest for
+`/nix/store/ykm1rxwxqk08a0x9f6kh611d3nznrfzc-ilnp-handover-kvm`
+has SHA-256 `3102ff965f5647d8e930a7508cc351b0be57a0a37d4a3c01ce09b02fb792f95b`.
+
+H30 requested two Nix jobs during E14. Both waited until the soak
+finished. Two fast handovers ran, then all seven K13 scenarios, then
+the other three fast handovers. The 46 guest transcript intervals had
+no overlap. The smallest gap between intervals was 2.205 s. The shared
+lock limits contention while the cause of F018 remains open.
+
+All five fast replays matched, covering six flows, 225 markers and 22
+update exchanges. The `fast.json` SHA-256 for
+`/nix/store/b3vv5f48zc2qp9jn1vql77crrmic8gsl-ilnp-fast` is
+`488301bf004848f461762c963089867311fa912db3c71583ccc57d112c2bd152`.
 
 ### Extended target evidence
 
@@ -1650,6 +1698,7 @@ Acceptance on a single candidate remains open.
 | 2026-12-26 | T12 | Added the fast subset, reused individual runs and separated probe output from the console. Kept the client address checks and echo limits | H22–H25, X02, X03, F015 |
 | 2026-12-26 | T12 | Moved modern guest commands to virtio and removed the PS/2 device from debug endpoints. Verified debug, endurance and L11 | H26, H27, E10–E13, K12, F016, F017 |
 | 2026-12-26 | T12 | Reused the five fast results, retried one failed parallel run in isolation and timed the full serial suite | X04–X07, H28, F018 |
+| 2026-12-26 | T12 | Serialized live labs, added fresh campaigns and waited for virtio registration. Rechecked the historical command path, soak, L11 and fast targets | H29, R01, E14, K13, H30 |
 
 ## Task and variant registers
 

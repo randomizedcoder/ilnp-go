@@ -159,6 +159,8 @@ def check_kunit(log, version=KUNIT_VERSION):
 
 def save_result(out, result):
     """Publish a complete snapshot, including hashes of closed artifacts."""
+    if run_id := os.getenv("ILNP_RUN_ID"):
+        result["run_id"] = run_id
     path = out / "result.json"
     tmp = out / "result.tmp"
     result["artifacts"] = {}

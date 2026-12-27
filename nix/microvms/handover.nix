@@ -4,6 +4,14 @@
   development ? null,
 }:
 let
+  # Python resolves /tcp_guest.py through its symlink before importing stress.
+  guestScripts = pkgs.lib.fileset.toSource {
+    root = ./.;
+    fileset = pkgs.lib.fileset.unions [
+      ./stress.py
+      ./tcp_guest.py
+    ];
+  };
   scripts = pkgs.lib.fileset.toSource {
     root = ./.;
     fileset = pkgs.lib.fileset.unions [
@@ -11,13 +19,12 @@ let
       ./conditions.py
       ./cycles.py
       ./delivery.py
+      ./probe_log.py
       ./recovery.py
       ./path_matrix.py
       ./routed_mtu.py
       ./soak.py
-      ./stress.py
       ./tcp_matrix.py
-      ./tcp_guest.py
     ];
   };
   knotConfig = pkgs.replaceVars ../scripts/knot.conf.in {
@@ -62,8 +69,8 @@ let
           ]
         )
         ''
-          ln -s ${scripts}/stress.py /stress.py
-          ln -s ${scripts}/tcp_guest.py /tcp_guest.py
+          ln -s ${guestScripts}/stress.py /stress.py
+          ln -s ${guestScripts}/tcp_guest.py /tcp_guest.py
           ln -s ${development.probe} /ilnp_tcp
           ln -s ${pkgs.lib.getExe development.binaries.ilnp-probe} /ilnp-probe
           ${pkgs.lib.optionalString (role == "client") ''
@@ -79,6 +86,9 @@ let
     role:
     pkgs.makeInitrd {
       name = "handover-${role}";
+      # These images are unpacked on every boot. Keep gzip for Linux 4.x.
+      compressor = if pkgs.lib.hasPrefix "reference-" role then "gzip" else "zstd";
+      compressorArgs = [ "-1" ];
       contents = [
         {
           object = init role;

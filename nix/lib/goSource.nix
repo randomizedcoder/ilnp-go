@@ -1,7 +1,7 @@
 # nix/lib/goSource.nix
 #
 # The repository without the files no Go build or test reads: Markdown and
-# Nix outside testdata/, docs/, upstream/, the flake lock, build/ and result
+# Nix outside testdata/, nix/, docs/, upstream/, the flake lock, build/ and result
 # links. Derivations built from it stay cached across docs- or Nix-only
 # changes.
 { lib, src }:
@@ -10,6 +10,7 @@ let
   topLevel = [
     "flake.lock"
     "docs"
+    "nix"
     "upstream"
     "build"
     ".git"

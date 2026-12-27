@@ -5,20 +5,23 @@
   lab,
   handover,
 }:
+let
+  normal = import ./matrix.nix { inherit pkgs handover; };
+  kunit = import ./matrix.nix {
+    inherit pkgs;
+    handover = lab;
+  };
+in
 pkgs.runCommand "ilnp-sessions-kvm"
   {
-    requiredSystemFeatures = [ "kvm" ];
-    nativeBuildInputs = [
-      lab
-      pkgs.python3
-    ];
+    nativeBuildInputs = [ pkgs.python3 ];
   }
   ''
     mkdir "$out"
     ln -s ${wire}/{handover,plan.md,kernel.config,kernel.sha256,commits,SHA256SUMS} "$out/"
-    test-handover-vm --mode cancel --artifacts "$out/cancel"
-    test-handover-vm --mode c-route --nonce 4 --artifacts "$out/route"
-    test-handover-vm --mode stress --artifacts "$out/stress-kunit"
-    ${handover}/bin/test-handover-vm --mode stress --artifacts "$out/stress-enabled"
+    cp -r ${kunit.mode "cancel" null} "$out/cancel"
+    cp -r ${kunit.mode "c-route" "4"} "$out/route"
+    cp -r ${kunit.mode "stress" null} "$out/stress-kunit"
+    cp -r ${normal.mode "stress" null} "$out/stress-enabled"
     python3 -B ${./.}/sessions.py "$out"
   ''

@@ -1,4 +1,4 @@
-"""Guest PID 1. Commands arrive over ttyS1, diagnostics go to ttyS0."""
+"""Guest PID 1. Separate console, command and probe channels."""
 import errno
 import json
 import os
@@ -13,9 +13,26 @@ import tty
 from contextlib import contextmanager
 from pathlib import Path
 
+
+def open_port(path, flags):
+    # devtmpfs may still be registering the virtio ports when PID 1 starts.
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            return os.open(path, flags)
+        except FileNotFoundError as error:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"waiting for {path}") from error
+            time.sleep(min(0.01, remaining))
+
+
 role = sys.argv[1]
-control = os.open("/dev/ttyS1", os.O_RDWR | os.O_NOCTTY)
-tty.setraw(control)
+if Path("/reference").exists():
+    control = os.open("/dev/ttyS1", os.O_RDWR | os.O_NOCTTY)
+    tty.setraw(control)
+else:
+    control = open_port("/dev/vport0p2", os.O_RDWR)
 streams = {}
 console_lock = threading.Lock()
 
@@ -25,12 +42,13 @@ def diagnostic(line):
         sys.stdout.write(line)
 
 
-def forward_records(pipe):
+def forward_records(pipe, output):
     # libc may split a query across writes. Reassemble it on the probe's
-    # private pipe before sharing ttyS0 with other probes and commands.
+    # private pipe before sharing the virtio port with other probes.
     with pipe:
         for line in pipe:
-            diagnostic(line)
+            with console_lock:
+                output.write(line)
 
 
 def run(*args):
@@ -113,8 +131,7 @@ def children():
 
 def command(op, *args):
     if op == "kernel-log":
-        # ttyS0 also carries probe output. Read whole records from the
-        # ring buffer, including messages below the console log level.
+        # Include whole ring buffer records below the console log level.
         marker = f"ILNP end of test {role}"
         Path("/dev/kmsg").write_text(marker + "\n")
         messages = []
@@ -158,11 +175,19 @@ def command(op, *args):
         for knob in ("tcp_syncookies", "tcp_fastopen"):
             Path("/proc/sys/net/ipv4", knob).write_text("0")
         flags = ["-ilnpnet"] if op == "ilnpnet" else []
+        if "probe_log" not in streams:
+            fd = open_port("/dev/vport0p1", os.O_WRONLY)
+            streams["probe_log"] = os.fdopen(fd, "w", buffering=1)
+        # Go emits one write per record. Use the port directly so a probe
+        # cannot acknowledge markers while its queries queue behind other
+        # streams. Only libc needs a pipe to reassemble split records.
+        output = subprocess.PIPE if probe == "/ilnp_tcp" else streams["probe_log"]
         streams[port] = subprocess.Popen(
             [probe, *flags, role, dest, size, str(port)], stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE if probe == "/ilnp_tcp" else None, text=True)
+            stdout=subprocess.PIPE, stderr=output, text=True)
         if streams[port].stderr is not None:
-            threading.Thread(target=forward_records, args=(streams[port].stderr,), daemon=True).start()
+            threading.Thread(target=forward_records, args=(streams[port].stderr, streams["probe_log"]),
+                             daemon=True).start()
         return streams[port].stdout.readline().strip()
     elif op == "marker":
         probe = streams[args[1]]
@@ -198,6 +223,11 @@ def command(op, *args):
                     if p.read_text().strip() == mac]
             ip("link", "set", dev, "name", name)
             run("ethtool", "-K", name, "gro", "off", "gso", "off", "tso", "off", "tx", "off")
+            # Like the router's static global addresses, its fixed MAC-derived
+            # link-local addresses are unique on these private links. Make them
+            # usable immediately so radvd can answer the first solicitation.
+            if role == "router" and name in ("r0", "r1", "r2", "r3"):
+                Path("/proc/sys/net/ipv6/conf", name, "dad_transmits").write_text("0")
             if Path("/reference").exists():
                 Path(f"/proc/sys/net/ipv6/conf/{name}/use_tempaddr").write_text("0")
                 run("ethtool", "-K", name, "rx", "off", "sg", "off")

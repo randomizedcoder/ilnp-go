@@ -302,7 +302,7 @@ Keep the layer names and IDs in sync with the Go subtests and KTAP rows.
 **Exit check** — Run the C cases inside enabled endpoints, disabled rejection on both endpoints and plain IPv6 on stock. Verify errno before any cleanup call.
 
 ```sh
-nix build path:.#test-ilnp-contract --no-link --print-out-paths -L
+nix build path:.#test-ilnp-contract --max-jobs 1 --no-link --print-out-paths -L
 ```
 
 The [contract check](../nix/README.md#socket-contract-tests) runs 28 native
@@ -366,7 +366,7 @@ in the routed lab. The stock IPv6 control is an additional prerequisite.
 **Exit check** — Run the clock matrix under KUnit and compare the C handover and timeout traces. Verify five offers on timeout without relying on exact scheduler timing.
 
 ```sh
-nix build path:.#test-ilnp-locators --no-link --print-out-paths -L
+nix build path:.#test-ilnp-locators --max-jobs 1 --no-link --print-out-paths -L
 ```
 
 The [T04 check](../nix/README.md#locator-and-time-tests) requires every KUnit
@@ -489,7 +489,7 @@ poll at the deadline schedules the next attempt one second later.
 **Exit check** — Reconcile counts and reference lifetimes after each row. Confirm the surviving namespace keeps its own payload and that interrupted setup removes every owned resource.
 
 ```sh
-nix build path:.#test-ilnp-sessions --no-link --print-out-paths -L
+nix build path:.#test-ilnp-sessions --max-jobs 1 --no-link --print-out-paths -L
 nix run path:.#test-handover-vm -- --mode stress
 nix run path:.#test-handover-kunit -- --mode stress
 ```
@@ -563,7 +563,7 @@ QEMU exits. Require an interrupted result at the selected stage.
 **Exit check** — Require exact application data and original cookies on continuing flows. Verify the negotiated options before comparing MSS. Inspect FIN and reset only on the declared closing flow.
 
 ```sh
-nix build path:.#test-ilnp-tcp --no-link --print-out-paths
+nix build path:.#test-ilnp-tcp --max-jobs 1 --no-link --print-out-paths
 nix run path:.#test-handover-vm -- --mode tcp
 nix run path:.#test-handover-vm -- --mode mtu
 nix run path:.#test-handover-vm -- --mode streams
@@ -712,7 +712,7 @@ from the mobility and reordering cases in T06 and T09.
 **Exit check** — Verify declared paths in order, complete replacement sets, distinct marker counts and original sockets for both nonce sizes. Replay each run offline.
 
 ```sh
-nix build path:.#test-ilnp-paths --no-link --print-out-paths -L
+nix build path:.#test-ilnp-paths --max-jobs 1 --no-link --print-out-paths -L
 ```
 
 ### T08-T01 Forward, reverse and reuse
@@ -753,7 +753,7 @@ nix build path:.#test-ilnp-paths --no-link --print-out-paths -L
 
 ```sh
 go test -count=1 ./internal/ilnpwire ./cmd/ilnp-trace
-nix build path:.#test-ilnp-delivery --no-link --print-out-paths -L
+nix build path:.#test-ilnp-delivery --max-jobs 1 --no-link --print-out-paths -L
 ```
 
 The [delivery check](../nix/README.md#queued-delivery) covers calibration
@@ -982,6 +982,12 @@ wrong builds, late diagnostics and incomplete tables.
 - [ ] **T12-T01** Package the runners. Expose explicit build targets for the same runner used manually. Keep long and privileged workloads opt-in. Export the ordered Linux patches and verify builds from the pinned source.
 - [ ] **T12-T02** Check artifacts and replay. Write manifests, normalized results, per-variant logs, hashes and timing. Replay a saved short and long case. Preserve diagnostics on failure using the manual runner or --keep-failed.
 
+For development, use the [fast target](../nix/README.md#fast-handovers)
+to check two four-link traversals, retry, tentative address handling and
+shared streams. Keep the six acceptance targets below. Reuse identical
+Nix scenario outputs across the fast and extended suites. Keep all 34
+soak cases on one clock and compare live time separately from replay.
+
 **Exit check** — All six target commands below produce evidence for the selected revisions. Check nonzero exit on a missing required case. Ordinary flake checks must still run without KVM.
 
 ```sh
@@ -1015,11 +1021,18 @@ nix build path:.#test-handover-kvm --keep-failed --no-link --print-out-paths -L
 
 ## Target matrix
 
-Run each target with `nix build "path:.#$target" --no-link --print-out-paths --keep-failed -L`
-after assigning its name to `target`. The [unit](../nix/README.md#go-and-kernel-unit-tests),
-handover, socket contract and debug targets are available.
-T12 packages the remaining suites. Keep Go-only tests available with
-`go test ./...` independently of guest support.
+For acceptance, use the [fresh campaign](../nix/README.md#fresh-campaigns)
+on a pinned candidate. Retain its run ID, journal, links and logs through
+offline replay. Start a new campaign for every retry and keep the failed
+attempt. L11 runs last.
+
+For development, assign a target name to `target` and run
+`nix build "path:.#$target" --out-link "result-$target" --max-jobs 1 --keep-failed -L`.
+This can reuse earlier successful labs.
+See the [unit](../nix/README.md#go-and-kernel-unit-tests),
+[extended](../nix/README.md#extended-tests) and
+[soak](../nix/README.md#endurance-and-seeded-handovers) instructions.
+Keep Go-only tests available with `go test ./...` independently of guest support.
 
 | Target | Workload | Acceptance |
 |---|---|---|

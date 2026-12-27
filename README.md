@@ -221,6 +221,34 @@ lists the inputs and expected outcomes for each variant. Follow the
 [testing progress tracker](docs/linux-ilnp-testing-implementation-status.md)
 for implementation, run results and findings.
 
+For a quick development check on x86_64 Linux with KVM, run the
+[five fast handovers](nix/README.md#fast-handovers). The Go and C probes
+cross four links, retry a lost reply, wait for an address to become usable
+and move two streams together. With prebuilt guest images the five runs
+took [91 to 96 seconds](docs/linux-ilnp-testing-implementation-status.md#development-test-timings)
+on the development host. The second command rechecked the evidence offline
+in under a second.
+Nix can reuse each successful run when building the extended suite.
+
+```sh
+nix build path:.#test-ilnp-fast --out-link result-fast --max-jobs 1 --keep-failed -L
+result-fast/replay result-fast | cmp - result-fast/fast.json
+```
+
+Run the [extended tests](nix/README.md#extended-tests) to check all
+286 required variants on x86_64 Linux with KVM. The combined report
+connects each test ID to its Go, KUnit, C, namespace or KVM evidence.
+Run the [soak tests](nix/README.md#endurance-and-seeded-handovers)
+separately for the 34 endurance cases. The lab runs one live test per
+builder at a time. For a [fresh campaign](nix/README.md#fresh-campaigns)
+with a new run ID, use `nix run path:.#test-ilnp-campaign -- /tmp/ilnp-run-1`
+and choose a new directory for each attempt.
+
+```sh
+nix build path:.#test-ilnp-extended --out-link result-extended --max-jobs 1 --keep-failed -L
+nix build path:.#test-ilnp-soak --out-link result-soak --max-jobs 1 --keep-failed -L
+```
+
 Run `nix build path:.#test-ilnp-unit --out-link result-unit` on
 x86_64 Linux with KVM to check the [Go and kernel tables](nix/README.md#go-and-kernel-unit-tests).
 The report matches 77 Go results to the plan and checks all 125 named
@@ -232,21 +260,21 @@ They check nonce lengths, Locator Update encoding and rejection, checksums,
 and whether changing a locator preserves the TCP socket. The output includes
 each variant’s description, expected result and evidence from every required layer.
 
-Run `nix build path:.#test-ilnp-contract --no-link --print-out-paths`
+Run `nix build path:.#test-ilnp-contract --max-jobs 1 --no-link --print-out-paths`
 for the [31 socket contract tests](nix/README.md#socket-contract-tests).
 They check opt-in errors and retries, query lengths with different nonce
 sizes at each end, and both sockets across a live move. Ordinary IPv6
 echoes check reachability before and after a strict connection attempt
 to a plain listener.
 
-Run `nix build path:.#test-ilnp-locators --no-link --print-out-paths`
+Run `nix build path:.#test-ilnp-locators --max-jobs 1 --no-link --print-out-paths`
 for the [73 locator and timing tests](nix/README.md#locator-and-time-tests).
 They check which addresses qualify, when an ACK can change the path,
 and how the kernel handles deadlines across clock wrap. Two C runs
 check that the original socket works after a move and after five
 unanswered offers on the original link.
 
-Run `nix build path:.#test-ilnp-sessions --no-link --print-out-paths`
+Run `nix build path:.#test-ilnp-sessions --max-jobs 1 --no-link --print-out-paths`
 for the [22 session and isolation tests](nix/README.md#session-and-isolation-tests).
 They fill and drain the session cache, check concurrent path updates
 and reuse identical TCP tuples in separate namespaces. A live test
@@ -254,7 +282,7 @@ makes link 1 unreachable, verifies traffic stays on link 0, then
 restores the route and checks that the original connection moves.
 Two more runs interrupt the lab and check for leftover resources.
 
-Run `nix build path:.#test-ilnp-tcp --no-link --print-out-paths`
+Run `nix build path:.#test-ilnp-tcp --max-jobs 1 --no-link --print-out-paths`
 for the [36 TCP, MTU and shared-session tests](nix/README.md#tcp-and-mtu-tests).
 They check exact byte delivery through retransmission and a stalled
 receiver, distinguish orderly close from reset, and measure packet
@@ -272,7 +300,7 @@ exercise `ilnpnet.Dialer`, `ListenConfig` and `ConnInfo` during a handover.
 A separate run keeps a plain TCP stream on the fixed segment while the
 strict stream migrates three times.
 
-Run `nix build path:.#test-ilnp-paths --no-link --print-out-paths`
+Run `nix build path:.#test-ilnp-paths --max-jobs 1 --no-link --print-out-paths`
 for all 16 [single-stream schedules](nix/README.md#scheduled-handovers).
 The overlap test adds three links before it removes any, checks the
 complete locator set after each change and requires 70 marked echoes
@@ -288,7 +316,7 @@ captures and checks both endpoints' socket identities. The
 [16 verified runs](docs/linux-ilnp-testing-implementation-status.md#overlap-and-stationary-evidence)
 completed 44 moves and 720 marked echoes.
 
-Run `nix build path:.#test-ilnp-delivery --no-link --print-out-paths`
+Run `nix build path:.#test-ilnp-delivery --max-jobs 1 --no-link --print-out-paths`
 to check [recovery and packet ordering](nix/README.md#queued-delivery).
 The [locator recovery cases](docs/linux-ilnp-testing-implementation-status.md#locator-recovery-evidence)
 hold a reply until link 1 disappears, lose the first reply, or suppress
@@ -323,7 +351,7 @@ namespaces and test processes.
 The [debug kernel tests](nix/README.md#debug-kernel-regressions) repeat
 locator recovery, interface reuse and resets on separate KASAN and KCSAN
 builds with lockdep. Both nonce sizes use a C handover as a control.
-Run `nix build path:.#test-ilnp-debug --out-link result-debug` to keep
+Run `nix build path:.#test-ilnp-debug --max-jobs 1 --out-link result-debug` to keep
 the captures, kernel logs and per-case results for replay.
 
 The [two-flow scenario](nix/microvms/scenarios/two.json) moves both Go

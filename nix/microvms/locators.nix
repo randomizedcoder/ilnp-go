@@ -4,17 +4,22 @@
   wire,
   lab,
 }:
+let
+  inherit
+    (import ./matrix.nix {
+      inherit pkgs;
+      handover = lab;
+    })
+    mode
+    ;
+in
 pkgs.runCommand "ilnp-locators-kvm"
   {
-    requiredSystemFeatures = [ "kvm" ];
-    nativeBuildInputs = [
-      lab
-      pkgs.python3
-    ];
+    nativeBuildInputs = [ pkgs.python3 ];
   }
   ''
     mkdir "$out"
     ln -s ${wire}/{handover,plan.md,kernel.config,kernel.sha256,commits,SHA256SUMS} "$out/"
-    test-handover-vm --mode c-timeout --nonce 4 --artifacts "$out/timeout"
+    cp -r ${mode "c-timeout" "4"} "$out/timeout"
     python3 -B ${./.}/locators.py "$out"
   ''

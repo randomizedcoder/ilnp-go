@@ -9,15 +9,19 @@
 #   checks.test-go-unit-<target>   the unit tests under qemu-user (Linux
 #                                  hosts, targets with an emulator)
 #
+# Returns { packages, checks }.
+#
 {
   pkgs,
   lib,
+  host,
+  versions,
   mkGoCheck,
-  vendoredSource,
+  goModules,
 }:
 
 let
-  versions = import ./versions.nix { inherit pkgs; };
+  inherit (goModules) vendoredSource;
   targets = import ./cross-targets.nix;
   emulated = lib.filterAttrs (_: target: target.emulator != null) targets;
 
@@ -83,5 +87,5 @@ in
   packages = forTargets targets "ilnp-go" package;
   checks =
     forTargets targets "cross-vet" vet
-    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (forTargets emulated "test-go-unit" unit);
+    // lib.optionalAttrs host.isLinux (forTargets emulated "test-go-unit" unit);
 }

@@ -1,7 +1,8 @@
 # nix/versions.nix
 #
 # Pinned tool versions. Single source of truth — every other module reads
-# from here, so a change propagates to the dev shell, checks and apps.
+# from here, so a change propagates to the dev shell, checks and apps. A file
+# that needs one names `versions` in its argument list.
 #
 { pkgs }:
 

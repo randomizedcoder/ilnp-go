@@ -4,11 +4,7 @@
 # in the foreground, serving rfc6742.test. as it was when the flake was
 # evaluated. LISTEN overrides the address (ADDR:PORT). Extra
 # arguments go to pdns_server, e.g. --ilnp-additional-processing=no.
-{
-  pkgs,
-  pdnsPatched,
-  namedConf,
-}:
+{ pkgs, upstream }:
 
 pkgs.writeShellApplication {
   name = "pdns-test-server";
@@ -18,9 +14,9 @@ pkgs.writeShellApplication {
     rundir=$(mktemp -d)
     trap 'rm -rf "$rundir"' EXIT
     echo "pdns-test-server: rfc6742.test. on $listen (Ctrl-C to stop)"
-    ${pdnsPatched}/bin/pdns_server --no-config --daemon=no --guardian=no \
+    ${upstream.pdnsPatched}/bin/pdns_server --no-config --daemon=no --guardian=no \
       --disable-syslog --loglevel=4 --socket-dir="$rundir" \
       --local-address="''${listen%:*}" --local-port="''${listen##*:}" \
-      --launch=bind --bind-config=${namedConf} "$@" || true
+      --launch=bind --bind-config=${upstream.pdnsNamedConf} "$@" || true
   '';
 }

@@ -5,14 +5,17 @@
 #   script  `fuzz-all` on PATH (dev shell, `nix run path:.#fuzz-all`), run from a
 #           checkout so crashers land in testdata/fuzz/.
 #   check   the same in the sandbox at a short budget per target.
+#
+# Returns { script, packages, apps, checks }.
 {
   pkgs,
+  lib,
+  versions,
   mkGoCheck,
   checkFuzztime ? "5s",
 }:
 
 let
-  versions = import ./versions.nix { inherit pkgs; };
   script = pkgs.writeShellApplication {
     name = "fuzz-all";
     runtimeInputs = [
@@ -20,13 +23,15 @@ let
       pkgs.coreutils
       pkgs.gnugrep
     ];
-    text = pkgs.lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ./scripts/fuzz-all.bash);
+    text = lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ./scripts/fuzz-all.bash);
   };
 in
 {
   inherit script;
-  check = mkGoCheck {
+  packages.fuzz-all = script;
+  apps.fuzz-all = script;
+  checks.test-fuzz-smoke = mkGoCheck {
     name = "test-fuzz-smoke";
-    script = "FUZZTIME=${checkFuzztime} ${pkgs.lib.getExe script}";
+    script = "FUZZTIME=${checkFuzztime} ${lib.getExe script}";
   };
 }

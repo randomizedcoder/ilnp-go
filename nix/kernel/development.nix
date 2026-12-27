@@ -1,3 +1,5 @@
+# nix/kernel/development.nix
+#
 # Local development only. Validate a temporary Linux export and selftest
 # before the reviewed patch series is available in this repository.
 {
@@ -8,15 +10,14 @@
 }:
 let
   build = import ./ilnp.nix;
-  binaries = import ../binaries.nix {
-    inherit pkgs;
-    inherit (pkgs) lib;
-    src = import ../lib/goSource.nix {
-      inherit (pkgs) lib;
+  inherit
+    (import ../. {
+      inherit pkgs;
       src = ../..;
-    };
-    inherit (import ../versions.nix { inherit pkgs; }) goVendorHash;
-  };
+    })
+    scope
+    ;
+  binaries = scope.binaries.packages;
   candidate =
     if kernel != null then
       kernel

@@ -3,11 +3,8 @@
 # `nix run path:.#dns-test-server`: knotd serving testdata/zones/ilnp.test.zone
 # in the foreground. Run from the repo root so edits to the zone apply on
 # restart. LISTEN overrides the address (knot syntax, ADDR@PORT).
-{ pkgs }:
+{ pkgs, versions }:
 
-let
-  versions = import ../versions.nix { inherit pkgs; };
-in
 pkgs.writeShellApplication {
   name = "dns-test-server";
   runtimeInputs = [

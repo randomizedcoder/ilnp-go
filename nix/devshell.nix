@@ -4,13 +4,69 @@
 # writeShellApplication packages, not shellHook functions, so they are
 # shellcheck'd and reachable via `nix run` too.
 #
+# Returns the shell. Add a tool to `devTools`; pin it in versions.nix first
+# when a check uses it too.
+#
 {
   pkgs,
-  extraPackages ? [ ],
+  lib,
+  host,
+  versions,
+  binaries,
+  fuzzAll,
+  tools,
 }:
 
 let
-  packages = import ./packages.nix { inherit pkgs; };
+  # Needed to build and test.
+  nativeBuildInputs = [
+    versions.go
+    pkgs.git
+    pkgs.cacert
+  ];
+
+  # Developer shell only.
+  devTools = with pkgs; [
+    # Go
+    gopls
+    gotools
+    delve
+    go-tools # staticcheck
+    versions.golangci-lint
+    versions.govulncheck
+
+    # DNS
+    versions.knot # knotd, kzonecheck, kdig
+    versions.dnsutils # dig
+
+    # Packet inspection (Phase D: verify real ILNP signalling)
+    tcpdump
+    wireshark-cli
+
+    # Plumbing
+    jq
+    curl
+
+    # Python (the lab runner and report scripts)
+    versions.pythonTypes # python3 with mypy and scapy
+    versions.ruff
+
+    # Nix
+    versions.nixfmt
+    versions.deadnix
+    versions.statix
+  ];
+
+  # ip(8): the ILNP kernel work is Linux only, and so is iproute2.
+  linuxTools = lib.optionals host.isLinux [ pkgs.iproute2 ];
+
+  # This repository's own commands.
+  ownTools = [
+    binaries.packages.ilnp-lookup
+    fuzzAll.script
+    tools.packages.dns-test-server
+    tools.packages.upstream-checkout
+  ];
 
   ilnpHelp = pkgs.writeShellApplication {
     name = "ilnp-help";
@@ -51,7 +107,7 @@ let
 in
 pkgs.mkShell {
   name = "ilnp-go-dev";
-  packages = packages.allDevPackages ++ extraPackages ++ [ ilnpHelp ];
+  packages = nativeBuildInputs ++ devTools ++ linuxTools ++ ownTools ++ [ ilnpHelp ];
   shellHook = ''
     ilnp-help
   '';

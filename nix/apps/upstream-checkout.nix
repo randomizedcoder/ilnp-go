@@ -2,7 +2,7 @@
 #
 # `nix run path:.#upstream-checkout`: go and x/net at upstream/pins.json in
 # ./build, with upstream/patches applied. See upstream/README.md.
-{ pkgs }:
+{ pkgs, lib }:
 
 pkgs.writeShellApplication {
   name = "upstream-checkout";
@@ -11,7 +11,7 @@ pkgs.writeShellApplication {
     pkgs.jq
     pkgs.coreutils
   ];
-  text = pkgs.lib.removePrefix "#!/usr/bin/env bash\n" (
+  text = lib.removePrefix "#!/usr/bin/env bash\n" (
     builtins.readFile ../scripts/upstream-checkout.bash
   );
 }

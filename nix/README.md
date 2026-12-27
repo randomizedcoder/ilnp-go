@@ -1,11 +1,113 @@
 # Nix
 
-`flake.nix` is a thin orchestrator; `nix/default.nix` wires the modules
-below. Modelled on xtcp2's layout.
+`flake.nix` lists the systems. `nix/default.nix` builds every output for
+one system from the files below.
+
+- To build or run something, go to [Targets](#targets) and [Checks](#checks).
+- To change the Nix code, read [How the Nix code fits together](#how-the-nix-code-fits-together).
+- The handover lab's manual starts at [Linux handover lab](#linux-handover-lab).
 
 > This repository uses SHA-256 git objects, which Nix's libgit2 cannot open.
 > Use `path:.` flake refs (`nix build path:.#…`); a bare `.` fails with
 > `unknown object format 'sha256'`. `path:` also includes untracked files.
+
+## How the Nix code fits together
+
+```text
+flake.nix              the systems; calls nix/default.nix once for each
+nix/
+  default.nix          the scope, and the merge of every module's outputs
+  versions.nix         pinned tools, the Go version, the Go vendor hash
+  devshell.nix         `nix develop`: the tool list and `ilnp-help`
+  lib/                 builders: goSource, goModules, mkGoBinary,
+                       mkGoCheck, mkLoggedCheck
+  binaries.nix         the cmd/<name> binaries
+  checks/              static analysis
+  tests/               Go tests
+  fuzz-all.nix         the fuzz script and its smoke check
+  apps/                dns-test-server, pdns-test-server, upstream-checkout
+  cross-targets.nix    the cross target table
+  cross.nix            the packages and checks generated from it
+  upstream/            patched x/net, Go and PowerDNS, and their checks
+  kernel/              the guest kernels of the handover lab
+  microvms/            the handover lab: guests, runner, suites, reports
+  scripts/             shell scripts and config templates the files above read
+```
+
+### The scope
+
+No file under `nix/` imports another module. Each file is a function, and
+its argument list names what it needs. `nix/default.nix` keeps one
+attribute set, `scope`, and `call` passes a file each argument it names:
+
+```nix
+# nix/fuzz-all.nix asks for four things …
+{ pkgs, lib, versions, mkGoCheck }: …
+
+# … and nix/default.nix supplies them from `scope`.
+fuzzAll = call ./fuzz-all.nix { };
+```
+
+A name that is not in `scope` stops evaluation with the file and line that
+asked for it. `call` is `lib.callPackageWith scope`, the function behind
+`callPackage` in nixpkgs.
+
+| Name | What it is |
+|---|---|
+| `pkgs`, `lib` | nixpkgs for this system |
+| `src` | the repository, unfiltered |
+| `host` | what this system can run: `isLinux`, `isDarwin`, `kvm` (x86_64 Linux) |
+| `versions` | `versions.nix`: the pinned tools |
+| `pins` | `upstream/pins.json`: the upstream sources the patch series apply to |
+| `goSrc` | the repository without docs and Nix, so Go checks stay cached across those edits |
+| `goModules` | the vendored module tree; `goModules.vendoredSource` is the source with `vendor/` in place |
+| `mkGoBinary`, `mkGoCheck`, `mkLoggedCheck` | builders: one `cmd/` binary, one sandboxed Go check, one sandboxed check that keeps its log |
+| `binaries`, `staticChecks`, `goTests`, `fuzzAll`, `tools`, `cross`, `upstream`, `kernel`, `lab` | the modules below |
+| `call`, `callWith` | for a module that calls files of its own |
+
+### Modules
+
+A module is a file that returns its own flake outputs:
+
+```nix
+{
+  packages = { … };   # nix build path:.#<name>
+  checks = { … };     # nix flake check
+  apps = { … };       # nix run path:.#<name>; the values are packages
+}
+```
+
+All three are optional. `nix/default.nix` merges them over the module
+list, and two modules that use the same name are an error. A module may
+return more for other modules to read: `binaries.packages.ilnp-trace`,
+`upstream.pdnsPatched`, `kernel.kernels.enabled`.
+
+A module decides for itself where it works, with `host`, and leaves out
+what does not work on this system. Its row in [Platforms](#platforms) says
+why.
+
+`callPackageWith` adds `override` and `overrideDerivation` to a set it
+returns. A module therefore keeps its outputs under `packages`, `checks`
+and `apps`, and never returns a bare set of derivations.
+
+### Recipes
+
+| To add | Do |
+|---|---|
+| A command under `cmd/` | Add its name in `binaries.nix` |
+| A check | Add an attribute in `checks/default.nix` (static analysis) or `tests/default.nix` (Go tests); use `mkGoCheck` for anything that runs `go` |
+| A cross target | Add a row in `cross-targets.nix` |
+| A tool for the dev shell | Add it to `devTools` in `devshell.nix` |
+| A tool a check uses too | Pin it in `versions.nix`, and name `versions` in the arguments of the file that uses it |
+| A module | Write a file that returns `{ packages, checks, apps }`, then add it to `scope` and to `modules` in `default.nix` |
+| A platform limit | Wrap the outputs in `lib.optionalAttrs host.isLinux { … }` in the module, and add a row to [Platforms](#platforms) |
+
+To see that a change to the Nix code did not change what is built, compare
+a derivation path before and after:
+
+```sh
+nix eval --raw path:.#packages.x86_64-linux.handover-enabled.drvPath
+```
 
 ## Platforms
 
@@ -102,22 +204,6 @@ x86_64 only.
 | `test-upstream-x-net` | x/net at its pin with `upstream/patches/x-net` applied: gofmt, vet, `dns/dnsmessage` tests, 5s of each fuzz target |
 | `test-upstream-go` | Patched Go toolchain: gofmt and vet of the changes, the ILNP `net` tests, `go test -short net go/build`, `-race` on the DNS tests |
 | `test-go-xnet-patched` | This module's vet and tests with the patched `dns/dnsmessage` swapped into `vendor/`: the resolver works whether ILNP bodies arrive typed or raw |
-
-## Modules
-
-| File | Role |
-|---|---|
-| `versions.nix` | Pinned tools, Go vendor hash — single source of truth |
-| `packages.nix` | Dev shell package lists |
-| `devshell.nix` | `mkShell` + `ilnp-help` |
-| `lib/goSource.nix` | Source filter: drops docs/Nix so Go checks stay cached |
-| `lib/goModules.nix` | Vendored module tree (`vendoredSource`) |
-| `lib/mkGoCheck.nix` | Sandboxed Go check builder |
-| `lib/mkGoBinary.nix`, `binaries.nix` | `cmd/<name>` binaries, version from `versions.nix` |
-| `cross-targets.nix`, `cross.nix` | Cross target table; the packages and checks generated from it |
-| `checks/`, `tests/` | Check sets merged into `checks` |
-| `apps/`, `fuzz-all.nix`, `scripts/` | Apps and their scripts |
-| `upstream/` | Patched x/net source, patched Go toolchain and their checks, from `upstream/pins.json` |
 
 ## Bumping the vendor hash
 

@@ -11,6 +11,8 @@
 #   check        the integration tests against four servers: patched,
 #                patched with the setting off, stock, and patched with
 #                the zone signed.
+#
+# Returns { pdnsPatched, namedConf, check }.
 {
   pkgs,
   lib,

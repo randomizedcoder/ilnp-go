@@ -14,20 +14,21 @@
 #   pdns   the nixpkgs PowerDNS Authoritative Server with
 #          upstream/patches/pdns applied; see ./pdns.nix. Linux only:
 #          nixpkgs marks PowerDNS broken on macOS.
+#
+# Returns { packages, checks }, and pdnsPatched and pdnsNamedConf for
+# ../apps/pdns-test-server.nix.
 {
   pkgs,
   lib,
+  host,
+  versions,
+  pins,
+  call,
   mkGoCheck,
+  mkLoggedCheck,
 }:
 
 let
-  versions = import ../versions.nix { inherit pkgs; };
-  pins = lib.importJSON ../../upstream/pins.json;
-  inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
-  # The Go net tests listen on loopback, which the macOS sandbox blocks
-  # unless a derivation asks for it.
-  loopback = lib.optionalAttrs isDarwin { __darwinAllowLocalNetworking = true; };
-
   patchesIn =
     dir:
     map (n: dir + "/${n}") (
@@ -51,24 +52,21 @@ let
       pname = "go-ilnp";
       patches = (old.patches or [ ]) ++ patchesIn ../../upstream/patches/go;
     });
-  pdns = import ./pdns.nix {
-    inherit
-      pkgs
-      lib
-      mkGoCheck
-      patchesIn
-      pins
-      ;
-  };
+  pdns = call ./pdns.nix { inherit patchesIn; };
 in
 {
-  inherit xnetPatched goPatched;
   inherit (pdns) pdnsPatched;
   pdnsNamedConf = pdns.namedConf;
 
+  packages = {
+    x-net-patched = xnetPatched;
+    go-patched = goPatched;
+  }
+  // lib.optionalAttrs host.isLinux { pdns-patched = pdns.pdnsPatched; };
+
   # vendor/ holds x/net at the same pin (go.mod), so the patched package
   # files replace the vendored ones one for one.
-  checks = lib.optionalAttrs isLinux { test-pdns-ilnp = pdns.check; } // {
+  checks = lib.optionalAttrs host.isLinux { test-pdns-ilnp = pdns.check; } // {
     test-go-xnet-patched = mkGoCheck {
       name = "test-go-xnet-patched";
       script = ''
@@ -85,69 +83,52 @@ in
       '';
     };
 
-    test-upstream-x-net =
-      pkgs.runCommand "ilnp-go-test-upstream-x-net"
-        (
-          {
-            nativeBuildInputs = [ versions.go ];
-          }
-          // loopback
-        )
-        ''
-          cp -r ${xnetPatched} ./net && chmod -R +w ./net
-          cd ./net
-          export HOME=$(mktemp -d)
-          export GOCACHE=$HOME/go-cache GOMODCACHE=$HOME/mod
-          # dns/dnsmessage imports only the standard library: no modules
-          # are fetched.
-          export GOPROXY=off GOFLAGS=-mod=mod GOTOOLCHAIN=local CGO_ENABLED=0
-          pkg=./dns/dnsmessage
-          # Each step ends in `|| exit 1`: errexit is ignored inside `if !`.
-          if ! (
-            unformatted=$(gofmt -l dns/dnsmessage) || exit 1
-            [ -z "$unformatted" ] || { echo "gofmt: $unformatted"; exit 1; }
-            go vet $pkg || exit 1
-            go test -count=1 -v $pkg || exit 1
-            go test -count=1 -run '^$' -fuzz '^FuzzILNPUnpackPack$' -fuzztime 5s $pkg || exit 1
-            go test -count=1 -run '^$' -fuzz '^FuzzUnpackPack$' -fuzztime 5s $pkg || exit 1
-          ) > $HOME/log 2>&1; then
-            cat $HOME/log
-            exit 1
-          fi
-          cp $HOME/log $out
-        '';
+    test-upstream-x-net = mkLoggedCheck {
+      name = "test-upstream-x-net";
+      nativeBuildInputs = [ versions.go ];
+      # dns/dnsmessage imports only the standard library: no modules are
+      # fetched.
+      setup = ''
+        cp -r ${xnetPatched} ./net && chmod -R +w ./net
+        cd ./net
+        export HOME=$(mktemp -d)
+        export GOCACHE=$HOME/go-cache GOMODCACHE=$HOME/mod
+        export GOPROXY=off GOFLAGS=-mod=mod GOTOOLCHAIN=local CGO_ENABLED=0
+      '';
+      script = ''
+        pkg=./dns/dnsmessage
+        unformatted=$(gofmt -l dns/dnsmessage)
+        [ -z "$unformatted" ] || { echo "gofmt: $unformatted"; exit 1; }
+        go vet $pkg
+        go test -count=1 -v $pkg
+        go test -count=1 -run '^$' -fuzz '^FuzzILNPUnpackPack$' -fuzztime 5s $pkg
+        go test -count=1 -run '^$' -fuzz '^FuzzUnpackPack$' -fuzztime 5s $pkg
+      '';
+    };
 
     # The patched toolchain's own tests. Its GOROOT is read-only in the store;
-    # go test needs only a writable GOCACHE. runCommandCC: -race needs cgo.
-    test-upstream-go =
-      pkgs.runCommandCC "ilnp-go-test-upstream-go"
-        (
-          {
-            nativeBuildInputs = [ goPatched ];
-          }
-          // loopback
-        )
-        ''
-          export HOME=$(mktemp -d)
-          export GOCACHE=$HOME/go-cache GOTOOLCHAIN=local GOFLAGS=
-          goroot=$(go env GOROOT)
-          # Each step ends in `|| exit 1`: errexit is ignored inside `if !`.
-          if ! (
-            go version || exit 1
-            unformatted=$(gofmt -l $goroot/src/net/dnsclient_ilnp_test.go \
-              $goroot/src/vendor/golang.org/x/net/dns/dnsmessage) || exit 1
-            [ -z "$unformatted" ] || { echo "gofmt: $unformatted"; exit 1; }
-            go vet net || exit 1
-            go test -count=1 -v -run ILNP net || exit 1
-            # The sandbox has no /etc/services, which the libc port lookups
-            # of these two tests read.
-            go test -short -count=1 -skip '^TestCgoLookupPort' net go/build || exit 1
-            go test -race -count=1 -run 'ILNP|DNS' net || exit 1
-          ) > $HOME/log 2>&1; then
-            cat $HOME/log
-            exit 1
-          fi
-          cp $HOME/log $out
-        '';
+    # go test needs only a writable GOCACHE. cc: -race needs cgo.
+    test-upstream-go = mkLoggedCheck {
+      name = "test-upstream-go";
+      cc = true;
+      nativeBuildInputs = [ goPatched ];
+      setup = ''
+        export HOME=$(mktemp -d)
+        export GOCACHE=$HOME/go-cache GOTOOLCHAIN=local GOFLAGS=
+      '';
+      script = ''
+        goroot=$(go env GOROOT)
+        go version
+        unformatted=$(gofmt -l $goroot/src/net/dnsclient_ilnp_test.go \
+          $goroot/src/vendor/golang.org/x/net/dns/dnsmessage)
+        [ -z "$unformatted" ] || { echo "gofmt: $unformatted"; exit 1; }
+        go vet net
+        go test -count=1 -v -run ILNP net
+        # The sandbox has no /etc/services, which the libc port lookups
+        # of these two tests read.
+        go test -short -count=1 -skip '^TestCgoLookupPort' net go/build
+        go test -race -count=1 -run 'ILNP|DNS' net
+      '';
+    };
   };
 }

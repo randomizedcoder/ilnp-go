@@ -1,9 +1,8 @@
 #
 # flake.nix — ilnp-go
 #
-# Thin orchestrator. Every concern lives under ./nix/ and is wired up here;
-# see ./nix/default.nix for the per-system aggregator and ./nix/README.md for
-# the target index.
+# Lists the systems and nothing else. ./nix/default.nix builds every output
+# for one system; ./nix/README.md explains the layout and lists the targets.
 #
 #   nix develop path:.                                   # dev shell (ilnp-help lists commands)
 #   nix flake check path:. -L                            # lint, unit, race, fuzz smoke, DNS zone
@@ -19,18 +18,13 @@
 {
   description = "ilnp-go — experimental ILNP (RFC 6740-6744) support for Go";
 
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    flake-utils.url = "github:numtide/flake-utils";
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
-    {
-      nixpkgs,
-      flake-utils,
-      ...
-    }:
+    { nixpkgs, ... }:
     let
+      inherit (nixpkgs) lib;
+
       # nix/README.md lists what each system provides: the kernel lab needs
       # x86_64 Linux; PowerDNS and ilnp-probe need Linux.
       systems = [
@@ -38,25 +32,22 @@
         "aarch64-linux"
         "aarch64-darwin"
       ];
-    in
-    flake-utils.lib.eachSystem systems (
-      system:
-      let
-        pkgs = import nixpkgs { inherit system; };
-        aggregator = import ./nix {
-          inherit pkgs;
-          inherit (nixpkgs) lib;
+
+      # system -> { packages, checks, apps, devShells, formatter }
+      perSystem = lib.genAttrs systems (
+        system:
+        import ./nix {
+          pkgs = nixpkgs.legacyPackages.${system};
           src = ./.;
-        };
-      in
-      {
-        inherit (aggregator)
-          packages
-          devShells
-          checks
-          apps
-          formatter
-          ;
-      }
-    );
+        }
+      );
+    in
+    # Flake outputs are keyed the other way round: packages.<system>.<name>.
+    lib.genAttrs [
+      "packages"
+      "checks"
+      "apps"
+      "devShells"
+      "formatter"
+    ] (output: lib.mapAttrs (_: outputs: outputs.${output}) perSystem);
 }

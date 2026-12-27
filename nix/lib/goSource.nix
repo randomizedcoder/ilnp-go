@@ -3,7 +3,9 @@
 # The repository without the files no Go build or test reads: Markdown and
 # Nix outside testdata/, nix/, docs/, upstream/, the flake lock, build/ and result
 # links. Derivations built from it stay cached across docs- or Nix-only
-# changes.
+# changes. Repo-wide checks (nix-fmt, statix, deadnix) keep the full `src`.
+#
+# Returns the filtered source tree.
 { lib, src }:
 let
   root = toString src;

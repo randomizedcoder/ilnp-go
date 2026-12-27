@@ -1,6 +1,7 @@
 # nix/lib/mkGoBinary.nix
 #
-# Builds one Go binary from ./<subPath> with the pinned toolchain.
+# Builds one Go binary from ./<subPath> with the pinned toolchain. Returns a
+# builder: mkGoBinary { name, subPath ?, version ?, stripped ? }
 #
 # Parameters:
 #   name     binary name; also the default subPath "cmd/<name>"
@@ -9,15 +10,11 @@
 #   stripped drop the symbol table and DWARF (-s -w); default true
 #
 {
-  pkgs,
   lib,
-  src,
-  goVendorHash,
+  versions,
+  goSrc,
 }:
 
-let
-  versions = import ../versions.nix { inherit pkgs; };
-in
 {
   name,
   subPath ? "cmd/${name}",
@@ -26,8 +23,9 @@ in
 }:
 versions.buildGoModule {
   pname = name;
-  inherit version src;
-  vendorHash = goVendorHash;
+  inherit version;
+  src = goSrc;
+  vendorHash = versions.goVendorHash;
   subPackages = [ subPath ];
   env.CGO_ENABLED = "0";
   ldflags =

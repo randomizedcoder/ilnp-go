@@ -1,22 +1,24 @@
 # Linux ILNPv6 testing implementation status
 
-**37 of 39 tasks complete · 13 of 14 phases complete · 336 of 336 variants verified**
+**39 of 39 tasks complete · 14 of 14 phases complete · 336 of 336 variants verified**
 
-All 336 variants have passed across development builds. The
-[extended suite](#extended-target-evidence) covers 286 P0 and P1
-variants, including 77 Go results and both KUnit logs. The
+All 336 scheduled variants passed in the fresh [C03 campaign](#execution-history)
+on one pinned candidate: 286 P0 and P1 variants in extended, 16 debug
+variants, and 34 soak variants. The nine unchanged L11 checks ran last.
+Offline replay matched the unit, extended and debug reports, all 34 soak
+variants, and all five strict L11 captures. The six optional exploratory
+observations have explicit deferrals below.
+
+The C03 soak took 21 minutes 8 seconds. The earlier
 [34-case soak](#packaged-soak-evidence) took 21 minutes 25 seconds,
-down from 35 minutes 9 seconds. All 16 [debug variants](#debug-kernel-evidence)
-passed in 6 minutes 19 seconds. The [fast subset](#development-test-timings)
+down from 35 minutes 9 seconds. The [fast subset](#development-test-timings)
 took about 90 seconds with prebuilt images.
 
-Live tests now share a lock on each builder. An earlier two-job repeat
-hit an echo timeout during MOVE-004 (F018). Use the
-[fresh campaign launcher](../nix/README.md#fresh-campaigns) to collect
-new evidence. A delayed-echo regression now passes on a three-patch
-kernel correction at both nonce sizes. The original MOVE-004 schedule
-also passes at both sizes in isolation. Acceptance on a single candidate
-remains open.
+Live tests share a lock on each builder. An earlier two-job repeat hit
+an echo timeout during MOVE-004 (F018). The three-patch correction
+passes a controlled post-ACK old-locator echo at both nonce sizes. Both
+original MOVE-004 variants also pass in C03. The historical two-job
+failure was not repeated under concurrent host load.
 
 The last eight
 [link condition runs](#link-condition-evidence) kept the original sockets
@@ -125,7 +127,7 @@ is historical evidence. See the [testing design](linux-ilnp-testing-design.md) a
 | Variant implementation verified / passed / failed / inconclusive / skipped | 336 / 336 / 0 / 0 / 0 |
 | Required P0 and P1 variants awaiting results | 0 |
 | Scheduled P2 variants awaiting results | 0 |
-| Open findings | 3 including concurrent lab timing (F008), a PS/2 driver race (F017) and a handover timeout (F018) |
+| Open findings | 2: concurrent lab timing (F008) and a PS/2 driver race (F017) |
 
 ### Coverage by test class
 
@@ -162,7 +164,7 @@ T07 and T10 passed their exit checks on D16. T06 passed on D21, T09 on D25 and T
 | [T10 Ordinary IPv6 and Go clients](linux-ilnp-testing-implementation-plan.md#t10-ordinary-ipv6-and-go-clients) | [2/2](#t10-register) | 17/17 | Complete |
 | [T11 Endurance and debug kernels](linux-ilnp-testing-implementation-plan.md#t11-endurance-and-debug-kernels) | [3/3](#t11-register) | 50/50 | Complete |
 | [T12 Nix packaging](linux-ilnp-testing-implementation-plan.md#t12-nix-packaging) | [2/2](#t12-register) | — | Complete |
-| [T13 Acceptance and follow-up](linux-ilnp-testing-implementation-plan.md#t13-acceptance-and-follow-up) | [1/3](#t13-register) | — | In progress |
+| [T13 Acceptance and follow-up](linux-ilnp-testing-implementation-plan.md#t13-acceptance-and-follow-up) | [3/3](#t13-register) | — | Complete |
 
 ## Updating this record
 
@@ -312,7 +314,7 @@ original run even after resolution. Reopen on recurrence.
 | F015 | Medium, harness, fixed | D31 MULTI-004/16, both sizes | Current socket queries at each marker barrier | Probe readers still forwarded old queries after the kernel committed the new address | X02, concurrent 16-stream labs | Write Go records directly to a private virtio port. Retain the pipe for split C writes | H23, X04 and [probe destination tests](../nix/microvms/test_streams.py) |
 | F016 | Medium, harness, fixed | D34 KCSAN MOVE-008, both sizes | No FIN during final verification | The server read deadline expired while the controller collected three kernel logs over UART | E10, after the last echo | Move guest commands and log collection to a separate virtio port | E13 and [control channel tests](../nix/microvms/test_streams.py) |
 | F017 | Medium, outside ILNP, open | D34 and D35 KCSAN boots | No kernel diagnostics | KCSAN reported a PS/2 driver race in `ps2_do_sendbyte / ps2_interrupt` during boot | E10 and E12, records 390 and 388 | Omit the unused device on debug endpoints and retain all diagnostic checks | [Debug kernel evidence](#debug-kernel-evidence) |
-| F018 | High, handover, open | D35 MOVE-004-go-12 | Echo on link 3 before withdrawing link 2 | Client timed out after frame 148. Server saw frame 149, then sent and retransmitted its echo on link 2 | X05, two jobs, seed 17 | Preserve both router captures and retry the same case in isolation | [Extended target evidence](#extended-target-evidence) |
+| F018 | High, handover, fixed on C03 | D35 MOVE-004-go-12 | Echo on link 3 before withdrawing link 2 | Client timed out after frame 148. Server saw frame 149, then sent and retransmitted its echo on link 2 | X05, two jobs, seed 17 | Patches 18–20 accept nonce-authenticated old-local data after the ACK on its prior interface. The packaged delayed-echo regression and both MOVE-004 sizes pass; C03 extended and L11 pass | [R02–R04 and C03](#execution-history) |
 
 ## Execution history
 
@@ -437,7 +439,7 @@ Record actual results per layer in the linked artifact.
 | X05 · 2026-12-26 | D35 | T12 | Extended with two jobs | One of 73 fresh labs failed. The client timed out on the third move before delayed reuse | F018 |
 | H27 · 2026-12-26 | D36 | T12 | Ordinary flake checks and all-system evaluation | All 23 checks passed, including 116 runner tests. All three systems evaluated | [Channel and device tables](../nix/microvms/test_streams.py) |
 | E13 · 2026-12-26 | D36 | T12 | Serial debug run and offline replay | All 16 variants passed. Verified all 40 kernel logs and rejected 26 altered copies | [Debug kernel evidence](#debug-kernel-evidence) |
-| X06 · 2026-12-26 | D35 | T12 | Isolated retry of X05 | Rebuilt one lab and two reports in 77.795 s. All 286 variants passed and replay matched | F018 remains open |
+| X06 · 2026-12-26 | D35 | T12 | Isolated retry of X05 | Rebuilt one lab and two reports in 77.795 s. All 286 variants passed and replay matched | F018 was still open at X06 |
 | H28 · 2026-12-26 | D36 | T12 | Serial fast run and replay | Five fresh runs in 95.798 s. Replay took 0.29 s and rejected nine damaged copies | [Development test timings](#development-test-timings) |
 | X07 · 2026-12-26 | D36 | T12 | Serial extended run after H28 | All 286 variants passed in 1124.747 s. Replayed 78 runs and rejected 14 modified copies | [Extended target evidence](#extended-target-evidence) |
 | H29 · 2026-12-26 | D37 | T12 | Runner tests and Nix graph comparison | 120 runner tests passed. Two new run IDs each refreshed all 95 live builds while retaining the six kernels | [Review checks](#review-checks) |
@@ -447,9 +449,31 @@ Record actual results per layer in the linked artifact.
 | H30 · 2026-12-26 | D37 | T12 | Fast with two Nix jobs alongside E14 and K13 | Five handovers passed. All 46 transcript intervals were disjoint | [Review checks](#review-checks) |
 | C01 · 2026-12-27 | D37 pre-fix snapshot | T13 acceptance attempt | `nix run path:.#test-ilnp-campaign -- /tmp/ilnp-t13-VpeaQk/campaign`, run ID `2ff1c087-83fc-49ed-a6bc-62e27ccf5b31` | Unit, contract, extended and debug passed. Soak was interrupted to investigate F018, so this attempt is not accepted and L11 did not run | `/tmp/ilnp-t13-VpeaQk/campaign/campaign.jsonl` |
 | C02 · 2026-12-27 | `fc143c0` before suite registration fix | T13 acceptance attempt | `nix run path:.#test-ilnp-campaign -- /tmp/ilnp-t13-VpeaQk/campaign-c02`, run ID `69a52bdd-4cb0-4a16-9bcf-9bc50c8c9ab3` | Unit and contract passed. Extended was interrupted after the optional late-echo target appeared in its dependency graph; its two extra results would violate the fixed 78-result count. This attempt is not accepted | `/tmp/ilnp-t13-VpeaQk/campaign-c02/campaign.jsonl` |
-| R02 · 2026-12-27 | D37, then patches 18 and 19 | T13-T02, delayed echo | Private queue released six old-locator echoes 50 ms after the LU ACK on MOVE-001/go-12 | All three candidate states timed out at the first post-ACK echo. The old-local packet reached the client NIC. Diagnostic KVM showed that patch 18 alone misses session lookup; patch 19 reaches a later receive check that remains under investigation | `/tmp/ilnp-t13-VpeaQk/before-12`, `/tmp/ilnp-t13-VpeaQk/diagnostic4`, `/tmp/ilnp-t13-VpeaQk/final-12` |
+| C03 · 2026-12-27 | `3560ace`, pinned source `/nix/store/fg1s481rlf98cl309arnx01584pnrxl0-source` | T13 acceptance | Run ID `474a7a23-4485-473f-92f1-af19ae70cf15`, six serial targets | Unit, contract, extended 286/286, debug 16/16, soak 34/34 and nine L11 checks passed. Soak took 1268.234 s. Unit, extended, debug, soak and five strict L11 replays matched saved evidence; both fresh MOVE-004 sizes passed | `/tmp/ilnp-t13-VpeaQk/campaign-c03/campaign.jsonl` |
+| R02 · 2026-12-27 | D37, then patches 18 and 19 | T13-T02, delayed echo | Private queue released six old-locator echoes 50 ms after the LU ACK on MOVE-001/go-12 | All three candidate states timed out at the first post-ACK echo. The old-local packet reached the client NIC. Diagnostic KVM showed that patch 18 alone misses session lookup; patch 19 reaches a later receive check. Patch 20 resolves the unbound old interface | `/tmp/ilnp-t13-VpeaQk/before-12`, `/tmp/ilnp-t13-VpeaQk/diagnostic4`, `/tmp/ilnp-t13-VpeaQk/final-12` |
 | R03 · 2026-12-27 | Three-patch correction, local kernel `93b5a962` | T13-T02, permanent delayed-echo runner | `MOVE-001-go-4/12 --late-echo` released old-locator echoes after the ACK on the first move | Direct runs passed with one flow, 43 markers and six update exchanges. The packaged `test-ilnp-late-echo` passed at both sizes, each holding six echoes for at least 50 ms after ACK with matching packet replay | `/tmp/ilnp-t13-VpeaQk/project-4/result.json`, `/tmp/ilnp-t13-VpeaQk/project-12/result.json`, `/tmp/ilnp-t13-VpeaQk/late-target` |
-| R04 · 2026-12-27 | Three-patch correction, local kernel `93b5a962` | T13-T02, original schedule | `MOVE-004-go-4/12` in isolation with the project runner | Both sizes passed with one flow, 55 markers, eight update exchanges and matching packet replay. A fresh complete campaign remains pending | `/tmp/ilnp-t13-VpeaQk/move004-4/result.json`, `/tmp/ilnp-t13-VpeaQk/move004-12/result.json` |
+| R04 · 2026-12-27 | Three-patch correction, local kernel `93b5a962` | T13-T02, original schedule | `MOVE-004-go-4/12` in isolation with the project runner | Both sizes passed with one flow, 55 markers, eight update exchanges and matching packet replay. C03 later repeated both cases in the complete campaign | `/tmp/ilnp-t13-VpeaQk/move004-4/result.json`, `/tmp/ilnp-t13-VpeaQk/move004-12/result.json` |
+
+C03's journal SHA-256 is
+`c10bae29c72cf8b0dfafe52936cd004ade4add2700188e84488889a6eaca0201`.
+Its six output links resolve to these pinned paths. The launcher checked
+each physical result file for the same run ID:
+
+| Target | Result files | Output |
+|---|---:|---|
+| Unit | 1 | `/nix/store/g58xwinmnns10zkmvx7x7n307cjzld31-ilnp-unit` |
+| Contract | 5 | `/nix/store/5fsn40bg89x992gwfmp4nbqmhyxiqh01-ilnp-contract-kvm` |
+| Extended | 78 | `/nix/store/kwnb8xilp1rp99g9937xv48yj0129mal-ilnp-extended-kvm` |
+| Debug | 16 | `/nix/store/2yyid4xs8zxyqhrf9zaiax4i4c53z4bb-ilnp-debug-kvm` |
+| Soak | 34 | `/nix/store/5czq0v2r65ljbfn4nd154amk9pjxbs2d-ilnp-soak-kvm` |
+| L11 | 7 | `/nix/store/66yihnky4wdi2p939s0dgcqzkca43j2s-ilnp-handover-kvm` |
+
+Extended reports 185 P0 and 101 P1 variants. Debug adds 16 P2 variants
+and soak adds 34 P2 variants, giving 336 scheduled variants. Unit and
+contract evidence is shared with extended and counted once. L11 is an
+additional nine-check regression gate. Its five strict trace replays
+matched the recorded wire and application counts, including the two-flow
+case; both ordinary control result files passed.
 
 K02 output is `/nix/store/vj4mav02pya1k4a311bgcwccxcrpm2bf-ilnp-handover-kvm`.
 The kernel and config hashes matched B01. The same manifest procedure
@@ -1082,7 +1106,9 @@ H30 requested two Nix jobs during E14. Both waited until the soak
 finished. Two fast handovers ran, then all seven K13 scenarios, then
 the other three fast handovers. The 46 guest transcript intervals had
 no overlap. The smallest gap between intervals was 2.205 s. The shared
-lock limits contention while the cause of F018 remains open.
+lock limits contention. F018 was later reproduced with a controlled
+post-ACK echo and corrected on C03; the historical two-job host load
+was not repeated.
 
 All five fast replays matched, covering six flows, 225 markers and 22
 update exchanges. The `fast.json` SHA-256 for
@@ -1132,7 +1158,8 @@ The last client query was frame 148 on link 2. The server received
 frame 149 and sent its echo on link 2 after the Locator Update ACK.
 The fixed-segment and link 2 captures both show the echo and its
 retransmissions. The client timed out and sent a FIN over link 3.
-The cause remains open. The original failed `result.json` has SHA-256
+R02 later isolated the post-ACK old-locator echo; patches 18–20 correct
+its session and receive path. The original failed `result.json` has SHA-256
 `fec255e7f77c44bd02958b89aab5a108684370a92f3cd049aa03b2fd0ec38d44`.
 Copy failed output before retrying. Nix reuses the same output path.
 To repeat the schedule in fresh guests, run
@@ -1329,7 +1356,8 @@ bounds, socket queries, timing, cuts and markers. On seeds 1 and 31 it
 also changed delay durations, packet ordinals and schedules, or removed
 a queue event. All 35 changes failed after recomputing the artifact
 hashes. The N05, P09 and Q07 reports still matched. These were direct
-development runs. The four-hour packaged acceptance target remains open.
+development runs. The four-hour packaged acceptance target was still
+open at H20; C03 completed it.
 
 | Evidence | Location or SHA-256 |
 |---|---|
@@ -1672,7 +1700,7 @@ The delay cases also drain outstanding echoes before live capture
 checks. The 250 ms pause buffers traffic while the interface stays up.
 The default non-strict KCSAN configuration samples accesses. A clean run covers the exercised schedules
 and provides no guarantee about every possible interleaving.
-Acceptance on a single candidate remains open.
+C03 later passed acceptance on a single candidate.
 
 ### Implementation log
 
@@ -2342,8 +2370,8 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T13-T01 | Run acceptance | In progress | — | C01, C02; C03 pending | C01 is a pinned pre-fix attempt. C02 exposed optional suite wiring. Acceptance needs a fresh corrected candidate |
-| T13-T02 | Resolve regressions | In progress | — | R02–R04 | F018 reproduced with a delayed echo crossing the ACK. Patches 18–20 pass the packaged regression and isolated MOVE-004 at both sizes; fresh campaign remains |
+| T13-T01 | Run acceptance | Complete | 3560ace | C03 | All six targets passed with one run ID, 336 scheduled variants and nine unchanged L11 checks. Offline replays matched |
+| T13-T02 | Resolve regressions | Complete | 3560ace | R02–R04, C03 | F018 reproduced with a delayed echo crossing the ACK. Patches 18–20 pass the packaged regression, original MOVE-004 at both sizes and full C03 campaign |
 | T13-T03 | Record exploratory observations | Complete | — | Six explicit deferrals below | Optional work is outside required acceptance |
 
 ### [T13-T03 Record exploratory observations](linux-ilnp-testing-implementation-plan.md#t13-t03-record-exploratory-observations)

@@ -285,7 +285,7 @@ disabled by default and tested with one moving client and a fixed server.
   and the new port. Building both from this revision isolates the effect
   of the ILNP patches.
   <https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88>
-- **Linux 7.4 with ILNP** — the [seventeen patches](upstream/patches/linux/README.md)
+- **Linux 7.4 with ILNP** — the [twenty patches](upstream/patches/linux/README.md)
   apply to that same upstream revision. The [ninth patch](upstream/patches/linux/0009.patch)
   moves the status query to option 81 and reports the peer's nonce size.
   The [tenth patch](upstream/patches/linux/0010.patch) adds kernel tests.
@@ -296,7 +296,11 @@ disabled by default and tested with one moving client and a fixed server.
   The [fifteenth patch](upstream/patches/linux/0015.patch) disables TCP segmentation batching on strict sockets so each segment gets its own ILNP checksum.
   The [sixteenth patch](upstream/patches/linux/0016.patch) checks orderly shutdown in C.
   The [seventeenth patch](upstream/patches/linux/0017.patch) reports session and flow counts in KUnit builds.
-  The [commit list](upstream/patches/linux/commits) ends at `996ea6015ebd`.
+  The [eighteenth patch](upstream/patches/linux/0018.patch) accepts nonce-authenticated data sent to the previous local locator before an update ACK.
+  The [nineteenth patch](upstream/patches/linux/0019.patch) lets that packet reach path validation after session lookup.
+  The [twentieth patch](upstream/patches/linux/0020.patch) resolves the previous interface for an unbound socket.
+  The [commit list](upstream/patches/linux/commits) ends at `93b5a9624b51`.
+  <https://github.com/randomizedcoder/linux/tree/93b5a9624b51d2c9070e419e134f3756b836a618>
   <https://github.com/randomizedcoder/ilnp-go/tree/main/upstream/patches/linux>
 
 ## Integration tests
@@ -308,6 +312,11 @@ The [testing implementation plan](docs/linux-ilnp-testing-implementation-plan.md
 lists the inputs and expected outcomes for each variant. Follow the
 [testing progress tracker](docs/linux-ilnp-testing-implementation-status.md)
 for implementation, run results and findings.
+The [C03 acceptance campaign](docs/linux-ilnp-testing-implementation-status.md#execution-history)
+passed all 336 scheduled variants on one pinned candidate, then all nine
+unchanged L11 checks. The 34-case soak and all five strict L11 traces
+also passed offline replay. Two historical environment findings remain
+recorded in the tracker.
 
 For a quick development check on x86_64 Linux with KVM, run the
 [five fast handovers](nix/README.md#fast-handovers). The Go and C probes
@@ -335,6 +344,16 @@ and choose a new directory for each attempt.
 ```sh
 nix build path:.#test-ilnp-extended --out-link result-extended --max-jobs 1 --keep-failed -L
 nix build path:.#test-ilnp-soak --out-link result-soak --max-jobs 1 --keep-failed -L
+```
+
+The [late echo regression](nix/README.md#queued-delivery) holds server
+echoes on the old locator until 50 ms after the first Locator Update ACK.
+It runs with both nonce sizes and checks that the original socket delivers
+all 43 markers through three moves. The queue log proves the release order;
+packet replay checks both directions and all six update exchanges.
+
+```sh
+nix build path:.#test-ilnp-late-echo --max-jobs 1 --keep-failed -L
 ```
 
 Run `nix build path:.#test-ilnp-unit --out-link result-unit` on

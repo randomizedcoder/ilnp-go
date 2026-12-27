@@ -99,6 +99,8 @@ let
         nix build path:.#ilnp-go-linux-riscv64
                                           Cross-built binaries (also
                                           linux-arm64, linux-s390x, darwin-arm64)
+        nix run path:.#ilnp-vm            NixOS on the ILNP kernel in one VM
+                                          (macOS: vfkit; Linux: QEMU)
         nixfmt $(git ls-files '*.nix')    Format *.nix
 
       EOF

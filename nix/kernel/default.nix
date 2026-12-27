@@ -8,6 +8,7 @@
 #   disabled  the series, CONFIG_IPV6_ILNP off
 #   kunit     enabled, plus the in-kernel unit tests
 #   kasan, kcsan  kunit, plus a sanitizer and lock proving
+#   vm        enabled, with the configuration NixOS needs (`ilnp-vm`, ../vm)
 #
 # Returns { packages }, and for ../microvms and ./development.nix:
 #
@@ -45,6 +46,10 @@ let
     };
     kasan = sanitizer "kasan";
     kcsan = sanitizer "kcsan";
+    vm = packaged {
+      enabled = true;
+      nixos = true;
+    };
   };
   reference = call ./reference.nix { };
 in
@@ -67,5 +72,6 @@ in
     # system.
     // lib.optionalAttrs host.isLinux {
       handover-baselines = call ./baselines.nix { };
+      ilnp-vm-kernel = kernels.vm;
     };
 }

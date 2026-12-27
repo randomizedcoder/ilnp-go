@@ -1,0 +1,37 @@
+From 93b5a9624b51d2c9070e419e134f3756b836a618 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Sat, 26 Dec 2026 21:19:59 -0800
+Subject: [PATCH] tcp: resolve previous ILNP interface for unbound sockets
+
+---
+ net/ipv6/ilnp.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/net/ipv6/ilnp.c b/net/ipv6/ilnp.c
+index 8580fa20ddb9..32aceaaacfe2 100644
+--- a/net/ipv6/ilnp.c
++++ b/net/ipv6/ilnp.c
+@@ -96,8 +96,19 @@ static int ilnp_publish_locked(struct ilnp_session *s, const struct ilnp_path *p
+ 		 * locator after this publication. Never use it for replies.
+ 		 */
+ 		if (!ipv6_addr_equal(&old->path.local, &path->local)) {
++			int previous_ifindex = old->path.ifindex;
++
++			if (!previous_ifindex) {
++				struct net_device *dev;
++
++				rcu_read_lock();
++				dev = ipv6_dev_find(s->owner->net, &old->path.local, NULL);
++				if (dev)
++					previous_ifindex = dev->ifindex;
++				rcu_read_unlock();
++			}
+ 			s->previous_local = old->path.local;
+-			s->previous_ifindex = old->path.ifindex;
++			s->previous_ifindex = previous_ifindex;
+ 			s->previous_until = jiffies + 60 * HZ;
+ 		}
+ 		rcu_assign_pointer(s->snapshot, next);
+-- 
+2.56.1
+

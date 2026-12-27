@@ -1,0 +1,31 @@
+From 7d7ffab6dff5502dc724d61e9397ee6ae8b0d757 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Sat, 26 Dec 2026 19:20:46 -0800
+Subject: [PATCH] tcp: match authenticated ILNP packets before path validation
+
+---
+ net/ipv6/ilnp.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/net/ipv6/ilnp.c b/net/ipv6/ilnp.c
+index 23a4edb057ff4769e48e7bf528ee3dee58510ecc..8580fa20ddb94f7dcc915d9484990a98232d94ae 100644
+--- a/net/ipv6/ilnp.c
++++ b/net/ipv6/ilnp.c
+@@ -230,14 +230,15 @@ struct ilnp_session *ilnp_lookup(struct net *net, const struct in6_addr *local,
+ 		if (!s->rx.len)
+ 			continue;
+ 		ilnp_read_path(s, &path);
+-		if (!ipv6_addr_equal(local, &path.local) ||
++		if (!same_node(local, &path.local) ||
+ 		    !same_node(peer, &path.peer))
+ 			continue;
+ 		if (rx) {
+ 			if (s->rx.len != rx->len ||
+ 			    memcmp(s->rx.value, rx->value, rx->len))
+ 				continue;
+-		} else if (!ipv6_addr_equal(peer, &path.peer)) {
++		} else if (!ipv6_addr_equal(local, &path.local) ||
++			   !ipv6_addr_equal(peer, &path.peer)) {
+ 			continue;
+ 		}
+ 		/* A nonce match identifies a session, not a valid new path. */

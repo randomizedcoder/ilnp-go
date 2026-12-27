@@ -1,6 +1,6 @@
 # Linux ILNPv6 testing implementation status
 
-**36 of 39 tasks complete · 13 of 14 phases complete · 336 of 336 variants verified**
+**37 of 39 tasks complete · 13 of 14 phases complete · 336 of 336 variants verified**
 
 All 336 variants have passed across development builds. The
 [extended suite](#extended-target-evidence) covers 286 P0 and P1
@@ -13,7 +13,10 @@ took about 90 seconds with prebuilt images.
 Live tests now share a lock on each builder. An earlier two-job repeat
 hit an echo timeout during MOVE-004 (F018). Use the
 [fresh campaign launcher](../nix/README.md#fresh-campaigns) to collect
-new evidence. Acceptance on a single candidate remains open.
+new evidence. A delayed-echo regression now passes on a three-patch
+kernel correction at both nonce sizes. The original MOVE-004 schedule
+also passes at both sizes in isolation. Acceptance on a single candidate
+remains open.
 
 The last eight
 [link condition runs](#link-condition-evidence) kept the original sockets
@@ -159,7 +162,7 @@ T07 and T10 passed their exit checks on D16. T06 passed on D21, T09 on D25 and T
 | [T10 Ordinary IPv6 and Go clients](linux-ilnp-testing-implementation-plan.md#t10-ordinary-ipv6-and-go-clients) | [2/2](#t10-register) | 17/17 | Complete |
 | [T11 Endurance and debug kernels](linux-ilnp-testing-implementation-plan.md#t11-endurance-and-debug-kernels) | [3/3](#t11-register) | 50/50 | Complete |
 | [T12 Nix packaging](linux-ilnp-testing-implementation-plan.md#t12-nix-packaging) | [2/2](#t12-register) | — | Complete |
-| [T13 Acceptance and follow-up](linux-ilnp-testing-implementation-plan.md#t13-acceptance-and-follow-up) | [0/3](#t13-register) | — | Not started |
+| [T13 Acceptance and follow-up](linux-ilnp-testing-implementation-plan.md#t13-acceptance-and-follow-up) | [1/3](#t13-register) | — | In progress |
 
 ## Updating this record
 
@@ -442,6 +445,10 @@ Record actual results per layer in the linked artifact.
 | E14 · 2026-12-26 | D37 | T12 | Fresh soak and offline replay | All 34 cases passed in 1299.274 s. Verified all 62 manifest entries and 894 per-run hashes | [Review checks](#review-checks) |
 | K13 · 2026-12-26 | D37 | L11 | Fresh regression and independent replay | All nine checks passed. Five strict traces and both ordinary control paths matched | [Review checks](#review-checks) |
 | H30 · 2026-12-26 | D37 | T12 | Fast with two Nix jobs alongside E14 and K13 | Five handovers passed. All 46 transcript intervals were disjoint | [Review checks](#review-checks) |
+| C01 · 2026-12-27 | D37 pre-fix snapshot | T13 acceptance attempt | `nix run path:.#test-ilnp-campaign -- /tmp/ilnp-t13-VpeaQk/campaign`, run ID `2ff1c087-83fc-49ed-a6bc-62e27ccf5b31` | Unit, contract, extended and debug passed. Soak was interrupted to investigate F018, so this attempt is not accepted and L11 did not run | `/tmp/ilnp-t13-VpeaQk/campaign/campaign.jsonl` |
+| R02 · 2026-12-27 | D37, then patches 18 and 19 | T13-T02, delayed echo | Private queue released six old-locator echoes 50 ms after the LU ACK on MOVE-001/go-12 | All three candidate states timed out at the first post-ACK echo. The old-local packet reached the client NIC. Diagnostic KVM showed that patch 18 alone misses session lookup; patch 19 reaches a later receive check that remains under investigation | `/tmp/ilnp-t13-VpeaQk/before-12`, `/tmp/ilnp-t13-VpeaQk/diagnostic4`, `/tmp/ilnp-t13-VpeaQk/final-12` |
+| R03 · 2026-12-27 | Three-patch correction, local kernel `93b5a962` | T13-T02, permanent delayed-echo runner | `MOVE-001-go-4/12 --late-echo` released old-locator echoes after the ACK on the first move | Direct runs passed with one flow, 43 markers and six update exchanges. The packaged `test-ilnp-late-echo` passed at both sizes, each holding six echoes for at least 50 ms after ACK with matching packet replay | `/tmp/ilnp-t13-VpeaQk/project-4/result.json`, `/tmp/ilnp-t13-VpeaQk/project-12/result.json`, `/tmp/ilnp-t13-VpeaQk/late-target` |
+| R04 · 2026-12-27 | Three-patch correction, local kernel `93b5a962` | T13-T02, original schedule | `MOVE-004-go-4/12` in isolation with the project runner | Both sizes passed with one flow, 55 markers, eight update exchanges and matching packet replay. A fresh complete campaign remains pending | `/tmp/ilnp-t13-VpeaQk/move004-4/result.json`, `/tmp/ilnp-t13-VpeaQk/move004-12/result.json` |
 
 K02 output is `/nix/store/vj4mav02pya1k4a311bgcwccxcrpm2bf-ilnp-handover-kvm`.
 The kernel and config hashes matched B01. The same manifest procedure
@@ -2334,17 +2341,17 @@ will retain its original classification and link to a finding.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| T13-T01 | Run acceptance | Not started | — | — | — |
-| T13-T02 | Resolve regressions | Not started | — | — | — |
-| T13-T03 | Record exploratory observations | Not started | — | — | — |
+| T13-T01 | Run acceptance | In progress | — | C01, C02 pending | C01 is a pinned pre-fix attempt. Acceptance needs a fresh corrected candidate |
+| T13-T02 | Resolve regressions | In progress | — | R02–R04 | F018 reproduced with a delayed echo crossing the ACK. Patches 18–20 pass the packaged regression and isolated MOVE-004 at both sizes; fresh campaign remains |
+| T13-T03 | Record exploratory observations | Complete | — | Six explicit deferrals below | Optional work is outside required acceptance |
 
 ### [T13-T03 Record exploratory observations](linux-ilnp-testing-implementation-plan.md#t13-t03-record-exploratory-observations)
 
 | Test ID | Class | Description | Expected test outcome | Baseline | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| EXP-001 | Exploratory | Break before make | Record recovery time, final path or close reason | New | Not started | Not run | — |
-| EXP-002 | Exploratory | Silent expiry | Record active and candidate expiry separately | New | Not started | Not run | — |
-| EXP-003 | Exploratory | Both peers move | Record initiator and both last agreed paths | New | Not started | Not run | — |
-| EXP-004 | Exploratory | Movement during TIME_WAIT | Record TCP state and original tuple bind result | New | Not started | Not run | — |
-| EXP-005/early | Exploratory | Independent sender | Record delivery and return path against LU-007 and LU-008 | New | Not started | Not run | — |
-| EXP-005/no-option | Exploratory | Independent sender | Record delivery and return path against LU-007 and LU-008 | New | Not started | Not run | — |
+| EXP-001 | Exploratory | Break before make | Record recovery time, final path or close reason | New | Not started | Skipped | A dedicated break-before-make recovery schedule and elapsed-time capture are needed. |
+| EXP-002 | Exploratory | Silent expiry | Record active and candidate expiry separately | New | Not started | Skipped | The lab needs separate active and candidate expiry observations during a 61 s silent interval. |
+| EXP-003 | Exploratory | Both peers move | Record initiator and both last agreed paths | New | Not started | Skipped | The current topology has one mobile endpoint. A second mobile access topology is needed. |
+| EXP-004 | Exploratory | Movement during TIME_WAIT | Record TCP state and original tuple bind result | New | Not started | Skipped | The current TIME_WAIT control does not change locators after FIN. A combined lifecycle schedule is needed. |
+| EXP-005/early | Exploratory | Independent sender | Record delivery and return path against LU-007 and LU-008 | New | Not started | Skipped | The queue controls known probe traffic. An independent sender and return-path recorder are needed. |
+| EXP-005/no-option | Exploratory | Independent sender | Record delivery and return path against LU-007 and LU-008 | New | Not started | Skipped | The queue controls known probe traffic. An independent no-option sender and return-path recorder are needed. |

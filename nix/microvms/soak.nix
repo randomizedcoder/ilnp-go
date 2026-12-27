@@ -33,6 +33,7 @@ let
       ./contract.py
       ./cycles.py
       ./delivery.py
+      ./late_echo.py
       ./path_matrix.py
       ./probe_log.py
       ./recovery.py

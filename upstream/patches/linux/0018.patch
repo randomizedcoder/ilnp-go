@@ -1,0 +1,116 @@
+From 36b3f6671ac3379612395822e92ebf3c15071549 Mon Sep 17 00:00:00 2001
+From: randomizedcoder <dave.seddon.ca@gmail.com>
+Date: Sat, 26 Dec 2026 17:35:27 -0800
+Subject: [PATCH] tcp: accept late ILNP segments on the previous local locator
+
+---
+ net/ipv6/ilnp.c      | 25 ++++++++++++++++++++++---
+ net/ipv6/ilnp_test.c | 31 +++++++++++++++++++++++++++++++
+ 2 files changed, 53 insertions(+), 3 deletions(-)
+
+diff --git a/net/ipv6/ilnp.c b/net/ipv6/ilnp.c
+index 469ab39db706b5d1a385a973ba18e3601a658724..23a4edb057ff4769e48e7bf528ee3dee58510ecc 100644
+--- a/net/ipv6/ilnp.c
++++ b/net/ipv6/ilnp.c
+@@ -48,6 +48,9 @@ struct ilnp_session {
+ 	struct ilnp_update advertised, pending;
+ 	struct ilnp_path candidate;
+ 	unsigned long candidate_until;
++	struct in6_addr previous_local;
++	int previous_ifindex;
++	unsigned long previous_until;
+ 	u64 pending_generation;
+ 	unsigned long retry_at;
+ 	unsigned int attempts;
+@@ -88,8 +91,17 @@ static int ilnp_publish_locked(struct ilnp_session *s, const struct ilnp_path *p
+ 	else if (!same_node(&old->path.local, &path->local) ||
+ 		 !same_node(&old->path.peer, &path->peer))
+ 		err = -EINVAL;
+-	else
++	else {
++		/* A packet sent before the ACK can arrive on the previous
++		 * locator after this publication. Never use it for replies.
++		 */
++		if (!ipv6_addr_equal(&old->path.local, &path->local)) {
++			s->previous_local = old->path.local;
++			s->previous_ifindex = old->path.ifindex;
++			s->previous_until = jiffies + 60 * HZ;
++		}
+ 		rcu_assign_pointer(s->snapshot, next);
++	}
+ 	if (err)
+ 		kfree(next);
+ 	else
+@@ -333,8 +345,15 @@ static enum ilnp_rx_action ilnp_rx_path(struct ilnp_session *s,
+ 	lockdep_assert_held(&s->lock);
+ 	ilnp_read_path(s, &path);
+ 	if (!ipv6_addr_equal(&path.local, &hdr->daddr) ||
+-	    (path.ifindex && path.ifindex != dif))
+-		return ILNP_RX_DROP;
++	    (path.ifindex && path.ifindex != dif)) {
++		if (!has_nonce || !s->previous_ifindex ||
++		    s->previous_ifindex != dif ||
++		    !time_before(now, s->previous_until) ||
++		    !ipv6_addr_equal(&s->previous_local, &hdr->daddr) ||
++		    !ipv6_addr_equal(&path.peer, &hdr->saddr))
++			return ILNP_RX_DROP;
++		return ILNP_RX_DELIVER;
++	}
+ 	if (ipv6_addr_equal(&path.peer, &hdr->saddr))
+ 		return ILNP_RX_DELIVER;
+ 	if (!has_nonce || s->mobile)
+diff --git a/net/ipv6/ilnp_test.c b/net/ipv6/ilnp_test.c
+index a88f9b00c70d5561c60797986daa42f917d9976e..df12fbd0b241f9427a5c68e9a511146ee4b85911 100644
+--- a/net/ipv6/ilnp_test.c
++++ b/net/ipv6/ilnp_test.c
+@@ -194,12 +194,25 @@ static enum ilnp_rx_action test_rx_path(struct net *net, struct ipv6hdr *hdr,
+ 	return action;
+ }
+ 
++static const struct late_local_case {
++	const char *description;
++	bool nonce, expired;
++	int interface;
++	enum ilnp_rx_action expected;
++} late_local_cases[] = {
++	{ "Previous local with nonce", true, false, 1, ILNP_RX_DELIVER },
++	{ "Previous local without nonce", false, false, 1, ILNP_RX_DROP },
++	{ "Previous local on wrong interface", true, false, 2, ILNP_RX_DROP },
++	{ "Expired previous local", true, true, 1, ILNP_RX_DROP },
++};
++
+ static void ilnp_test_reordering(struct kunit *test)
+ {
+ 	struct net *net = ilnp_test_net(test);
+ 	struct ilnp_path path = { .ifindex = 1 };
+ 	struct ilnp_session *s;
+ 	struct ipv6hdr hdr = {};
++	int i;
+ 
+ 	path.local.s6_addr[15] = 1;
+ 	path.peer.s6_addr[15] = 2;
+@@ -230,6 +243,24 @@ static void ilnp_test_reordering(struct kunit *test)
+ 	spin_unlock_bh(&s->lock);
+ 	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, &test_rx, 1), ILNP_RX_DELIVER);
+ 	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, NULL, 1), ILNP_RX_DROP);
++
++	/* An echo in flight before the ACK can reach the old local locator. */
++	hdr.saddr = path.peer;
++	hdr.daddr = path.local;
++	path.local.s6_addr[0] = 0x20;
++	path.ifindex = 2;
++	KUNIT_ASSERT_EQ(test, ilnp_replace_path(s, &path), 0);
++	for (i = 0; i < ARRAY_SIZE(late_local_cases); i++) {
++		const struct late_local_case *tc = &late_local_cases[i];
++
++		kunit_info(test, "%s", tc->description);
++		if (tc->expired)
++			s->previous_until = jiffies;
++		KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr,
++				tc->nonce ? &test_rx : NULL, tc->interface), tc->expected);
++	}
++	hdr.daddr = path.local;
++	KUNIT_EXPECT_EQ(test, test_rx_path(net, &hdr, &test_rx, 2), ILNP_RX_DELIVER);
+ }
+ 
+ static const struct in6_addr wire_src = { .s6_addr32 = {

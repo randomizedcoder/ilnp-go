@@ -47,6 +47,21 @@ negotiations and attached flows at Locator Update receipt on KUnit
 builds. The [shared-session tests](../../../nix/README.md#tcp-and-mtu-tests)
 compare these counts on both peers during overlap and withdrawal.
 
+Patch 18 keeps the immediately previous local locator available for
+nonce-authenticated data already in flight when a Locator Update ACK changes
+the active path. It never selects that locator for replies and expires the
+receive allowance after 60 seconds. The existing reordering KUnit case now
+checks late delivery, absent nonce, wrong interface and expiry.
+
+Patch 19 lets a packet with a valid session nonce reach path validation
+when its local node identifier matches. A packet without a nonce still
+requires the exact established local and peer addresses. This admits
+the previous local locator only through patch 18's bounded checks.
+
+Patch 20 resolves the old local address to its interface when the socket
+was not bound to one. This keeps the late-packet allowance tied to the
+actual previous link during the first move.
+
 [series.nix](../../../nix/kernel/series.nix) checks each mail header against
 the corresponding commit and each patch against [SHA256SUMS](SHA256SUMS).
 The kernel and C selftest builders apply the series with zero fuzz and check

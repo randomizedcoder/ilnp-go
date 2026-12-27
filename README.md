@@ -540,6 +540,7 @@ gap of 300 ms.
 | `upstream/` | Pinned Go, x/net, Linux and PowerDNS sources and patches |
 | `nix/` | Flake modules: dev shell, checks, tests, apps |
 | `docs/` | Plans, design notes, test status, the [RFC conflict analysis](docs/ilnp-dns-additional-section-conflict.md) and the ILNP RFCs |
+| `correspondence/` | [Messages to other people and projects](correspondence/README.md), drafts and sent, filed by date |
 
 ## Quick start
 

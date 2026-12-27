@@ -1,17 +1,15 @@
-# T05 shares the normal C handover and its boot logs with the wire check.
+# nix/microvms/sessions.nix
+#
+# `test-ilnp-sessions` (T05): session set-up, cancellation, route changes
+# and stress on both kernels. Shares the normal C handover and its boot
+# logs with the wire suite.
 {
   pkgs,
   wire,
-  lab,
-  handover,
+  normal,
+  kunit,
+  reportScripts,
 }:
-let
-  normal = import ./matrix.nix { inherit pkgs handover; };
-  kunit = import ./matrix.nix {
-    inherit pkgs;
-    handover = lab;
-  };
-in
 pkgs.runCommand "ilnp-sessions-kvm"
   {
     nativeBuildInputs = [ pkgs.python3 ];
@@ -23,5 +21,5 @@ pkgs.runCommand "ilnp-sessions-kvm"
     cp -r ${kunit.mode "c-route" "4"} "$out/route"
     cp -r ${kunit.mode "stress" null} "$out/stress-kunit"
     cp -r ${normal.mode "stress" null} "$out/stress-enabled"
-    python3 -B ${./.}/sessions.py "$out"
+    python3 -B ${reportScripts}/sessions.py "$out"
   ''

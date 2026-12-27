@@ -43,6 +43,7 @@ let
     # Pins: tool versions, and the upstream sources the patch series apply to.
     versions = call ./versions.nix { };
     pins = lib.importJSON ../upstream/pins.json;
+    fetchPin = key: pkgs.fetchurl { inherit (scope.pins.${key}) url hash; };
 
     # Builders.
     goSrc = call ./lib/goSource.nix { };

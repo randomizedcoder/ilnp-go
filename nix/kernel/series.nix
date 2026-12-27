@@ -1,4 +1,11 @@
-# The series, checksums and Linux commit mapping must agree in order.
+# nix/kernel/series.nix
+#
+# The reviewed Linux patch series (upstream/patches/linux), in order. The
+# series file, the checksums and the Linux commit mapping must agree line
+# by line; evaluation stops if they do not.
+#
+# Returns a list of { name, patch }, the shape buildLinux's kernelPatches
+# takes.
 { lib }:
 let
   dir = ../../upstream/patches/linux;

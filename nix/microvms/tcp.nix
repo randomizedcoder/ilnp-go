@@ -1,17 +1,18 @@
-# Keep each T06 guest run cacheable independently of the report.
+# nix/microvms/tcp.nix
+#
+# `test-ilnp-tcp` (T06): TCP over ILNP on both kernels, the MTU cases, the
+# stream scenarios and the shared-socket scenarios. Each guest run is
+# cached independently of the report.
 {
   pkgs,
   enabled,
   kunitKernel,
-  handover,
-  lab,
+  normal,
+  kunit,
+  configOf,
+  reportScripts,
 }:
 let
-  normal = import ./matrix.nix { inherit pkgs handover; };
-  kunit = import ./matrix.nix {
-    inherit pkgs;
-    handover = lab;
-  };
   inherit (normal) both;
 in
 pkgs.runCommand "ilnp-tcp-kvm"
@@ -23,8 +24,8 @@ pkgs.runCommand "ilnp-tcp-kvm"
     cp ${../../docs/linux-ilnp-testing-implementation-plan.md} "$out/plan.md"
     cp ${../../upstream/patches/linux}/{commits,SHA256SUMS} "$out/"
     sha256sum ${enabled}/bzImage ${kunitKernel}/bzImage > "$out/kernels.sha256"
-    cp ${enabled.dev}/lib/modules/7.4.0/build/.config "$out/enabled.config"
-    cp ${kunitKernel.dev}/lib/modules/7.4.0/build/.config "$out/kunit.config"
+    cp ${configOf enabled} "$out/enabled.config"
+    cp ${configOf kunitKernel} "$out/kunit.config"
     cp -r ${normal.mode "tcp" null} "$out/enabled"
     cp -r ${kunit.mode "tcp" null} "$out/kunit"
     ${normal.collect "mtu" (both [
@@ -45,5 +46,5 @@ pkgs.runCommand "ilnp-tcp-kvm"
       "MULTI-004-8-go"
       "MULTI-004-16-go"
     ])}
-    python3 -B ${./.}/tcp_report.py "$out"
+    python3 -B ${reportScripts}/tcp_report.py "$out"
   ''

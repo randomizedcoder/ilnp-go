@@ -1,12 +1,18 @@
-# One serial, opt-in KVM campaign. The timeout includes boot and teardown.
+# nix/microvms/soak.nix
+#
+# `test-ilnp-soak`: one serial, opt-in KVM campaign of up to four hours
+# (the timeout includes boot and teardown), then its report, packaged with
+# the scripts that replay it.
 {
   pkgs,
+  lib,
+  live,
   enabled,
   handover,
   trace,
+  configOf,
 }:
 let
-  live = import ./live.nix { inherit pkgs; };
   # Preserve one monotonic timeline, including teardown between modes.
   campaign =
     live.run "ilnp-soak-campaign"
@@ -20,9 +26,9 @@ let
         mkdir "$out"
         timeout --kill-after=30s 4h python3 -B ${./soak_run.py} "$out"
       '';
-  scripts = pkgs.lib.fileset.toSource {
+  scripts = lib.fileset.toSource {
     root = ./.;
-    fileset = pkgs.lib.fileset.unions [
+    fileset = lib.fileset.unions [
       ./conditions.py
       ./contract.py
       ./cycles.py
@@ -51,7 +57,7 @@ pkgs.runCommand "ilnp-soak-kvm"
     cp ${../../docs/linux-ilnp-testing-implementation-plan.md} plan.md
     cp -r ${../../upstream/patches/linux} series
     (cd series && sha256sum --check SHA256SUMS)
-    cp ${enabled.dev}/lib/modules/7.4.0/build/.config enabled.config
+    cp ${configOf enabled} enabled.config
     grep -qx 'CONFIG_IPV6_ILNP=y' enabled.config
     sha256sum ${enabled}/bzImage > kernel.sha256
     ln -s ${trace}/bin/ilnp-trace ilnp-trace

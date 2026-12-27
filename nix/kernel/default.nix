@@ -9,49 +9,49 @@
 #   kunit     enabled, plus the in-kernel unit tests
 #   kasan, kcsan  kunit, plus a sanitizer and lock proving
 #
-# Returns { packages }, and for ../microvms: kernels (the set above), probe
-# (the C selftest built from the patched tree) and reference (the published
-# 4.9.52 binaries).
+# Returns { packages }, and for ../microvms and ./development.nix:
+#
+#   kernels    the set above
+#   build      the builder behind them (./ilnp.nix)
+#   configOf   a kernel's .config path
+#   probe      the C selftest built from the patched tree
+#   reference  the published 4.9.52 binaries
 {
-  pkgs,
   lib,
   host,
+  callWith,
 }:
 
 let
-  build = import ./ilnp.nix;
-  variant =
-    args:
-    build (
-      {
-        inherit pkgs;
-        packaged = true;
-      }
-      // args
-    );
+  # The files here also get the checked patch series by name.
+  call = callWith { patchSeries = call ./series.nix { }; };
+
+  build = call ./ilnp.nix { };
+  packaged = args: build ({ packaged = true; } // args);
   sanitizer =
     debug:
-    variant {
+    packaged {
       inherit debug;
       enabled = true;
       kunit = true;
     };
   kernels = {
-    stock = build { inherit pkgs; };
-    enabled = variant { enabled = true; };
-    disabled = variant { };
-    kunit = variant {
+    stock = build { };
+    enabled = packaged { enabled = true; };
+    disabled = packaged { };
+    kunit = packaged {
       enabled = true;
       kunit = true;
     };
     kasan = sanitizer "kasan";
     kcsan = sanitizer "kcsan";
   };
-  reference = import ./reference.nix { inherit pkgs; };
+  reference = call ./reference.nix { };
 in
 {
-  inherit kernels reference;
-  probe = import ./selftest.nix { inherit pkgs; };
+  inherit kernels build reference;
+  probe = call ./selftest.nix { };
+  configOf = kernel: "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build/.config";
 
   packages =
     lib.optionalAttrs host.kvm {
@@ -66,6 +66,6 @@ in
     # The baselines unpack Linux trees, which need a case-sensitive file
     # system.
     // lib.optionalAttrs host.isLinux {
-      handover-baselines = import ./baselines.nix { inherit pkgs; };
+      handover-baselines = call ./baselines.nix { };
     };
 }

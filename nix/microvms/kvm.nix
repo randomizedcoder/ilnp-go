@@ -1,38 +1,54 @@
-# Explicit KVM target. Never depend on it from ordinary flake checks.
+# nix/microvms/kvm.nix
+#
+# Two targets from one file. Both record the build (pins, compiler, kernel
+# configs and hashes) and check the three kernels differ only in
+# CONFIG_IPV6_ILNP.
+#
+#   test-handover-kvm   boots the IPv6 and ILNP handovers in one live run
+#   test-ilnp-contract  (contract = true) collects five cached runs and
+#                       checks them against the plan with contract.py
+#
+# Explicit KVM targets. Never depend on them from ordinary flake checks.
 {
   pkgs,
+  lib,
+  pins,
+  versions,
+  live,
+  normal,
   handover,
   stock,
   enabled,
   disabled,
+  configOf,
+  reportScripts,
   contract ? false,
 }:
 let
-  inherit (import ./matrix.nix { inherit pkgs handover; }) mode;
-  live = import ./live.nix { inherit pkgs; };
+  inherit (normal) mode;
   run = if contract then pkgs.runCommand else live.run;
   variants = { inherit stock enabled disabled; };
   metadata = pkgs.writeText "ilnp-build.json" (
     builtins.toJSON {
-      inherit (builtins.fromJSON (builtins.readFile ../../upstream/pins.json)) linux;
-      nixpkgs = (builtins.fromJSON (builtins.readFile ../../flake.lock)).nodes.nixpkgs.locked.rev;
+      inherit (pins) linux;
+      nixpkgs = (lib.importJSON ../../flake.lock).nodes.nixpkgs.locked.rev;
       inherit (pkgs.stdenv.cc) version;
-      go = pkgs.go_1_27.version;
-      kernels = pkgs.lib.mapAttrs (_: toString) variants;
+      go = versions.go.version;
+      kernels = lib.mapAttrs (_: toString) variants;
     }
   );
 in
 run (if contract then "ilnp-contract-kvm" else "ilnp-handover-kvm")
-  (pkgs.lib.optionalAttrs (!contract) {
+  (lib.optionalAttrs (!contract) {
     nativeBuildInputs = [ handover ];
   })
   ''
     mkdir -p "$out"
     cp ${metadata} "$out/build.json"
     cp -r ${../../upstream/patches/linux} "$out/series"
-    ${pkgs.lib.concatStringsSep "\n" (
-      pkgs.lib.mapAttrsToList (name: kernel: ''
-        cp ${kernel.dev}/lib/modules/7.4.0/build/.config "$out/${name}.config"
+    ${lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (name: kernel: ''
+        cp ${configOf kernel} "$out/${name}.config"
         sha256sum ${kernel}/bzImage >> "$out/kernels.sha256"
       '') variants
     )}
@@ -50,7 +66,7 @@ run (if contract then "ilnp-contract-kvm" else "ilnp-handover-kvm")
           cp -r ${mode "disabled" null} "$out/disabled"
           cp -r ${mode "strict-errors" "12"} "$out/strict-errors"
           cp -r ${mode "c-handover" "12"} "$out/c-handover"
-          ${pkgs.python3}/bin/python3 ${./.}/contract.py "$out"
+          ${pkgs.python3}/bin/python3 ${reportScripts}/contract.py "$out"
         ''
       else
         ''

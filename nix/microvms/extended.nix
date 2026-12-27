@@ -1,12 +1,17 @@
-# Combine existing packages and run only the remaining two T10 labs here.
+# nix/microvms/extended.nix
+#
+# `test-ilnp-extended`: every suite, linked under one directory, plus the
+# two T10 Go runs that belong to no suite, and the report over all of it.
 {
   pkgs,
-  handover,
+  lib,
+  normal,
   suites,
   trace,
+  reportScripts,
 }:
 let
-  inherit (import ./matrix.nix { inherit pkgs handover; }) mode;
+  inherit (normal) mode;
   replay = pkgs.writeShellApplication {
     name = "ilnp-extended-report";
     runtimeInputs = [
@@ -16,17 +21,15 @@ let
       pkgs.python3
     ];
     text = ''
-      exec python3 -B ${./.}/extended_report.py "$@"
+      exec python3 -B ${reportScripts}/extended_report.py "$@"
     '';
   };
 in
 pkgs.runCommand "ilnp-extended-kvm" { } ''
   mkdir "$out"
   cd "$out"
-  ${pkgs.lib.concatStringsSep "\n" (
-    pkgs.lib.mapAttrsToList (
-      name: suite: "ln -s ${suite} ${pkgs.lib.removePrefix "test-ilnp-" name}"
-    ) suites
+  ${lib.concatStringsSep "\n" (
+    lib.mapAttrsToList (name: suite: "ln -s ${suite} ${lib.removePrefix "test-ilnp-" name}") suites
   )}
   ln -s contract/plan.md .
   ln -s ${replay}/bin/ilnp-extended-report replay

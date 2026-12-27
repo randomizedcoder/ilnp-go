@@ -58,7 +58,7 @@ asked for it. `call` is `lib.callPackageWith scope`, the function behind
 | `src` | the repository, unfiltered |
 | `host` | what this system can run: `isLinux`, `isDarwin`, `kvm` (x86_64 Linux) |
 | `versions` | `versions.nix`: the pinned tools |
-| `pins` | `upstream/pins.json`: the upstream sources the patch series apply to |
+| `pins`, `fetchPin` | `upstream/pins.json`: the upstream sources the patch series apply to; `fetchPin "linux"` fetches one |
 | `goSrc` | the repository without docs and Nix, so Go checks stay cached across those edits |
 | `goModules` | the vendored module tree; `goModules.vendoredSource` is the source with `vendor/` in place |
 | `mkGoBinary`, `mkGoCheck`, `mkLoggedCheck` | builders: one `cmd/` binary, one sandboxed Go check, one sandboxed check that keeps its log |
@@ -90,6 +90,36 @@ why.
 returns. A module therefore keeps its outputs under `packages`, `checks`
 and `apps`, and never returns a bare set of derivations.
 
+### Lab wiring
+
+`nix/kernel` and `nix/microvms` each add names of their own on top of the
+scope, with `callWith`. Only the files in that directory see them.
+
+| In | Name | What it is |
+|---|---|---|
+| `kernel/` | `patchSeries` | the reviewed Linux series, checked against its checksums and commit list |
+| `microvms/` | `stock`, `enabled`, `disabled`, `kunitKernel` | the guest kernels |
+| | `configOf` | a kernel's `.config` path |
+| | `handover` | the lab runner on the enabled kernel |
+| | `normal`, `kunit` | the matrix of that runner, and of the runner on the KUnit kernel: one cached derivation per live run, as in `normal.mode "tcp" null` or `kunit.variant "MULTI-001-go-4"` |
+| | `matrixFor` | the matrix of any other runner (the sanitizer builds use it) |
+| | `live` | the lock every live run holds, and the campaign's run id |
+| | `reportScripts` | the Python the report steps run |
+| | `campaignGoCheck`, `scapy` | host-side checks that carry the campaign's run id |
+| | `suites`, `wire`, `debugBuilds` | the suites, for the campaigns that combine them |
+| | `trace`, `reference` | `ilnp-trace`, and the published 4.9.52 binaries |
+
+A suite is three layers, and an edit reruns only the layers that read it:
+
+| Layer | Built from | Rerun by an edit to |
+|---|---|---|
+| Kernel | `kernel/ilnp.nix`, the pin, the patch series | the series or the kernel config |
+| Live run (one per mode or scenario) | the runner: kernels, guest images, `runner.py` and the scripts `handover.nix` lists | those scripts, a kernel, or the run's arguments |
+| Report | the live runs, `reportScripts`, the [test plan](../docs/linux-ilnp-testing-implementation-plan.md) | any `nix/microvms/*.py` that is not a test, or the test plan |
+
+Editing a `.nix` file or a test leaves all three cached, unless the edit
+changes what one of them is built from.
+
 ### Recipes
 
 | To add | Do |
@@ -100,6 +130,7 @@ and `apps`, and never returns a bare set of derivations.
 | A tool for the dev shell | Add it to `devTools` in `devshell.nix` |
 | A tool a check uses too | Pin it in `versions.nix`, and name `versions` in the arguments of the file that uses it |
 | A module | Write a file that returns `{ packages, checks, apps }`, then add it to `scope` and to `modules` in `default.nix` |
+| A lab suite | Write `nix/microvms/<suite>.nix`, naming `normal` or `kunit` for its runs and `reportScripts` for its report; add it to `suites` in `nix/microvms/default.nix`, which also links it into `test-ilnp-extended`; add a row to [Targets](#targets) |
 | A platform limit | Wrap the outputs in `lib.optionalAttrs host.isLinux { … }` in the module, and add a row to [Platforms](#platforms) |
 
 To see that a change to the Nix code did not change what is built, compare

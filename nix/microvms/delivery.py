@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import conditions
+import late_echo
 import recovery
 import soak
 
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
 
 type Json = dict[str, Any]
 type Send = Callable[[bytes], None]
-type LinkQueue = conditions.Forward | recovery.Replies | Queue
+type LinkQueue = conditions.Forward | recovery.Replies | Queue | late_echo.Echoes
 
 CALIBRATE = "T09-T01"
 REORDER = "MOVE-012"
@@ -148,7 +149,9 @@ def serve(queue: LinkQueue, sock: socket.socket, target: str) -> None:
 @contextmanager
 def link(tmp: str | Path, out: Path, case: str) -> Iterator[LinkQueue]:
     queue: LinkQueue
-    if case in conditions.QUEUED or case == soak.SEEDED:
+    if case == late_echo.CASE:
+        queue = late_echo.Echoes(case)
+    elif case in conditions.QUEUED or case == soak.SEEDED:
         queue = conditions.Forward(case)
     elif case in recovery.CASES:
         queue = recovery.Replies(case)

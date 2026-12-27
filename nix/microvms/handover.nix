@@ -37,6 +37,7 @@ let
       ./conditions.py
       ./cycles.py
       ./delivery.py
+      ./late_echo.py
       ./probe_log.py
       ./recovery.py
       ./path_matrix.py

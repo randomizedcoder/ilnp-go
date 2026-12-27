@@ -998,9 +998,10 @@ nix flake check path:. -L
 
 **ilnp-go and Linux** · Requires [T12](#t12-nix-packaging)
 
-- [ ] **T13-T01** Run acceptance. Execute the target matrix on the packaged candidate and finish with all nine unchanged L11 checks. Reconcile evidence and totals across variants and layers.
-- [ ] **T13-T02** Resolve regressions. Preserve the failing schedule, reduce it to a deterministic test, verify the correction and rerun adjacent boundaries and the original scenario. Link the evidence to the finding.
-- [ ] **T13-T03** Record exploratory observations. Keep the optional experiments separate. Document any unavailable topology or deferred run explicitly. Close this task when dispositions are recorded for every question.
+- [x] **T13-T01** Run acceptance. Execute the target matrix on the packaged candidate and finish with all nine unchanged L11 checks. Reconcile evidence and totals across variants and layers.
+- [x] **T13-T02** Resolve regressions. Preserve the failing schedule, reduce it to a deterministic test, verify the correction and rerun adjacent boundaries and the original scenario. Link the evidence to the finding.
+- The F018 reduced run is `nix build path:.#test-ilnp-late-echo --max-jobs 1 --keep-failed -L`. It releases an old-locator echo after the first ACK at both nonce sizes and saves the queue order with the usual packet captures.
+- [x] **T13-T03** Record exploratory observations. Keep the optional experiments separate. Document any unavailable topology or deferred run explicitly. Close this task when dispositions are recorded for every question.
 
 **Exit check** — Reconcile every required variant with the candidate and a run ID. Record release, endurance and debug verdicts separately. Publish unresolved limitations in the progress record.
 

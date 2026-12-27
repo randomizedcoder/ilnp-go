@@ -505,6 +505,25 @@ mypy --strict --no-warn-return-any --implicit-reexport --platform linux \
 
 ### Queued delivery
 
+The F018 regression target holds a server echo on the original locator
+until 50 ms after the first Locator Update ACK. It checks both nonce sizes,
+the queue order, the original socket's 43 markers across three moves and
+the independently decoded packet captures. Each run saves `queue.json`,
+the endpoint and router captures and a hashed `result.json`.
+
+```sh
+nix build path:.#test-ilnp-late-echo --max-jobs 1 --keep-failed -L
+```
+
+For one development run:
+
+```sh
+test-handover-vm --variant MOVE-001-go-12 --late-echo --artifacts /tmp/late-echo-12
+```
+
+The first move starts from an unbound socket, which exercises the kernel's
+previous-interface lookup.
+
 Run the T09 queue calibration, ten
 [locator recovery variants](../docs/linux-ilnp-testing-implementation-plan.md#t09-t02-cancel-and-retry-updates)
 and ten

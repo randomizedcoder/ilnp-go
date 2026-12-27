@@ -19,6 +19,7 @@ from typing import Any, cast
 import conditions
 import cycles
 import delivery
+import late_echo
 import path_matrix
 import recovery
 from probe_log import probe_log
@@ -447,7 +448,8 @@ class Guest:
             args += ["-netdev", f"dgram,id={local},local.type=unix,local.path={local},"
                      f"remote.type=unix,remote.path={remote}",
                      "-device", f"virtio-net-pci,netdev={local},mac={mac}"]
-            if role == "router" or (queue and local == "s0"):
+            if role == "router" or (queue and local == "s0") or (
+                    isinstance(queue, late_echo.Echoes) and role == "client" and local == "c0"):
                 args += ["-object", f"filter-dump,id=cap{local},netdev={local},"
                          f"file={out}/{local}.pcap,maxlen=65535"]
         (out / f"{role}.json").write_text(json.dumps(args))
@@ -803,6 +805,8 @@ def control(router: Guest, client: Guest, server: Guest, out: Path, progress: Pr
                 if case == conditions.INTERRUPT and expected and expected[-1].get("Set") == [1]:
                     cast(conditions.Forward, queue).marker = marker.encode()
                 if client.call("marker", marker, port) != marker:
+                    if isinstance(queue, late_echo.Echoes):
+                        (out / "client.kmsg").write_text("".join(client.call("kernel-log")))
                     raise RuntimeError("strict echo mismatch")
                 expected.append(dict(Link=link, Port=port, Marker=marker))
         check()
@@ -921,6 +925,8 @@ def control(router: Guest, client: Guest, server: Guest, out: Path, progress: Pr
     configured: set[int] = set()
     for step, i in enumerate(steps):
         progress(f"step {step} bring up r{i}")
+        if step == 1 and isinstance(queue, late_echo.Echoes):
+            queue.armed.set()
         previous = 0 if recovering else steps[step-1]
         event: Json = events[step-1] if step and events else {}
         idle: IdleState | None = None
@@ -1237,9 +1243,11 @@ def scenario(args: argparse.Namespace, out: Path, reference: str | None, cancel:
             if cancel:
                 result["cleanup"]["before"] = inventory(Path(tmp))
             queue: delivery.LinkQueue | None = None
-            if schedule and (schedule["case"] in delivery.CASES or schedule["case"] in recovery.CASES
-                             or schedule["case"] in conditions.QUEUED or schedule["case"] == soak.SEEDED):
-                queue = stack.enter_context(delivery.link(tmp, out, schedule["case"]))
+            if schedule and (getattr(args, "late_echo", False) or schedule["case"] in delivery.CASES
+                             or schedule["case"] in recovery.CASES or schedule["case"] in conditions.QUEUED
+                             or schedule["case"] == soak.SEEDED):
+                queue_case = late_echo.CASE if getattr(args, "late_echo", False) else schedule["case"]
+                queue = stack.enter_context(delivery.link(tmp, out, queue_case))
             guests = [Guest(stack, role, args.kernel if role == "router" else endpoint, image, tmp, out,
                             queue=queue, legacy=bool(reference and role != "router"))
                       for role, image in zip(ROLES, [args.images[0], *args.old_images] if reference else args.images)
@@ -1351,7 +1359,10 @@ def scenario(args: argparse.Namespace, out: Path, reference: str | None, cancel:
                 if schedule["case"] in conditions.CASES:
                     progress("link condition observations")
                     result["condition"] = conditions.check_run(out, schedule["case"], os.environ["ILNP_TRACE"])
-                if queue:
+                if isinstance(queue, late_echo.Echoes):
+                    progress("late echo release after Locator Update ACK")
+                    result["late_echo"] = late_echo.check_run(out)
+                elif queue:
                     progress("independent fixed segment delivery replay")
                     if schedule["case"] in recovery.CASES:
                         recovery.check_run(out, schedule["case"])
@@ -1405,9 +1416,12 @@ def main() -> None:
     selection.add_argument("--mode", choices=modes)
     selection.add_argument("--scenario", type=Path)
     selection.add_argument("--variant", help="one matrix entry, e.g. MOVE-001-go-4")
+    parser.add_argument("--late-echo", action="store_true", help="hold the first old-locator echo until after the ACK")
     parser.add_argument("--nonce", choices=["4", "12"])
     parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
+    if args.late_echo and args.variant not in ("MOVE-001-go-4", "MOVE-001-go-12"):
+        parser.error("--late-echo requires MOVE-001-go-4 or MOVE-001-go-12")
     if args.scenario or args.variant is not None:
         if args.nonce or "ILNP_DEV_KERNEL" not in os.environ:
             parser.error("--scenario or --variant requires a development kernel and supplies its own nonce size")

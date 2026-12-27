@@ -398,7 +398,8 @@ kernel. DDNS-090 onward need the ILNP kernel and run in the
 Moby's contribution rules differ from this repository's
 (`CONTRIBUTING.md:64-108` in moby):
 
-- Every commit has a `Signed-off-by` trailer from a real identity.
+- Every commit has a `Signed-off-by` trailer from a real identity: Dave
+  Seddon, with the address on the Linux patch series.
 - No `Co-Authored-By` trailer for an AI. The pull request description
   says which tools were used and ends with `Created with: …`.
 - Commit subjects start with the component, `libnetwork:`.
@@ -451,12 +452,10 @@ same PASS rule (`nix/vm/default.nix`).
 
 1. **Option name.** `com.docker.network.ilnp`, or a name that says DNS,
    such as `com.docker.network.dns.ilnp`?
-2. **Sign-off.** Which name and address go in `Signed-off-by` on the moby
-   commits?
-3. **Base.** `master`, or on top of `libnet-resolver-metrics` if that
+2. **Base.** `master`, or on top of `libnet-resolver-metrics` if that
    lands first?
-4. **L64 TTL.** 600 seconds matches AAAA. Phase 4 needs less. Lower it
+3. **L64 TTL.** 600 seconds matches AAAA. Phase 4 needs less. Lower it
    now?
-5. **Empty replies on every network.** D4 changes behaviour for networks
+4. **Empty replies on every network.** D4 changes behaviour for networks
    that never set the option. Limit it to ILNP networks instead, and
    accept SERVFAIL elsewhere?

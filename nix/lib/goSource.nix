@@ -1,9 +1,10 @@
 # nix/lib/goSource.nix
 #
 # The repository without the files no Go build or test reads: Markdown and
-# Nix outside testdata/, nix/, docs/, upstream/, the flake lock, build/ and result
-# links. Derivations built from it stay cached across docs- or Nix-only
-# changes. Repo-wide checks (nix-fmt, statix, deadnix) keep the full `src`.
+# Nix outside testdata/, nix/, docs/, upstream/, correspondence/, the flake
+# lock, build/ and result links. Derivations built from it stay cached
+# across docs-, correspondence- or Nix-only changes. Repo-wide checks
+# (nix-fmt, statix, deadnix) keep the full `src`.
 #
 # Returns the filtered source tree.
 { lib, src }:
@@ -17,6 +18,7 @@ let
     "build"
     ".git"
     ".github"
+    "correspondence"
   ];
   keep =
     path: type:

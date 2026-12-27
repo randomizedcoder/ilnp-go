@@ -3,17 +3,18 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from contract import migration, records
 from runner import KUNIT_VERSION, SERVER, check_kunit
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def read(path):
+def read(path: Path) -> Any:
     return json.loads(path.read_text())
 
 
-def result(path, mode, nonce=None):
+def result(path: Path, mode: str, nonce: str | None = None) -> Json:
     data = read(path / "result.json")
     if (data["mode"], data["nonce_size"]) != (mode, nonce):
         raise ValueError(f"unexpected mode or nonce in {path}")
@@ -29,7 +30,7 @@ def result(path, mode, nonce=None):
     return data
 
 
-def boot(path, run, kernel, role, required):
+def boot(path: Path, run: Json, kernel: str, role: str, required: set[str]) -> None:
     suite = run["kunit"]
     passed = check_kunit((path / f"{role}.log").read_text(errors="replace"))
     if (run["kernel"] != kernel or suite["version"] != KUNIT_VERSION
@@ -40,9 +41,9 @@ def boot(path, run, kernel, role, required):
         raise ValueError(f"unexpected session cases in {path}/{role}")
 
 
-def stress(output):
+def stress(output: str) -> dict[str, list[str]]:
     lines = output.splitlines()
-    expected = {"NETNS-001": [], "NETNS-002": [], "ROUTE-003": []}
+    expected: dict[str, list[str]] = {"NETNS-001": [], "NETNS-002": [], "ROUTE-003": []}
     for size in (4, 12):
         expected["NETNS-001"].append(f"NETNS-001 nonce={size} isolated=2 residual=0")
         expected["NETNS-002"].append(
@@ -58,7 +59,7 @@ def stress(output):
     return expected
 
 
-def cancellation(data, stage):
+def cancellation(data: Json, stage: str) -> Json:
     if (data["pass"] is not False or data["verdict"] != "inconclusive"
             or data["error"] != "KeyboardInterrupt()" or data["id"] != "NETNS-003"
             or data["variant"] != stage or data["first_failed_barrier"] != "cancel during " + stage):
@@ -76,7 +77,7 @@ def cancellation(data, stage):
     return cleanup
 
 
-def recovery(client, captures):
+def recovery(client: list[Any], captures: dict[str, Json]) -> Json:
     address = "2001:db8:10:1:14:4fff:ff20:ee65"
     failed = [(t, reply["ok"]) for t, args, reply in client
               if args == ["unreachable", SERVER, address, "c1"]]
@@ -97,12 +98,12 @@ def recovery(client, captures):
     return dict(blocked_seconds=failed[1][0] - failed[0][0], echoes=echoes, captures=captures)
 
 
-def report(out):
+def report(out: Path) -> list[Json]:
     rows = plan_rows((out / "plan.md").read_text(), ("| SESSION-", "| ROUTE-", "| NETNS-"), 22)
     required = {case for case, row in rows.items() if row["layers"] == ["KUnit"]}
     kernel = (out / "kernel.sha256").read_text().split()[1]
-    boots = []
-    observed = {}
+    boots: list[str] = []
+    observed: dict[str, Json] = {}
     for name, mode, nonce in (("handover", "c-handover", "12"), ("route", "c-route", "4")):
         path = out / name
         run = result(path, mode, nonce)

@@ -1,16 +1,18 @@
 """Host fixtures for the upper and lower T08 path boundaries."""
 import unittest
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import path_matrix
 import runner
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def evidence(case):
-    journal = []
+def evidence(case: str) -> list[Json]:
+    journal: list[Json] = []
 
-    def echoes(link):
+    def echoes(link: int) -> None:
         for _ in range(10):
             journal.append(dict(Port=9002, Marker=str(len(journal)), Link=link))
 
@@ -25,13 +27,13 @@ def evidence(case):
     return journal
 
 
-def link_changes(changes):
+def link_changes(changes: Iterable[tuple[int, str]]) -> list[Any]:
     return [(t, ["ip", "link", "set", f"c{i}", state], {"ok": ""})
             for t, (i, state) in enumerate(changes)]
 
 
 class OverlapTest(unittest.TestCase):
-    def test_plan(self):
+    def test_plan(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         rows = plan_rows(plan.read_text(), ("| MOVE-006/", "| MOVE-009/"), 4)
         for case, moves, markers in [("MOVE-006", 3, 70), ("MOVE-009", 0, 20)]:
@@ -44,7 +46,7 @@ class OverlapTest(unittest.TestCase):
                     wire = dict(Flows=1, Markers=markers, Exchanges=2*moves)
                     runner.check_schedule(schedule, wire, evidence(case))
 
-    def test_schedule_before_boot(self):
+    def test_schedule_before_boot(self) -> None:
         for description, case, event, edit in [
             ("premature cut", "MOVE-006", 1, dict(action="withdraw")),
             ("incomplete full set", "MOVE-006", 2, dict(locators=[3, 2])),
@@ -57,23 +59,24 @@ class OverlapTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "events"):
                     runner.resolve_scenario(schedule)
 
-    def test_order_despite_correct_totals(self):
+    def test_order_despite_correct_totals(self) -> None:
         schedule = runner.path_schedule("MOVE-006", "go", 12, 17)
-        for description, index, change in [
+        table: list[tuple[str, int, Json]] = [
             ("update on new path", 10, dict(Link=1)),
             ("old path data after ACK", 11, dict(Link=0)),
             ("wrong leading locator", 21, dict(Set=[0, 2, 1])),
             ("omitted middle locator", 32, dict(Set=[3, 0, 2])),
             ("withdrawn locator returns", 43, dict(Set=[3, 0, 2])),
             ("extra locator at finish", 65, dict(Set=[3, 2])),
-        ]:
+        ]
+        for description, index, change in table:
             with self.subTest(description=description, expected="reject journal"):
                 journal = evidence("MOVE-006")
                 journal[index].update(change)
                 with self.assertRaisesRegex(ValueError, "order"):
                     runner.check_schedule(schedule, dict(Flows=1, Markers=70, Exchanges=6), journal)
 
-    def test_overlap_capture(self):
+    def test_overlap_capture(self) -> None:
         ups = [(i, "up") for i in range(4)]
         downs = [(i, "down") for i in range(3)]
         for description, changes, updates, expected in [
@@ -90,7 +93,7 @@ class OverlapTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, expected):
                         path_matrix.check_capture(*args)
 
-    def test_stationary_capture(self):
+    def test_stationary_capture(self) -> None:
         for description, duration, updates, acks, expected in [
             ("exact lower limit", 20, 0, 0, None),
             ("one millisecond short", 19.999, 0, 0, "interval"),
@@ -110,7 +113,7 @@ class OverlapTest(unittest.TestCase):
 
 
 class PathReportTest(unittest.TestCase):
-    def test_matrix(self):
+    def test_matrix(self) -> None:
         import path_report
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         rows, schedules = path_report.variants(plan.read_text())
@@ -120,7 +123,7 @@ class PathReportTest(unittest.TestCase):
             with self.subTest(description=rows[key]["description"], expected=rows[key]["expected"]):
                 self.assertEqual(runner.resolve_scenario(schedule), schedule)
 
-    def test_query_positions(self):
+    def test_query_positions(self) -> None:
         for case, expected in [
             ("MOVE-006", [(10, 0), (21, 1), (32, 2), (43, 3), (54, 3), (65, 3), (76, 3)]),
             ("MOVE-009", [(10, 0), (20, 0)]),

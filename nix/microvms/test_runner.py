@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import runner
@@ -18,7 +19,7 @@ GOOD = (DATA / "ilnp-cache-v4.ktap").read_text()
 
 
 class KUnitTest(unittest.TestCase):
-    def test_baseline_requires_explicit_version(self):
+    def test_baseline_requires_explicit_version(self) -> None:
         self.assertEqual(runner.check_kunit(BASELINE, version=1), list(runner.KUNIT_BASE))
         with self.assertRaises(ValueError):
             runner.check_kunit(BASELINE)
@@ -31,14 +32,14 @@ class KUnitTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.check_kunit(GOOD, version=5)
 
-    def test_saved_log(self):
+    def test_saved_log(self) -> None:
         self.assertEqual(runner.check_kunit(GOOD), list(runner.KUNIT_CASES))
 
-    def test_unrelated_printk_between_headers(self):
+    def test_unrelated_printk_between_headers(self) -> None:
         log = GOOD.replace("1..1\n", "1..1\n[    5.655559] cfg80211: failed to load regulatory.db\n")
         self.assertEqual(runner.check_kunit(log), list(runner.KUNIT_CASES))
 
-    def test_reject_incomplete_or_inconsistent_results(self):
+    def test_reject_incomplete_or_inconsistent_results(self) -> None:
         cases = [
             ("missing suite", GOOD, "unrelated boot messages"),
             ("wrong plan", "1..16", "1..15"),
@@ -73,7 +74,7 @@ class KUnitTest(unittest.TestCase):
 
 
 class ResultTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.args = argparse.Namespace(mode="stress", kernel="stock", images=["r", "c", "s"], nonce="4")
         self.enterContext(patch.dict(os.environ, ILNP_DEV_KERNEL="enabled", ILNP_EXPECT_KUNIT="1"))
@@ -84,13 +85,13 @@ class ResultTest(unittest.TestCase):
         self.log = self.out / "client.log"
         self.log.write_text(GOOD)
 
-    def read(self):
+    def read(self) -> runner.Json:
         result = json.loads((self.out / "result.json").read_text())
         self.assertEqual(result["artifacts"], {"client.log": hashlib.sha256(self.log.read_bytes()).hexdigest()})
         self.assertEqual(result["pass"], result["verdict"] == "pass")
         return result
 
-    def test_pass(self):
+    def test_pass(self) -> None:
         runner.scenario(self.args, self.out, None)
         result = self.read()
         self.assertTrue(result["pass"])
@@ -98,7 +99,7 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(result["kunit"]["passed"]["client"], result["kunit"]["required"])
         self.assertEqual(result["observed"]["completed"], "stress")
 
-    def test_run_id(self):
+    def test_run_id(self) -> None:
         for label, tag, verdict in [
             ("default cache", "", "pass"),
             ("new campaign", "attempt-1", "pass"),
@@ -116,7 +117,7 @@ class ResultTest(unittest.TestCase):
                 self.assertEqual(saved["verdict"], verdict)
                 self.assertEqual(saved.get("run_id"), tag or None)
 
-    def test_mismatch_retains_log(self):
+    def test_mismatch_retains_log(self) -> None:
         self.log.write_text(GOOD.replace("ilnp_test_wire", "unexpected_case"))
         with self.assertRaisesRegex(ValueError, "ilnp_test_wire"):
             runner.scenario(self.args, self.out, None)
@@ -125,7 +126,7 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(result["first_failed_barrier"], "client ilnp-cache")
         self.assertIn("unexpected_case", result["observed"]["error"])
 
-    def test_interrupted(self):
+    def test_interrupted(self) -> None:
         self.call.side_effect = ["client", KeyboardInterrupt()]
         with self.assertRaises(KeyboardInterrupt):
             runner.scenario(self.args, self.out, None)
@@ -133,7 +134,7 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(result["verdict"], "inconclusive")
         self.assertEqual(result["first_failed_barrier"], "stress setup")
 
-    def test_boot_failure(self):
+    def test_boot_failure(self) -> None:
         self.call.side_effect = EOFError()
         with self.assertRaises(EOFError):
             runner.scenario(self.args, self.out, None)
@@ -141,7 +142,7 @@ class ResultTest(unittest.TestCase):
 
 
 class ScenarioTest(unittest.TestCase):
-    def test_plain_capture(self):
+    def test_plain_capture(self) -> None:
         out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         markers = [f"fixed-{i}-marker" for i in range(7)]
         (out / "plain.json").write_text(json.dumps({"port": 45678, "markers": markers}))
@@ -156,7 +157,7 @@ class ScenarioTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "fixed-2-marker"):
                 runner.check_plain(out)
 
-    def test_go_api_evidence(self):
+    def test_go_api_evidence(self) -> None:
         for role, operation in (("client", "dial"), ("server", "accepted")):
             start = f"15:15:52.601377 {operation}\r\n"
             frames = "".join(f"frame={i} cookie=1 api=ilnpnet\r\n" for i in range(22))
@@ -165,14 +166,14 @@ class ScenarioTest(unittest.TestCase):
                 with self.subTest(role=role, operation=operation), self.assertRaises(ValueError):
                     runner.check_ilnpnet(bad, role)
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.reverse = json.loads((Path(__file__).parent / "scenarios/reverse.json").read_text())
 
-    def test_reverse(self):
+    def test_reverse(self) -> None:
         self.assertEqual(runner.resolve_scenario(self.reverse), self.reverse)
 
-    def test_reject_before_boot(self):
-        cases = [
+    def test_reject_before_boot(self) -> None:
+        cases: list[tuple[str, runner.Json]] = [
             ("unknown version", dict(version=2)),
             ("boolean version", dict(version=True)),
             ("negative seed", dict(seed=-1)),
@@ -197,7 +198,7 @@ class ScenarioTest(unittest.TestCase):
             with self.subTest(description), self.assertRaises(ValueError):
                 runner.resolve_scenario({**self.reverse, **changes})
 
-    def test_scheduled_listeners(self):
+    def test_scheduled_listeners(self) -> None:
         for description, case, probe, ports, expected in [
             ("minimum port", "MOVE-002", "go", [1], "go-handover"),
             ("maximum port", "MOVE-002", "go", [65535], "go-handover"),
@@ -217,7 +218,7 @@ class ScenarioTest(unittest.TestCase):
                     args = runner.scheduled_args(argparse.Namespace(), runner.resolve_scenario(data))
                     self.assertEqual((args.mode, args.schedule["ports"]), (expected, ports))
 
-    def test_each_scheduled_listener_needs_its_own_markers(self):
+    def test_each_scheduled_listener_needs_its_own_markers(self) -> None:
         data = json.loads((Path(__file__).parent / "scenarios/two.json").read_text())
         schedule = runner.resolve_scenario(data)
         self.assertEqual(schedule, runner.path_schedule("MULTI-001", "go", 12, 17))
@@ -232,7 +233,7 @@ class ScenarioTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "marker count per port"):
                         runner.check_schedule(schedule, wire, journal)
 
-    def test_schedule_and_counts(self):
+    def test_schedule_and_counts(self) -> None:
         args = argparse.Namespace(mode="go-handover", kernel="stock", images=["r", "c", "s"],
                                   nonce="12", schedule=runner.resolve_scenario(self.reverse))
         self.enterContext(patch.dict(os.environ, ILNP_DEV_KERNEL="enabled", ILNP_EXPECT_KUNIT="0"))
@@ -244,7 +245,8 @@ class ScenarioTest(unittest.TestCase):
                 entries = [dict(Port=9002, Marker=str(i)) for i in range(markers)]
                 (out / "expectations.json").write_text(json.dumps(entries))
 
-                def boot(stack, role, kernel, image, tmp, artifacts, queue, legacy):
+                def boot(stack: Any, role: str, kernel: str, image: str, tmp: str, artifacts: Path,
+                         queue: Any, legacy: bool) -> argparse.Namespace:
                     self.assertFalse(legacy)
                     self.assertFalse(queue)
                     self.assertEqual(json.loads((artifacts / "scenario.json").read_text()), self.reverse)
@@ -263,7 +265,7 @@ class ScenarioTest(unittest.TestCase):
                 self.assertEqual(result["verdict"], verdict)
                 self.assertEqual((result["id"], result["variant"], result["seed"]), ("MOVE-002", "go-12", 17))
 
-    def test_path_matrix(self):
+    def test_path_matrix(self) -> None:
         out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         run = self.enterContext(patch.object(runner, "scenario"))
         runner.run_paths(argparse.Namespace(nonce=None), out)
@@ -276,7 +278,7 @@ class ScenarioTest(unittest.TestCase):
             self.assertEqual(args.nonce, str(data["nonce_bytes"]))
             self.assertEqual(args.mode == "go-reuse", data["case"] == "MOVE-004")
 
-    def test_path_failure_does_not_hide_later_results(self):
+    def test_path_failure_does_not_hide_later_results(self) -> None:
         out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         run = self.enterContext(patch.object(runner, "scenario"))
         run.side_effect = [RuntimeError("bad count")] + [None] * 5
@@ -286,7 +288,7 @@ class ScenarioTest(unittest.TestCase):
 
 
 class EndpointTest(unittest.TestCase):
-    def test_partial_serial_line(self):
+    def test_partial_serial_line(self) -> None:
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "client.log"
         record = b"frame=142 cookie=1 nonce_size=4 local=2001:db8:10:2::1 peer=2001:db8:1140:1000::2\r\n"
         expected = ("4", "2001:db8:10:2::1", "2001:db8:1140:1000::2")

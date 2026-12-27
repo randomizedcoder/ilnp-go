@@ -3,7 +3,9 @@ import copy
 import json
 import unittest
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import controls_report as controls
@@ -12,14 +14,17 @@ import path_report
 import runner
 import soak_report
 import unit_report
+from wire import Json
+
+type Entry = tuple[int, list[Any], Json]  # seconds, arguments, reply
 
 PLAN = (Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md").read_text()
 
 
-def fixtures():
+def fixtures() -> dict[str, list[Json]]:
     rows, _ = extended.required(PLAN)
     paths, _ = path_report.variants(PLAN)
-    suites = {name: [] for name in extended.SUITES}
+    suites: dict[str, list[Json]] = {name: [] for name in extended.SUITES}
     for case, row in unit_report.rows(PLAN).items():
         observed = {k: "passed" for k in row["layers"] if k in ("Go", "KUnit")}
         suites["unit"].append(dict(row, observed=observed, pending=[k for k in row["layers"] if k not in observed]))
@@ -45,16 +50,16 @@ def fixtures():
     return suites
 
 
-def connection(source, port):
+def connection(source: str, port: int) -> Entry:
     return (0, ["dial", source, runner.SERVER, port], {"ok": [source, 30000, 0, 0]})
 
 
-def echo(n, port=9000, error=None):
+def echo(n: int, port: int = 9000, error: str | None = None) -> Entry:
     marker = f"{n:032x}"
     return (0, ["echo", port, marker], {"ok": error or marker})
 
 
-def stock():
+def stock() -> list[Entry]:
     rows = [connection(controls.ACCESS[0], 9000)] + [echo(i) for i in range(10)]
     for i, source in enumerate(controls.ACCESS):
         if i == 1:
@@ -69,7 +74,7 @@ def stock():
 
 
 class ExtendedTest(unittest.TestCase):
-    def test_coverage(self):
+    def test_coverage(self) -> None:
         rows = extended.reconcile(PLAN, fixtures())
         self.assertEqual(Counter(r["priority"] for r in rows), {"P0": 185, "P1": 101})
         self.assertEqual(Counter(k for r in rows for k in r["sources"]),
@@ -85,7 +90,7 @@ class ExtendedTest(unittest.TestCase):
             with self.subTest(case=case, description=row["description"], expected=mapping):
                 self.assertEqual(row["sources"], mapping)
 
-    def test_missing_evidence(self):
+    def test_missing_evidence(self) -> None:
         valid = fixtures()
         for suite in valid:
             for index in (0, -1):
@@ -94,29 +99,31 @@ class ExtendedTest(unittest.TestCase):
                 with self.subTest(description=f"missing {removed['id']} in {suite}", expected="reject"):
                     with self.assertRaisesRegex(ValueError, "rows"):
                         extended.reconcile(PLAN, data)
-        for description, edit, expected in [
+        table: list[tuple[str, Callable[[dict[str, list[Json]]], object], str]] = [
             ("duplicate result", lambda d: d["wire"].__setitem__(0, d["wire"][1]), "duplicate"),
             ("unexpected skip", lambda d: d["controls"][0].update(verdict="skip"), "failed"),
             ("expected outcome changed", lambda d: d["tcp"][0].update(expected="other"), "wrong plan"),
             ("no kernel layer", lambda d: d["unit"][0].update(observed={"other": True}), "unit layers"),
             ("missing observation", lambda d: d["delivery"][0].update(observed={}), "empty evidence"),
             ("no locator suite", lambda d: d.pop("locators"), "missing or extra"),
-        ]:
+        ]
+        for description, edit, expected in table:
             data = copy.deepcopy(valid)
             edit(data)
             with self.subTest(description=description, expected=expected):
                 with self.assertRaisesRegex(ValueError, expected):
                     extended.reconcile(PLAN, data)
 
-    def test_stock(self):
-        for description, edit, expected in [
+    def test_stock(self) -> None:
+        table: list[tuple[str, Callable[[list[Entry]], object], str | None]] = [
             ("timeout after first cut", lambda rows: None, None),
             ("loss before cut", lambda rows: rows.__setitem__(13, echo(10, error="EOFError")), "cut order"),
             ("stream survives cut", lambda rows: rows.__setitem__(16, echo(11)), "cut order"),
             ("missing last probe", lambda rows: rows.pop(), "cut order"),
             ("repeated marker", lambda rows: rows.__setitem__(1, echo(1)), "repeated"),
             ("unexpected error", lambda rows: rows.__setitem__(16, echo(11, error="other")), "stock echo"),
-        ]:
+        ]
+        for description, edit, expected in table:
             rows = stock()
             edit(rows)
             with self.subTest(description=description, expected=expected or "pass"):
@@ -126,14 +133,15 @@ class ExtendedTest(unittest.TestCase):
                 else:
                     self.assertEqual(controls.stock(rows)["after_cut"], "TimeoutError")
 
-    def test_probes(self):
-        for description, edit, expected in [
+    def test_probes(self) -> None:
+        table: list[tuple[str, Callable[[list[Entry]], object], str | None]] = [
             ("four links", lambda rows: None, None),
             ("last UDP missing", lambda rows: rows.pop(), "incomplete"),
             ("wrong UDP reply", lambda rows: rows[-1][2].update(ok="wrong"), "mismatch"),
             ("wrong first source", lambda rows: rows[0][1].__setitem__(1, controls.FIXED), "connection"),
             ("wrong TCP reply", lambda rows: rows[1][2].update(ok="wrong"), "mismatch"),
-        ]:
+        ]
+        for description, edit, expected in table:
             rows = []
             for i, address in enumerate(controls.ACCESS):
                 marker = f"{i:032x}"
@@ -147,7 +155,7 @@ class ExtendedTest(unittest.TestCase):
                 else:
                     self.assertEqual(len(controls.probes(rows, controls.ACCESS)), 4)
 
-    def test_socket_json_roundtrip(self):
+    def test_socket_json_roundtrip(self) -> None:
         client = controls.ACCESS[0]
         server = runner.SERVER
         queries = [dict(role=role, link=0, barrier=10, sockets={"1": ["4", src, dst]})
@@ -157,8 +165,9 @@ class ExtendedTest(unittest.TestCase):
             data = soak_report.sockets(Path("."), dict(nonce_bytes=4, ports=[9002]), [(10, 0)])
         self.assertEqual(data, json.loads(json.dumps(data)))
 
-    def test_probe_windows(self):
-        client, router = [], []
+    def test_probe_windows(self) -> None:
+        client: list[Entry] = []
+        router: list[Entry] = []
         for i, state in enumerate(["up"] + ["up", "down"]*3):
             client.append((10*i, ["ip", "link", "set", "c0", state], {}))
             if state == "up":

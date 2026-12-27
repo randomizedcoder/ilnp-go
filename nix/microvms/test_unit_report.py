@@ -4,14 +4,15 @@ from pathlib import Path
 
 import runner
 import unit_report
+from wire import Json
 
 PLAN = (Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md").read_text()
 
 
 class UnitReportTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.passed = {role: list(runner.KUNIT_CASES) for role in ("client", "server")}
-        self.events = []
+        self.events: list[Json] = []
         for case, row in unit_report.rows(PLAN).items():
             if "Go" in row["layers"]:
                 package = ("" if case.startswith("NID-004") else "/internal/ilnpwire" if case.startswith("TRACE-")
@@ -19,7 +20,7 @@ class UnitReportTest(unittest.TestCase):
                 self.events.append(dict(Action="pass", Package=unit_report.MODULE + package,
                                         Test="TestExample/" + case, Elapsed=0))
 
-    def test_layers(self):
+    def test_layers(self) -> None:
         data = unit_report.reconcile(PLAN, self.events, self.passed)
         rows = {r["id"]: r for r in data["variants"]}
         self.assertEqual(len(rows), 170)
@@ -30,7 +31,7 @@ class UnitReportTest(unittest.TestCase):
             with self.subTest(description=layer, expected=expected):
                 self.assertEqual(sum(layer in r["observed"] for r in rows.values()), expected)
 
-    def test_missing_and_duplicate(self):
+    def test_missing_and_duplicate(self) -> None:
         first, *rest = self.events
         for description, events, expected in [
             ("missing first", rest, "missing Go results"),
@@ -45,7 +46,7 @@ class UnitReportTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, expected):
                     unit_report.reconcile(PLAN, events, self.passed)
 
-    def test_boot_coverage(self):
+    def test_boot_coverage(self) -> None:
         for role in self.passed:
             for index in (0, -1):
                 with self.subTest(description=f"{role} missing {index}", expected="reject incomplete suite"):

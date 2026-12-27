@@ -10,6 +10,7 @@ import path_report
 import runner
 import tcp_report
 from contract import records
+from wire import Json
 
 CASES = (
     ("paths", "MOVE-001-c-12"),
@@ -20,7 +21,7 @@ CASES = (
 )
 
 
-def report(root, trace="ilnp-trace"):
+def report(root: Path, trace: str | Path = "ilnp-trace") -> dict[str, Json]:
     images = []
     for line in (root / "kernels.sha256").read_text().splitlines():
         digest, image = line.split()
@@ -31,7 +32,7 @@ def report(root, trace="ilnp-trace"):
     enabled, kunit = images
     if enabled == kunit:
         raise ValueError("expected distinct enabled and KUnit kernels")
-    runs = {}
+    runs: dict[str, Json] = {}
     for group, name in CASES:
         path = root / group / name
         plan = runner.variant(name)

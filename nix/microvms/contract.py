@@ -3,20 +3,22 @@ import errno
 import hashlib
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def native_calls(case):
+def native_calls(case: str) -> list[str]:
     """Independent expected syscall transcripts for the x86_64 C fixture."""
-    def strict(size=4, length=4, error=0):
+    def strict(size: int = 4, length: int = 4, error: int = 0) -> str:
         return f"strict {size} {length} {error}"
 
-    def plain(size=0):
+    def plain(size: int = 0) -> str:
         return f"info 44 0 44 0 {size} 0 :: :: 165"
 
-    def query(capacity, local, peer, client):
+    def query(capacity: int, local: int, peer: int, client: bool) -> str:
         if capacity < 44:
             return f"info {capacity} {errno.EINVAL}"
         src, dst = (1, 2) if client else (2, 1)
@@ -52,11 +54,11 @@ def native_calls(case):
     return calls
 
 
-def records(path):
+def records(path: Path) -> list[Any]:
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-def refusal(path, disabled):
+def refusal(path: Path, disabled: bool) -> Json:
     """Check that the same ordinary service echoed fresh markers around the refusal."""
     port = 9001 if disabled else 9002
     operation = "disabled" if disabled else "reject-plain"
@@ -71,7 +73,7 @@ def refusal(path, disabled):
             events.append(reply["ok"])
     if len(events) != 3 or events[1] != expected or events[0] == events[2]:
         raise ValueError(f"{path.name} missing control or refusal: {events}")
-    observed = {"client": expected, "port": port, "echoes": [events[0], events[2]]}
+    observed: Json = {"client": expected, "port": port, "echoes": [events[0], events[2]]}
     if disabled:
         server = [reply["ok"] for _, args, reply in records(path / "server.jsonl") if args == ["disabled"]]
         if server != [expected]:
@@ -80,11 +82,11 @@ def refusal(path, disabled):
     return observed
 
 
-def migration(wire, queries, nonce="12", blocked=False):
+def migration(wire: Json, queries: list[Json], nonce: str = "12", blocked: bool = False) -> Json:
     if (wire["Flows"], wire["Markers"], wire["Exchanges"]) != (1, 31 if blocked else 21, 2):
         raise ValueError(f"unexpected C handover counts: {wire}")
-    cookies = {}
-    expected = []
+    cookies: dict[str, str] = {}
+    expected: list[Json] = []
     steps = ((10, 0), (20, 0), (22, 1), (33, 1)) if blocked else ((10, 0), (12, 1), (23, 1))
     for barrier, link in steps:
         mobile = f"2001:db8:10:{link}:14:4fff:ff20:ee65"
@@ -102,7 +104,7 @@ def migration(wire, queries, nonce="12", blocked=False):
     return {"C": queries, "KVM": wire}
 
 
-def reconcile(rows, native, live):
+def reconcile(rows: dict[str, Json], native: dict[str, list[str]], live: dict[str, Json]) -> Iterator[Json]:
     required = {case for case, row in rows.items() if row["layers"] == ["C"]}
     if required != native.keys():
         raise ValueError(f"native missing {required - native.keys()}, extra {native.keys() - required}")
@@ -119,10 +121,10 @@ def reconcile(rows, native, live):
         yield dict(row, observed=observed, verdict="pass")
 
 
-def report(out):
+def report(out: Path) -> list[Json]:
     rows = plan_rows((out / "plan.md").read_text(), "| ABI-", 31)
     kernels = json.loads((out / "build.json").read_text())["kernels"]
-    results = {}
+    results: dict[str, Json] = {}
     for mode in ("ipv6", "disabled", "abi", "strict-errors", "c-handover"):
         result = json.loads((out / mode / "result.json").read_text())
         kernel = {"ipv6": "stock", "disabled": "disabled"}.get(mode, "enabled")

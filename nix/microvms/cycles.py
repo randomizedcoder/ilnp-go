@@ -2,14 +2,22 @@
 import json
 import re
 import secrets
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from runner import Guest
+
+type Json = dict[str, Any]
+type Record = list[Any]  # [seconds, arguments, reply]
 
 COUNT = 100
 BUDGET = 1800
 REQUEST = 90
 
 
-def check(index, args, row, boot, seen, markers):
+def check(index: int, args: list[Any], row: Json, boot: str | None, seen: set[int], markers: set[str]) -> None:
     size = 4 if index % 2 else 12
     marker = row["echo"]
     if (args != ["cycle", index, size, marker] or row["size"] != size
@@ -27,12 +35,13 @@ def check(index, args, row, boot, seen, markers):
     markers.add(marker)
 
 
-def replay(entries):
+def replay(entries: list[Record]) -> Json:
     if len(entries) != COUNT + 1 or entries[0][1:] != [[], {"ok": "client"}]:
         raise ValueError("expected one guest and 100 cycles")
     started = previous = entries[0][0]
     boot = entries[1][2]["ok"]["boot"]
-    seen, markers = set(), set()
+    seen: set[int] = set()
+    markers: set[str] = set()
     for index, (end, args, reply) in enumerate(entries[1:], 1):
         if not 0 < end - previous <= REQUEST or end - started > BUDGET:
             raise ValueError(f"cycle {index} exceeded time budget")
@@ -41,9 +50,10 @@ def replay(entries):
     return dict(boot=boot, cycles=COUNT, namespaces=len(seen), echoes=len(markers), seconds=previous-started)
 
 
-def run(client, progress):
-    boot = None
-    seen, markers = set(), set()
+def run(client: Guest, progress: Callable[[str], None]) -> None:
+    boot: str | None = None
+    seen: set[int] = set()
+    markers: set[str] = set()
     for index in range(1, COUNT + 1):
         args = ["cycle", index, 4 if index % 2 else 12, secrets.token_hex(16)]
         progress(f"SOAK-003 cycle {index}")
@@ -54,7 +64,7 @@ def run(client, progress):
         print(f"SOAK-003 {index}/{COUNT} nonce={args[2]} echo verified, cleanup complete", flush=True)
 
 
-def report(path):
+def report(path: Path) -> Json:
     return replay([json.loads(line) for line in (path / "client.jsonl").read_text().splitlines()])
 
 

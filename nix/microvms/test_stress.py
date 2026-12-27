@@ -8,7 +8,7 @@ import stress
 
 
 class StressTest(unittest.TestCase):
-    def test_original_path(self):
+    def test_original_path(self) -> None:
         a, b, c = (socket.inet_pton(socket.AF_INET6, f"2001:db8:1::{n}") for n in (1, 2, 3))
         for description, nonce, local, peer, peer_nonce, negotiated, accepted in [
             ("short nonces", 4, b, a, 4, 1, True),

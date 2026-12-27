@@ -1,6 +1,12 @@
 """Routed T06 fixtures. Link numbers are the access interfaces on the router."""
 import re
 import secrets
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from runner import Guest
+
+type Json = dict[str, Any]
 
 CASES = {
     "MTU-003": [1500, 1280, 1500],
@@ -8,7 +14,7 @@ CASES = {
 }
 
 
-def configure(router, client, server, link, prefix, gateway, mtu):
+def configure(router: Guest, client: Guest, server: Guest, link: int, prefix: str, gateway: str, mtu: int) -> None:
     # Give the fixed peer the reverse path MTU before the first segment
     # on this locator. This test exercises route changes, not ICMP PTB.
     if mtu >= 1280:
@@ -17,24 +23,24 @@ def configure(router, client, server, link, prefix, gateway, mtu):
         guest.ip("link", "set", dev, "mtu", str(mtu))
 
 
-def check_device(guest, dev, mtu):
+def check_device(guest: Guest, dev: str, mtu: int) -> None:
     state = guest.call("mtu", dev)
     if state != dict(mtu=mtu, up=True, offloads=False):
         raise ValueError(f"unexpected device state on {dev}: {state}")
 
 
-def bulk(client, server, port, link, journal):
+def bulk(client: Guest, server: Guest, port: int, link: int, journal: list[Json]) -> Json:
     marker = secrets.token_hex(16)
     replies = [client.call("marker", "bulk " + marker, port), server.call("bulk-result", port)]
-    parsed = [re.fullmatch(r"bulk ([1-9]\d*) ([1-9]\d*)", reply) for reply in replies]
-    if not all(parsed) or parsed[0][1] != parsed[1][1]:
+    sent, received = (re.fullmatch(r"bulk ([1-9]\d*) ([1-9]\d*)", reply) for reply in replies)
+    if sent is None or received is None or sent[1] != received[1]:
         raise ValueError(f"inconsistent bulk replies: {replies}")
-    seq = int(parsed[0][1])
+    seq = int(sent[1])
     journal.append(dict(Link=link, Port=port, Marker=marker, Control="bulk", Sequence=seq))
-    return dict(link=link, sequence=seq, mss=[int(m[2]) for m in parsed])
+    return dict(link=link, sequence=seq, mss=[int(sent[2]), int(received[2])])
 
 
-def check(schedule, wire, journal, samples):
+def check(schedule: Json, wire: Json, journal: list[Json], samples: list[Json]) -> None:
     mtus = CASES[schedule["case"]]
     links = [i if mtu >= 1280 else 0 for i, mtu in enumerate(mtus)]
     controls = [e for e in journal if "Control" in e]

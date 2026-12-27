@@ -11,7 +11,7 @@ PLAN = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementa
 KTAP = (Path(__file__).parent / "testdata/ilnp-cache-v4.ktap").read_text()
 
 
-def messages(kind, role):
+def messages(kind: str, role: str) -> list[str]:
     lines = ["Linux version 7.4.0"]
     if role != "router":
         lines.extend([runner.SANITIZERS[kind], "Lock dependency validator: test", *KTAP.splitlines()])
@@ -20,7 +20,7 @@ def messages(kind, role):
 
 
 class DebugTest(unittest.TestCase):
-    def test_matrix(self):
+    def test_matrix(self) -> None:
         plan = PLAN.read_text()
         rows = debug_report.variants(plan)
         for name, row in rows.items():
@@ -30,7 +30,7 @@ class DebugTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         debug_report.variants(altered)
 
-    def test_config(self):
+    def test_config(self) -> None:
         for kind, active in (("kasan", "KASAN_GENERIC"), ("kcsan", "KCSAN_EARLY_ENABLE")):
             flags = ["IPV6_ILNP", "IPV6_ILNP_KUNIT_TEST", "KUNIT", "PROVE_LOCKING", "LOCKDEP", kind.upper(), active]
             config = "".join(f"CONFIG_{flag}=y\n" for flag in flags)
@@ -42,7 +42,7 @@ class DebugTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 debug_report.check_config(kind, config + "CONFIG_KASAN=y\nCONFIG_KCSAN=y\n")
 
-    def test_kernel_log(self):
+    def test_kernel_log(self) -> None:
         for role in runner.ROLES:
             for kind in runner.SANITIZERS:
                 with self.subTest(role=role, description=f"complete {kind} boot", expected="pass"):
@@ -64,7 +64,7 @@ class DebugTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, expected):
                     runner.debug_log(altered, "client", "kasan")
 
-    def test_diagnostics_after_passing_ktap(self):
+    def test_diagnostics_after_passing_ktap(self) -> None:
         good = messages("kcsan", "server")
         for diagnostic in ("WARNING:", "BUG: KASAN:", "BUG: KCSAN: data-race", "possible circular locking",
                            "inconsistent lock state", "suspicious RCU usage", "Kernel panic", "Oops:"):
@@ -74,7 +74,7 @@ class DebugTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "kernel fault"):
                     runner.debug_log(late, "server", "kcsan")
 
-    def test_replay(self):
+    def test_replay(self) -> None:
         out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         raw = messages("kasan", "client")
         (out / "client.json").write_text(json.dumps(["-kernel", "image"]))

@@ -11,10 +11,10 @@ from contract import records
 from runner import SERVER, check_schedule, go_cookies, resolve_scenario
 from sessions import read, result
 from soak_run import BUDGET, MODES, run
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def check_times(times, intervals):
+def check_times(times: list[float], intervals: list[tuple[float, float]]) -> None:
     if (len(times) != len(MODES) + 1 or not 0 < times[-1] - times[0] <= BUDGET
             or len(intervals) != 34):
         raise ValueError("incomplete campaign or four-hour limit exceeded")
@@ -26,7 +26,7 @@ def check_times(times, intervals):
             lower = end
 
 
-def manifest(out):
+def manifest(out: Path) -> str:
     files = [out / name for name in ("plan.md", "enabled.config", "kernel.sha256", "timing.json",
                                       "variants.json", "ilnp-trace")]
     files.extend(sorted((out / "series").iterdir()))
@@ -39,7 +39,7 @@ def manifest(out):
     return "".join(lines)
 
 
-def check_campaign(out):
+def check_campaign(out: Path) -> None:
     paths = [out / "endurance", *(out / "seeded" / f"seed-{i:02}" for i in range(32)), out / "cycles"]
     if set((out / "seeded").iterdir()) != set(paths[1:-1]):
         raise ValueError("expected exactly 32 seed directories")
@@ -52,11 +52,11 @@ def check_campaign(out):
         raise ValueError("unexpected endurance kernel")
 
 
-def sockets(path, plan, positions):
+def sockets(path: Path, plan: Json, positions: list[tuple[int, int]]) -> dict[str, dict[str, str]]:
     queries = records(path / "queries.jsonl")
     if len(queries) != len(positions) * 2:
         raise ValueError("wrong query count")
-    identities = {}
+    identities: dict[str, set[str]] = {}
     for i, (barrier, link) in enumerate(positions):
         mobile = f"2001:db8:10:{link}:14:4fff:ff20:ee65"
         for j, (role, src, dst) in enumerate((("client", mobile, SERVER), ("server", SERVER, mobile))):
@@ -70,7 +70,7 @@ def sockets(path, plan, positions):
             for role in identities}
 
 
-def replay(path, trace="ilnp-trace", kernel=None):
+def replay(path: Path, trace: str | Path = "ilnp-trace", kernel: str | None = None) -> Json:
     plan = resolve_scenario(read(path / "scenario.json"))
     if plan["case"] not in soak.CASES:
         raise ValueError("expected endurance case")
@@ -88,7 +88,7 @@ def replay(path, trace="ilnp-trace", kernel=None):
     check_schedule(plan, wire, journal)
     chunks = soak.replay_chunks(path, plan, journal, wire, trace)
     cookies = sockets(path, plan, soak.barriers(plan, journal))
-    queue = []
+    queue: list[Json] = []
     if plan["case"] == soak.SEEDED:
         delivery = json.loads(subprocess.check_output(command + ["-delivery"], timeout=15))
         if delivery != wire or delivery != run["delivery"]:
@@ -103,13 +103,13 @@ def replay(path, trace="ilnp-trace", kernel=None):
     return dict(wire=wire, cookies=cookies, timing=timing, **chunks, **progress)
 
 
-def report(out, trace="ilnp-trace"):
+def report(out: Path, trace: str | Path = "ilnp-trace") -> list[Json]:
     document = out / "plan.md"
     if not document.exists():
         document = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
     rows = plan_rows(document.read_text(), ("| SOAK-001 ", "| SOAK-002/", "| SOAK-003 "), 34)
     kernel = read(out / "endurance/result.json")["kernel"]
-    seen = set()
+    seen: set[str] = set()
     for seed in [None, *range(32)]:
         path = out / "endurance" if seed is None else out / "seeded" / f"seed-{seed:02}"
         key = soak.LONG if seed is None else f"{soak.SEEDED}/seed-{seed:02}"

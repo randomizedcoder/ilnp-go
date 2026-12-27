@@ -12,10 +12,10 @@ import recovery
 from path_report import replay
 from runner import path_schedule, probes
 from sessions import read
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def missing_drop(path, trace, nonce, events):
+def missing_drop(path: Path, trace: str | Path, nonce: int, events: list[Json]) -> None:
     # Change one input in a copy. Require the schedule failure specifically,
     # so a missing executable, capture or unrelated error cannot pass.
     with tempfile.TemporaryDirectory() as tmp:
@@ -30,7 +30,7 @@ def missing_drop(path, trace, nonce, events):
             raise ValueError(f"unexpected replay with missing drop: {check}")
 
 
-def check_delivery(path, kernel, schedule, trace):
+def check_delivery(path: Path, kernel: str, schedule: Json, trace: str | Path) -> Json:
     case, nonce = schedule["case"], schedule["nonce_bytes"]
     observed = replay(path, kernel, schedule, trace)
     if case == conditions.READY:
@@ -58,13 +58,13 @@ def check_delivery(path, kernel, schedule, trace):
     return observed
 
 
-def report(out, trace="ilnp-trace"):
+def report(out: Path, trace: str | Path = "ilnp-trace") -> Json:
     kernel = (out / "kernels.sha256").read_text().split()[1]
     modes = {delivery.CALIBRATE: "calibrate", delivery.REORDER: "reorder",
              **dict.fromkeys(recovery.CASES, "recovery"), **dict.fromkeys(conditions.CASES, "conditions")}
     prefixes = tuple(f"| {case.partition('/')[0]}/" for case in modes if case != delivery.CALIBRATE)
     rows = plan_rows((out / "plan.md").read_text(), prefixes, 20)
-    calibration = {}
+    calibration: dict[str, Json] = {}
     for case, mode in modes.items():
         for probe in probes(case):
             for nonce in (4, 12):

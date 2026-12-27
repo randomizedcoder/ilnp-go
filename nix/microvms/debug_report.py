@@ -13,13 +13,13 @@ from contract import migration, records
 from delivery_report import check_delivery
 from path_report import check_timing
 from sessions import read, result
-from wire import plan_rows
+from wire import Json, plan_rows
 
 SIZES = (4, 12)
 MOVES = (recovery.CANCEL, recovery.RETRY)
 
 
-def run(root, lab):
+def run(root: Path, lab: str) -> None:
     root.mkdir()
     for mode in ("stress", "tcp"):
         subprocess.run([lab, "--mode", mode, "--artifacts", root / mode], check=True)
@@ -32,7 +32,7 @@ def run(root, lab):
             subprocess.run([lab, "--scenario", schedule, "--artifacts", schedule.with_suffix("")], check=True)
 
 
-def variants(plan):
+def variants(plan: str) -> dict[str, Json]:
     rows = plan_rows(plan, "| SOAK-004/", 16)
     for kind in runner.SANITIZERS:
         for size in SIZES:
@@ -45,7 +45,7 @@ def variants(plan):
     return rows
 
 
-def check_config(kind, text):
+def check_config(kind: str, text: str) -> None:
     options = {line.removeprefix("CONFIG_")[:-2] for line in text.splitlines()
                if line.startswith("CONFIG_") and line.endswith("=y")}
     required = {"IPV6_ILNP", "IPV6_ILNP_KUNIT_TEST", "KUNIT", "PROVE_LOCKING", "LOCKDEP",
@@ -54,11 +54,11 @@ def check_config(kind, text):
         raise ValueError(f"wrong {kind} configuration")
 
 
-def logs(path, kind, kernel, data):
+def logs(path: Path, kind: str, kernel: str, data: Json) -> list[str]:
     roles = ("client",) if data["mode"] in ("stress", "tcp") else runner.ROLES
     if data["kernel"] != kernel or data["debug"] != kind or data["first_failed_barrier"] is not None:
         raise ValueError(f"wrong debug build or failed barrier in {path}")
-    passed = {}
+    passed: dict[str, list[str]] = {}
     for role in roles:
         command = read(path / f"{role}.json")
         if role != "router" and command[command.index("-kernel")+1] != kernel:
@@ -76,7 +76,7 @@ def logs(path, kind, kernel, data):
     return list(passed)
 
 
-def control(path, size, data, trace):
+def control(path: Path, size: int, data: Json, trace: str | Path) -> Json:
     wire = json.loads(subprocess.check_output([trace, "-dir", path, "-nonce", str(size)], timeout=10))
     if wire != data["wire"] or wire != data["observed"] or wire != read(path / "verification.json"):
         raise ValueError(f"C handover replay differs in {path}")
@@ -86,12 +86,12 @@ def control(path, size, data, trace):
     return dict(wire=wire, timing=check_timing(path, 1))
 
 
-def report(out, trace="ilnp-trace"):
+def report(out: Path, trace: str | Path = "ilnp-trace") -> Json:
     rows = variants((out / "plan.md").read_text())
     images = (out / "kernels.sha256").read_text().splitlines()
     if len(images) != 2 or len({line.split()[0] for line in images}) != 2:
         raise ValueError("expected two distinct debug kernels")
-    builds = {}
+    builds: dict[str, Json] = {}
     for kind, line in zip(sorted(runner.SANITIZERS), images, strict=True):
         digest, kernel = line.split()
         with open(kernel, "rb") as f:
@@ -99,9 +99,9 @@ def report(out, trace="ilnp-trace"):
                 raise ValueError(f"wrong {kind} image hash")
         check_config(kind, (out / f"{kind}.config").read_text())
         root = out / kind
-        boots = {}
+        boots: dict[str, list[str]] = {}
 
-        def checked(name, mode, size=None):
+        def checked(name: str, mode: str, size: int | None = None) -> Json:
             path = root / name
             data = result(path, mode, str(size) if size else None)
             boots[name] = logs(path, kind, kernel, data)
@@ -111,7 +111,7 @@ def report(out, trace="ilnp-trace"):
         output, = [reply["ok"] for _, args, reply in records(root / "stress/client.jsonl") if args == ["stress"]]
         events = sessions.stress(output)
         tcp = tcp_report.reconcile(checked("tcp", "tcp"), records(root / "tcp/client.jsonl")[:-1])
-        controls = {}
+        controls: dict[str, Json] = {}
         for size in SIZES:
             prefix = f"SOAK-004/{kind}-{size}-"
             controls[str(size)] = control(root / f"c-{size}", size, checked(f"c-{size}", "c-handover", size), trace)

@@ -3,15 +3,16 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import conditions
 import runner
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def journal(count):
-    def marker(link, i):
+def journal(count: int) -> list[Json]:
+    def marker(link: int, i: int) -> Json:
         return dict(Link=link, Port=9002, Marker=f"{i:032x}")
 
     return ([marker(0, i) for i in range(count)]
@@ -19,7 +20,7 @@ def journal(count):
             + [marker(1, i) for i in range(count+1, count+11)])
 
 
-def write_transcript(path, count, times, controls):
+def write_transcript(path: Path, count: int, times: list[float], controls: list[Any]) -> None:
     rows = journal(count)
     (path / "expectations.json").write_text(json.dumps(rows))
     echoes = [(t, ["marker", m, 9002], dict(ok=m))
@@ -28,7 +29,7 @@ def write_transcript(path, count, times, controls):
 
 
 class ConditionsTest(unittest.TestCase):
-    def test_plan(self):
+    def test_plan(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         rows = plan_rows(plan.read_text(), ("| MOVE-010/", "| MOVE-011/", "| MOVE-014/"), 8)
         for case, count, field, ms in [
@@ -55,7 +56,7 @@ class ConditionsTest(unittest.TestCase):
                         runner.resolve_scenario(schedule)
         self.assertFalse(rows)
 
-    def test_ready(self):
+    def test_ready(self) -> None:
         address = conditions.ADDRESS
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
@@ -85,7 +86,7 @@ class ConditionsTest(unittest.TestCase):
                         else:
                             self.assertEqual(conditions.check_ready(path, "trace"), dict(tentative_seconds=interval))
 
-    def test_queue_window(self):
+    def test_queue_window(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             for description, case, starts, duration, first, expected in [
@@ -108,10 +109,10 @@ class ConditionsTest(unittest.TestCase):
                     else:
                         self.assertEqual(conditions.check_queue(path, case)["minimum_ns"], duration)
 
-    def test_forward(self):
+    def test_forward(self) -> None:
         marker = b"x"*32
 
-        def frame(link, protocol, data=marker):
+        def frame(link: int, protocol: int, data: bytes = marker) -> bytes:
             ip = bytearray(132)
             ip[4:7] = bytes([0, 92, 60])
             ip[8:16] = bytes.fromhex("20010db8001000") + bytes([link])
@@ -124,7 +125,7 @@ class ConditionsTest(unittest.TestCase):
             with self.subTest(description=case, expected=ordinals), patch("conditions.time.sleep") as sleep:
                 queue = conditions.Forward(case)
                 queue.marker = marker
-                sent = []
+                sent: list[bytes] = []
                 for packet in frames:
                     queue.forward(packet, sent.append)
                 self.assertEqual(sent, frames)

@@ -2,21 +2,25 @@
 import json
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import runner
 import soak
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def fixture(plan):
-    rows, log, queue = [], [], []
+def fixture(plan: Json) -> tuple[list[Json], list[Any], list[Json]]:
+    rows: list[Json] = []
+    log: list[Any] = []
+    queue: list[Json] = []
 
-    def record(args, ok=""):
+    def record(args: list[Any], ok: str = "") -> None:
         log.append((len(log), args, {"ok": ok}))
 
-    def echoes(link, count):
+    def echoes(link: int, count: int) -> None:
         for _ in range(count):
             for p in plan["ports"]:
                 marker = f"{len(rows):032x}"
@@ -43,7 +47,7 @@ def fixture(plan):
 
 
 class SoakTest(unittest.TestCase):
-    def test_plan(self):
+    def test_plan(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         rows = plan_rows(plan.read_text(), ("| SOAK-001 ", "| SOAK-002/"), 33)
         for seed in [None, *range(32)]:
@@ -73,7 +77,7 @@ class SoakTest(unittest.TestCase):
                 soak.check_transcript(data, entries, transcript, events)
         self.assertFalse(rows)
 
-    def test_invalid_input(self):
+    def test_invalid_input(self) -> None:
         for seed in (-1, 32, True, 1.0):
             with self.subTest(description="out-of-range or non-integer seed", seed=seed, expected="reject"):
                 with self.assertRaises(ValueError):
@@ -89,8 +93,8 @@ class SoakTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     runner.resolve_scenario(plan)
 
-    def test_reconcile(self):
-        for description, edit, expected in [
+    def test_reconcile(self) -> None:
+        table: list[tuple[str, Callable[[list[Json], list[Any], list[Json]], object], str]] = [
             ("missing withdrawal", lambda j, t, q: j.pop(23), "order"),
             ("wrong overlap link", lambda j, t, q: j[21].update(Link=3), "order"),
             ("echo on wrong port", lambda j, t, q: t[1][1].__setitem__(2, 9003), "marker"),
@@ -98,7 +102,8 @@ class SoakTest(unittest.TestCase):
             ("one ns short", lambda j, t, q: q[2].update(OutputNS=q[2]["OutputNS"]-1), "delay"),
             ("no delayed packets", lambda j, t, q: q.clear(), "delay"),
             ("delay before boot", lambda j, t, q: q.append(dict(InputNS=0)), "outside"),
-        ]:
+        ]
+        for description, edit, expected in table:
             with self.subTest(description=description, expected=expected):
                 plan = soak.schedule(31)
                 journal, transcript, events = fixture(plan)
@@ -107,18 +112,19 @@ class SoakTest(unittest.TestCase):
                     soak.barriers(plan, journal)
                     soak.check_transcript(plan, journal, transcript, events)
 
-    def test_checkpoints(self):
+    def test_checkpoints(self) -> None:
         plan = soak.schedule(0)
         journal, _, _ = fixture(plan)
         positions = [10] + [10 + 13*i + j for i in range(4) for j in (1, 2, 3, 13)] + [62]
         wire = dict(Flows=1, Exchanges=8, Markers=54, Packets=126)
         final = dict(wire, SHA256={"9002": "a"*64})
-        for description, edit, expected in [
+        table: list[tuple[str, Callable[[list[Json]], object], str | None]] = [
             ("all 18 checkpoints", lambda c: None, None),
             ("missing last pause", lambda c: c.pop(), "checkpoint order"),
             ("beyond closed file", lambda c: c[0]["ends"].__setitem__(0, 101), "capture boundary"),
             ("changed digest", lambda c: c[3]["result"].update(SHA256={}), "checkpoint mismatch"),
-        ]:
+        ]
+        for description, edit, expected in table:
             with self.subTest(description=description, expected=expected), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp)
                 chunks = [dict(ends=[100]*5, barrier=n, result=final.copy()) for n in positions]
@@ -135,7 +141,7 @@ class SoakTest(unittest.TestCase):
                         self.assertEqual(result, dict(chunks=18, sha256=final["SHA256"]))
                         self.assertEqual([e for call in send.call_args_list for e in call.args[1]], journal)
 
-    def test_campaign_boundaries(self):
+    def test_campaign_boundaries(self) -> None:
         import soak_run
 
         for description, failure, expected in [
@@ -146,7 +152,7 @@ class SoakTest(unittest.TestCase):
                 root = Path(tmp)
                 started = []
 
-                def invoke(args, check):
+                def invoke(args: list[Any], check: bool) -> None:
                     mode = args[2]
                     self.assertTrue(check)
                     self.assertEqual(args, ["test-handover-vm", "--mode", mode, "--artifacts", root / mode])
@@ -164,11 +170,11 @@ class SoakTest(unittest.TestCase):
                 self.assertEqual(started, ["endurance", "seeded", "cycles"][:min(len(expected), 3)])
                 self.assertEqual(json.loads((root / "timing.json").read_text()), expected)
 
-    def test_campaign_time(self):
+    def test_campaign_time(self) -> None:
         from soak_report import BUDGET, check_times
 
-        intervals = [(2*i, 2*i+1) for i in range(34)]
-        for description, times, runs, expected in [
+        intervals: list[tuple[float, float]] = [(2*i, 2*i+1) for i in range(34)]
+        table: list[tuple[str, list[float], list[tuple[float, float]], str | None]] = [
             ("serial run", [0, 1, 65, 67], intervals, None),
             ("exact four-hour limit", [0, 1, 65, BUDGET], intervals, None),
             ("one millisecond over", [0, 1, 65, BUDGET+.001], intervals, "four-hour"),
@@ -179,7 +185,8 @@ class SoakTest(unittest.TestCase):
             ("seed before boot", [0, 3, 65, 67], intervals, "seeded"),
             ("overlapping seeds", [0, 1, 65, 67], intervals[:2]+[(2.5, 5)]+intervals[3:], "seeded"),
             ("clock runs backwards", [0, 1, 65, 67], intervals[:-1]+[(67, 66)], "cycles"),
-        ]:
+        ]
+        for description, times, runs, expected in table:
             with self.subTest(description=description, expected=expected or "pass"):
                 if expected:
                     with self.assertRaisesRegex(ValueError, expected):

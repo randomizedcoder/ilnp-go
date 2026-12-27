@@ -37,4 +37,12 @@
   # Independent packet builder for the ilnpv6 wire fixtures
   # (ilnpv6/testdata/scapy_fixtures.py).
   scapy = pkgs.python3.withPackages (p: [ p.scapy ]);
+
+  # Python type checking (checks.python-types). mypy reads scapy's own
+  # annotations to check the fixture builder, so both share one environment.
+  pythonTypes = pkgs.python3.withPackages (p: [
+    p.mypy
+    p.scapy
+  ]);
+  inherit (pkgs) ruff;
 }

@@ -5,28 +5,37 @@ import secrets
 import socket
 import threading
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import conditions
 import recovery
 import soak
+
+if TYPE_CHECKING:
+    from runner import Guest
+
+type Json = dict[str, Any]
+type Send = Callable[[bytes], None]
+type LinkQueue = conditions.Forward | recovery.Replies | Queue
 
 CALIBRATE = "T09-T01"
 REORDER = "MOVE-012"
 CASES = {CALIBRATE: [0], REORDER: [0, 1]}
 
 
-def actions(case):
+def actions(case: str) -> list[Json]:
     pair = [dict(action="reorder", link=0)]
     if case == CALIBRATE:
         return pair + [dict(action="delay", link=0, milliseconds=25), dict(action="drop", link=0)]
     return pair + [dict(action="move", to=1)]
 
 
-def barriers(case, entries):
+def barriers(case: str, entries: list[Json]) -> list[tuple[int, int]]:
     positions = [(10, 0)]
-    expected = [0] * 10 + ["pair"]
+    expected: list[Any] = [0] * 10 + ["pair"]
     if case == CALIBRATE:
         expected.extend([0] * 12)
         positions.append((23, 0))
@@ -50,16 +59,16 @@ class Queue:
     source = "rs"
     target = "s0"
 
-    def __init__(self, case):
+    def __init__(self, case: str) -> None:
         self.case = case
         self.first, self.second, self.delay, self.drop = [secrets.token_hex(16) for _ in range(4)]
-        self.events = []
-        self.held = None
+        self.events: list[Json] = []
+        self.held: bytes | None = None
         self.entered = self.sent = 0
         self.stopped = threading.Event()
-        self.error = None
+        self.error: Exception | None = None
 
-    def exercise(self, client, port, entries):
+    def exercise(self, client: Guest, port: int, entries: list[Json]) -> None:
         commands = [(f"pair {self.first} {self.second}", dict(Marker=self.first, Pair=self.second))]
         if self.case == CALIBRATE:
             commands.extend((m, dict(Marker=m)) for m in (self.delay, self.drop))
@@ -70,7 +79,7 @@ class Queue:
         if self.held or len(self.events) != (4 if self.case == CALIBRATE else 2):
             raise RuntimeError("incomplete queue exercise")
 
-    def forward(self, frame, send):
+    def forward(self, frame: bytes, send: Send) -> None:
         # QEMU Ethernet without VLANs. The independent Go decoder checks
         # packet lengths, TCP checksums, nonce, direction and marker offsets.
         if frame[12:14] != b"\x86\xdd" or frame[20] != 60:
@@ -78,7 +87,7 @@ class Queue:
             return
         ip = frame[14:54 + int.from_bytes(frame[18:20])]
         self.entered += 1
-        action = None
+        action: str | None = None
         if ip[40] == 6:
             tcp = ip[40 + 8 * (ip[41] + 1):]
             data = tcp[4 * (tcp[12] >> 4):]
@@ -110,17 +119,17 @@ class Queue:
             time.sleep(.025)
         self.deliver(frame, event, send)
         if action == "pass":
-            self.deliver(self.held, self.events[0], send)
+            self.deliver(cast(bytes, self.held), self.events[0], send)
             self.held = None
 
-    def deliver(self, frame, event, send):
+    def deliver(self, frame: bytes, event: Json, send: Send) -> None:
         send(frame)
         self.sent += 1
         event.update(OutputNS=time.monotonic_ns(), Delivered=self.sent)
 
 
-def serve(queue, sock, target):
-    def send(data):
+def serve(queue: LinkQueue, sock: socket.socket, target: str) -> None:
+    def send(data: bytes) -> None:
         sock.sendto(data, target)
 
     try:
@@ -137,7 +146,8 @@ def serve(queue, sock, target):
 
 
 @contextmanager
-def link(tmp, out, case):
+def link(tmp: str | Path, out: Path, case: str) -> Iterator[LinkQueue]:
+    queue: LinkQueue
     if case in conditions.QUEUED or case == soak.SEEDED:
         queue = conditions.Forward(case)
     elif case in recovery.CASES:

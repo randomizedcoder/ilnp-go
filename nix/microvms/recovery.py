@@ -4,9 +4,18 @@ import json
 import re
 import threading
 import time
+from collections.abc import Callable
 from itertools import groupby
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from probe_log import probe_log
+
+if TYPE_CHECKING:
+    from runner import Guest
+
+type Json = dict[str, Any]
+type Send = Callable[[bytes], None]
 
 CANCEL = "MOVE-007"
 RETRY = "MOVE-008"
@@ -15,7 +24,7 @@ CASES = {CANCEL: [0, 1, 2], RETRY: [0, 1], TIMEOUT: [0, 1, 2]}
 DIAGNOSTIC = "ILNP locator update timed out"
 
 
-def actions(case):
+def actions(case: str) -> list[Json]:
     if case == RETRY:
         return [dict(action="retry", to=1, drop_replies=1)]
     first = dict(action="cancel", link=1, hold_replies=True) if case == CANCEL else dict(
@@ -23,9 +32,9 @@ def actions(case):
     return [first, dict(action="move", to=2)]
 
 
-def barriers(case, entries):
+def barriers(case: str, entries: list[Json]) -> list[tuple[int, int]]:
     new = CASES[case][-1]
-    expected = [0] * 10
+    expected: list[Any] = [0] * 10
     if case == CANCEL:
         expected.append((0, [1, 0]))
     expected.extend([0] * (1 if case == RETRY else 10))
@@ -42,18 +51,18 @@ class Replies:
     source = "s0"
     target = "rs"
 
-    def __init__(self, case):
+    def __init__(self, case: str) -> None:
         self.case = case
-        self.events = []
+        self.events: list[Json] = []
         self.entered = self.sent = 0
-        self.held = []
+        self.held: list[tuple[bytes, Json]] = []
         self.observed = threading.Event()
         self.release = threading.Event()
         self.released = threading.Event()
         self.stopped = threading.Event()
-        self.error = None
+        self.error: Exception | None = None
 
-    def forward(self, frame, send):
+    def forward(self, frame: bytes, send: Send) -> None:
         if frame[12:14] != b"\x86\xdd" or frame[20] != 60:
             send(frame)
             return
@@ -77,7 +86,7 @@ class Replies:
         send(frame)
         self.sent += 1
 
-    def flush(self, send):
+    def flush(self, send: Send) -> None:
         if self.release.is_set() and self.held:
             for frame, event in self.held:
                 send(frame)
@@ -86,7 +95,8 @@ class Replies:
             self.held.clear()
             self.released.set()
 
-    def exercise(self, client, out, cut, markers, expected, check, progress):
+    def exercise(self, client: Guest, out: Path, cut: Callable[[int], None], markers: Callable[[int, int], None],
+                 expected: list[Json], check: Callable[[], None], progress: Callable[[str], None]) -> None:
         progress("first [1,0] reply at s0")
         if not self.observed.wait(8):
             raise TimeoutError("missing candidate reply")
@@ -116,12 +126,12 @@ class Replies:
             markers(0, 10)
 
 
-def check_queries(path):
+def check_queries(path: Path) -> None:
     # The barrier journal samples only the end of each marker group.
     # Include every periodic query so a transient extra switch also fails.
     queries = [json.loads(line) for line in (path / "queries.jsonl").read_text().splitlines()]
     for role in ("client", "server"):
-        expected = []
+        expected: list[tuple[str, ...]] = []
         for query in queries:
             if query["role"] == role:
                 for cookie, state in query["sockets"].items():
@@ -133,14 +143,14 @@ def check_queries(path):
             raise ValueError(f"unexpected {role} socket transitions: {transitions}")
 
 
-def check_run(path, case):
+def check_run(path: Path, case: str) -> None:
     check_queries(path)
     events = json.loads((path / "queue.json").read_text())
     log = (path / "client.log").read_text(errors="replace")
     if log.count(DIAGNOSTIC) != int(case == TIMEOUT):
         raise ValueError("unexpected retry timeout count")
-    ops = []
-    markers = []
+    ops: list[tuple[Any, float]] = []
+    markers: list[str] = []
     for stamp, args, reply in map(json.loads, (path / "client.jsonl").read_text().splitlines()):
         if args[:3] == ["ip", "link", "set"]:
             ops.append((args[3:], stamp))
@@ -156,9 +166,9 @@ def check_run(path, case):
     journal = json.loads((path / "expectations.json").read_text())
     if markers != [e["Marker"] for e in journal if "Marker" in e]:
         raise ValueError("recovery marker transcript differs")
-    before = [["c0", "up"]] + ["echo"] * 10 + [["c1", "up"]]
-    removed = [["c1", "down"], "absent"]
-    stay = ["echo"] * (1 if case == RETRY else 10)
+    before: list[Any] = [["c0", "up"]] + ["echo"] * 10 + [["c1", "up"]]
+    removed: list[Any] = [["c1", "down"], "absent"]
+    stay: list[Any] = ["echo"] * (1 if case == RETRY else 10)
     middle = {RETRY: stay, CANCEL: removed + stay + [["c2", "up"]],
               TIMEOUT: stay + removed + [["c2", "up"]]}[case]
     if [op for op, _ in ops] != before + middle + ["echo", ["c0", "down"]] + ["echo"] * 10:

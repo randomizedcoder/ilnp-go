@@ -25,6 +25,25 @@ in
     python3 -B -m unittest discover -s nix/microvms -v
   '';
 
+  # Every Python file is fully annotated in the current syntax (builtin
+  # generics, `X | None`, PEP 695 aliases): ruff rejects a missing or dated
+  # annotation, mypy checks that the annotations hold. The flags live here
+  # so that no tool configuration is shipped with the scripts. The lab
+  # scripts run on Linux only, so mypy checks them as Linux code on every
+  # host: macOS has no setns, TCP_INFO or AF_PACKET.
+  python-types =
+    mkRepoCheck "python-types"
+      [
+        versions.pythonTypes
+        versions.ruff
+      ]
+      ''
+        ruff check --no-cache --isolated --target-version py314 \
+          --select UP,ANN --ignore ANN401 nix/microvms ilnpv6/testdata
+        mypy --strict --no-warn-return-any --implicit-reexport --platform linux \
+          --cache-dir /dev/null nix/microvms ilnpv6/testdata
+      '';
+
   gofmt = mkGoCheck {
     name = "gofmt";
     script = ''

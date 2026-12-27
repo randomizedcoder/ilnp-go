@@ -4,8 +4,18 @@ import json
 import subprocess
 import threading
 import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import recovery
+
+if TYPE_CHECKING:
+    from runner import Guest
+
+type Json = dict[str, Any]
+type Record = list[Any]  # [seconds, arguments, reply]
+type Send = Callable[[bytes], None]
 
 READY = "MOVE-010"
 DELAYS = {"MOVE-011/25ms": 25, "MOVE-011/100ms": 100}
@@ -15,12 +25,12 @@ CASES = {case: [0, 1] for case in (READY, *DELAYS, INTERRUPT)}
 ADDRESS = "2001:db8:10:1:14:4fff:ff20:ee65"
 
 
-def key(case, size):
+def key(case: str, size: int) -> str:
     name, _, suffix = case.partition("/")
     return f"{name}/go-{size}" + (f"-{suffix}" if suffix else "")
 
 
-def action(case):
+def action(case: str) -> Json:
     if case == READY:
         return dict(action="move", to=1, tentative_ms=2000)
     if case == INTERRUPT:
@@ -28,7 +38,7 @@ def action(case):
     return dict(action="move", to=1, delay_ms=DELAYS[case])
 
 
-def barriers(case, entries):
+def barriers(case: str, entries: list[Json]) -> list[tuple[int, int]]:
     count = 20 if case == READY else 10
     expected = [0] * count + [(0, [1, 0]), 1, (1, [1])] + [1] * 10
     if [(e["Link"], e["Set"]) if "Set" in e else e["Link"] for e in entries] != expected:
@@ -39,7 +49,7 @@ def barriers(case, entries):
     return positions + [(count + 2, 1), (count + 13, 1)]
 
 
-def tentative(client, markers, snapshot):
+def tentative(client: Guest, markers: Callable[[int, int], None], snapshot: Callable[[], None]) -> None:
     # Both observations refer to the same global address. Periodic probe
     # ticks continue throughout the interval between the two samples.
     client.call("tentative", ADDRESS)
@@ -49,14 +59,14 @@ def tentative(client, markers, snapshot):
     client.call("tentative", ADDRESS)
 
 
-def check_run(path, case, trace):
+def check_run(path: Path, case: str, trace: str | Path) -> Json:
     recovery.check_queries(path)
     if case == READY:
         return check_ready(path, trace)
     return check_queue(path, case)
 
 
-def transcript(path):
+def transcript(path: Path) -> tuple[list[Record], list[float]]:
     entries = [json.loads(line) for line in (path / "client.jsonl").read_text().splitlines()]
     if any(a[0] >= b[0] for a, b in zip(entries, entries[1:])):
         raise ValueError("out-of-order client transcript")
@@ -68,7 +78,7 @@ def transcript(path):
     return entries, [t for t, _ in marked]
 
 
-def check_ready(path, trace):
+def check_ready(path: Path, trace: str | Path) -> Json:
     for link in ("r0", "rs"):
         prefix = (path / f"blocked-{link}.pcap").read_bytes()
         counts = json.loads(subprocess.check_output([trace], input=prefix, timeout=5))
@@ -77,7 +87,7 @@ def check_ready(path, trace):
                 or counts["Updates"] or counts["Acks"]):
             raise ValueError(f"unexpected pre-readiness traffic on {link}")
     entries, echoes = transcript(path)
-    stamps = []
+    stamps: list[tuple[str, float]] = []
     for t, args, reply in entries:
         if args == ["extend-dad"] and reply["ok"] == 4:
             stamps.append(("extend", t))
@@ -101,23 +111,23 @@ class Forward:
     source = "rs"
     target = "s0"
 
-    def __init__(self, case):
+    def __init__(self, case: str) -> None:
         self.case = case
-        self.events = []
+        self.events: list[Json] = []
         self.entered = 0
         self.candidate = 1
-        self.delay = DELAYS.get(case)
-        self.marker = None
+        self.delay: int | None = DELAYS.get(case)
+        self.marker: bytes | None = None
         self.stopped = threading.Event()
-        self.error = None
+        self.error: Exception | None = None
 
-    def arm(self, event):
+    def arm(self, event: Json) -> None:
         # Arm before the candidate is brought up. The preceding move's
         # withdrawal has already been acknowledged on the same FIFO.
         self.candidate = event["to"]
         self.delay = event.get("delay_ms")
 
-    def forward(self, frame, send):
+    def forward(self, frame: bytes, send: Send) -> None:
         if frame[12:14] != b"\x86\xdd" or frame[20] != 60:
             send(frame)
             return
@@ -153,7 +163,7 @@ class Forward:
         event.update(OutputNS=time.monotonic_ns(), Delivered=self.entered)
 
 
-def check_queue(path, case):
+def check_queue(path: Path, case: str) -> Json:
     events = json.loads((path / "queue.json").read_text())
     ms = DELAYS.get(case, 250)
     durations = [e["OutputNS"] - e["InputNS"] for e in events]

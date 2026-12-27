@@ -1,18 +1,20 @@
 """Table-driven checks of MTU schedules, barriers and segmented data."""
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import routed_mtu
 import runner
 import tcp_report
+from wire import Json
 
 
-def evidence(case, nonce):
+def evidence(case: str, nonce: int) -> tuple[Json, Json, list[Json], list[Json]]:
     schedule = runner.path_schedule(case, "go", nonce, 17)
-    journal = []
-    samples = []
-    lengths = [[None, None] for _ in range(4)]
+    journal: list[Json] = []
+    samples: list[Json] = []
+    lengths: list[Any] = [[None, None] for _ in range(4)]
     overhead = 76 + nonce
     for i, mtu in enumerate(schedule["access_mtu"]):
         link = 0 if mtu < 1280 else i
@@ -25,13 +27,13 @@ def evidence(case, nonce):
         samples.append(dict(link=link, sequence=seq, mss=[mss, mss]))
         count, tail = divmod(4096, mss)
         lengths[link] = [[mss + overhead] * count + [tail + overhead] for _ in range(2)]
-    wire = dict(Flows=1, Markers=sum("Marker" in e for e in journal),
-                Exchanges=sum("Set" in e for e in journal), DataLengths=lengths)
+    wire: Json = dict(Flows=1, Markers=sum("Marker" in e for e in journal),
+                      Exchanges=sum("Set" in e for e in journal), DataLengths=lengths)
     return schedule, wire, journal, samples
 
 
 class RoutedTest(unittest.TestCase):
-    def test_plan(self):
+    def test_plan(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         rows = tcp_report.routed_rows(plan.read_text())
         for case, expected in [("MTU-003", (35, 4)), ("MTU-004/1279", (22, 0)),
@@ -48,7 +50,7 @@ class RoutedTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "access_mtu"):
                         runner.resolve_scenario(schedule)
 
-    def test_lengths(self):
+    def test_lengths(self) -> None:
         for description, index, mss, lengths, expected in [
             ("restored path", 2, 1420, [1500, 1500, 1336], None),
             ("conservative reverse MSS", 2, 1200, [1280, 1280, 1280, 576], None),
@@ -71,7 +73,7 @@ class RoutedTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, expected):
                         routed_mtu.check(schedule, wire, journal, samples)
 
-    def test_exclusion(self):
+    def test_exclusion(self) -> None:
         schedule, wire, journal, samples = evidence("MTU-004/1279", 12)
         for description, edited, expected in [
             ("LU acknowledged", dict(Exchanges=1), "unexpected final counts"),
@@ -85,9 +87,9 @@ class RoutedTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bulk sample"):
             routed_mtu.check(schedule, wire, journal, samples)
 
-    def test_queries(self):
+    def test_queries(self) -> None:
         schedule = runner.path_schedule("MTU-004/1280", "go", 4, 17)
-        queries = []
+        queries: list[Json] = []
         for barrier, link in ((10, 0), (13, 1), (24, 1)):
             mobile = f"2001:db8:10:{link}:14:4fff:ff20:ee65"
             for role, cookie, src, dst in [("client", "1", mobile, runner.SERVER),
@@ -108,7 +110,7 @@ class RoutedTest(unittest.TestCase):
                 else:
                     self.assertEqual(tcp_report.routed_queries(schedule, edited), dict(client="1", server="2"))
 
-    def test_bulk_replies(self):
+    def test_bulk_replies(self) -> None:
         for description, reply, expected in [
             ("distinct local MSS", "bulk 44 1200", [1420, 1200]),
             ("wrong block", "bulk 43 1420", None),
@@ -118,7 +120,7 @@ class RoutedTest(unittest.TestCase):
             client, server = Mock(), Mock()
             client.call.return_value = "bulk 44 1420"
             server.call.return_value = reply
-            journal = []
+            journal: list[Json] = []
             with self.subTest(description=description, expected=expected):
                 if expected:
                     row = routed_mtu.bulk(client, server, 9002, 2, journal)

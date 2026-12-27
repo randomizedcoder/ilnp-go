@@ -91,6 +91,7 @@ x86_64 only.
 | `gofmt`, `go-vet`, `golangci-lint` | Go static analysis (`.golangci.yml`) |
 | `nix-fmt`, `deadnix`, `statix` | Nix static analysis |
 | `handover-runner` | Host-only scenario validation, KUnit log parsing and result files |
+| `python-types` | Every Python file is fully annotated in Python 3.14 syntax: `ruff` (`UP`, `ANN`) and `mypy --strict` |
 | `test-go-unit` | `go test ./...` |
 | `test-go-race` | `go test -race ./...` (cgo) |
 | `cross-vet-<target>`, `test-go-unit-<target>` | Vet and emulated unit tests for each [cross target](#cross-targets) |
@@ -374,6 +375,16 @@ marker barrier in `queries.jsonl`. Debug guests must report every
 case in the versioned `ilnp-cache` list, with a matching KTAP plan,
 totals and final verdict. Run the host checks locally with
 `python3 -B -m unittest discover -s nix/microvms -v`.
+
+The scripts are fully annotated, and `checks.python-types` keeps them so.
+From the dev shell, with the flags from `nix/checks/default.nix`:
+
+```sh
+ruff check --isolated --target-version py314 --select UP,ANN --ignore ANN401 \
+  nix/microvms ilnpv6/testdata
+mypy --strict --no-warn-return-any --implicit-reexport --platform linux \
+  nix/microvms ilnpv6/testdata
+```
 
 ### Queued delivery
 

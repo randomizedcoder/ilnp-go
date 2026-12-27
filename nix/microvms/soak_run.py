@@ -9,7 +9,7 @@ MODES = ("endurance", "seeded", "cycles")
 BUDGET = 4 * 3600
 
 
-def run(out):
+def run(out: Path) -> None:
     times = [time.monotonic()]
     (out / "timing.json").write_text(json.dumps(times) + "\n")
     for mode in MODES:

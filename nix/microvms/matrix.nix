@@ -1,8 +1,19 @@
-# One build per live lab. Keep replay code and plan text out of its inputs.
-{ pkgs, handover }:
+# nix/microvms/matrix.nix
+#
+# One derivation per live lab run, so each run is cached, retried and
+# shared between suites on its own. Keep replay code and plan text out of
+# a run's inputs: a change to either must not rerun it.
+#
+# Returns a function from a runner to { mode, variant, both, collect }:
+#
+#   mode name nonce  the run of `--mode name`, with `--nonce` when not null
+#   variant name     the run of the scenario `--variant name`
+#   both prefixes    each prefix with the -4 and -12 nonce sizes
+#   collect group names  shell that copies those scenario runs to $out/group
+{ lib, live }:
+
+handover:
 let
-  inherit (pkgs) lib;
-  live = import ./live.nix { inherit pkgs; };
   run =
     name: args:
     live.run "ilnp-${name}"

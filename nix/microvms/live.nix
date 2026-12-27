@@ -1,4 +1,15 @@
-{ pkgs }:
+# nix/microvms/live.nix
+#
+# What every live KVM run shares: one lock, so labs run one at a time on a
+# machine, and the campaign's run id (ILNP_RUN_ID, read with --impure),
+# which makes a new campaign rerun the labs instead of reusing cached ones.
+#
+# Returns { stamp, run, public }:
+#
+#   stamp   the run id as derivation attributes, or { } without one
+#   run     runCommand for a live run: holds the lock, needs a KVM builder
+#   public  wraps a runner for `nix run`, under the same lock
+{ pkgs, lib }:
 let
   # All builders on one machine bind mount the same read-only store inode.
   # A lock in /tmp would be private to each sandbox. Keep fd 9 open across
@@ -29,7 +40,7 @@ in
     pkgs.writeShellApplication {
       name = "test-handover-vm";
       text = lock + ''
-        exec ${pkgs.lib.getExe runner} "$@"
+        exec ${lib.getExe runner} "$@"
       '';
     };
 }

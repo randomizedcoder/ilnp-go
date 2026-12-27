@@ -1,20 +1,38 @@
+# nix/microvms/handover.nix
+#
+# The lab runner, `test-handover-vm`: runner.py with the kernels and the
+# three guest images (router, client, server; an initrd each, with guest.py
+# as /init) it boots under QEMU, plus the two reference guests.
+#
+#   kernel       the router's kernel, and the endpoints' when there is no
+#                `development`
+#   development  the endpoints' kernel and what their guests need: kernel,
+#                probe, binaries, and optionally disabled, debug, expectKunit
+#
+# Returns a function from those two to the runner.
 {
   pkgs,
+  lib,
+  versions,
+  reference,
+}:
+
+{
   kernel,
   development ? null,
 }:
 let
   # Python resolves /tcp_guest.py through its symlink before importing stress.
-  guestScripts = pkgs.lib.fileset.toSource {
+  guestScripts = lib.fileset.toSource {
     root = ./.;
-    fileset = pkgs.lib.fileset.unions [
+    fileset = lib.fileset.unions [
       ./stress.py
       ./tcp_guest.py
     ];
   };
-  scripts = pkgs.lib.fileset.toSource {
+  scripts = lib.fileset.toSource {
     root = ./.;
-    fileset = pkgs.lib.fileset.unions [
+    fileset = lib.fileset.unions [
       ./runner.py
       ./conditions.py
       ./cycles.py
@@ -32,13 +50,12 @@ let
     RUNDIR = "/run";
     LISTEN = "127.0.0.1@5353";
   };
-  reference = import ../kernel/reference.nix { inherit pkgs; };
   init =
     role:
     pkgs.writeShellScript "handover-init-${role}" ''
       set -eu
       export PATH=${
-        pkgs.lib.makeBinPath [
+        lib.makeBinPath [
           pkgs.iproute2
           pkgs.ethtool
           pkgs.radvd
@@ -51,7 +68,7 @@ let
       mount -t sysfs sysfs /sys
       ln -s /run /var/run
       echo root:x:0:0:root:/:/bin/sh > /etc/passwd
-      ${pkgs.lib.optionalString (pkgs.lib.hasPrefix "reference-" role) ''
+      ${lib.optionalString (lib.hasPrefix "reference-" role) ''
         ln -s ${reference}/guest /reference
         for module in virtio virtio_ring virtio_pci virtio_net; do
           insmod "/reference/$module.ko"
@@ -60,7 +77,7 @@ let
         echo '2001-db8-1140-1000.14+4fff+ff20+ee64 ilnp-server' > /etc/hosts
       ''}
       ip link set lo up
-      ${pkgs.lib.optionalString
+      ${lib.optionalString
         (
           development != null
           && builtins.elem role [
@@ -72,22 +89,22 @@ let
           ln -s ${guestScripts}/stress.py /stress.py
           ln -s ${guestScripts}/tcp_guest.py /tcp_guest.py
           ln -s ${development.probe} /ilnp_tcp
-          ln -s ${pkgs.lib.getExe development.binaries.ilnp-probe} /ilnp-probe
-          ${pkgs.lib.optionalString (role == "client") ''
+          ln -s ${lib.getExe development.binaries.ilnp-probe} /ilnp-probe
+          ${lib.optionalString (role == "client") ''
             # Serialize early DNS logs with KTAP. Direct ttyS0 writes can
             # split the kernel's last records while the console drains.
-            ${pkgs.lib.getExe' pkgs.knot-dns "knotd"} -c ${knotConfig} >/dev/kmsg 2>&1 &
+            ${lib.getExe' versions.knot "knotd"} -c ${knotConfig} >/dev/kmsg 2>&1 &
           ''}
         ''
       }
-      exec ${pkgs.python3}/bin/python3 -u ${./guest.py} ${pkgs.lib.removePrefix "reference-" role}
+      exec ${pkgs.python3}/bin/python3 -u ${./guest.py} ${lib.removePrefix "reference-" role}
     '';
   image =
     role:
     pkgs.makeInitrd {
       name = "handover-${role}";
       # These images are unpacked on every boot. Keep gzip for Linux 4.x.
-      compressor = if pkgs.lib.hasPrefix "reference-" role then "gzip" else "zstd";
+      compressor = if lib.hasPrefix "reference-" role then "gzip" else "zstd";
       compressorArgs = [ "-1" ];
       contents = [
         {
@@ -105,15 +122,15 @@ pkgs.writeShellApplication {
     pkgs.tcpdump
   ];
   text = ''
-    ${pkgs.lib.optionalString (development != null) ''
-      ${pkgs.lib.optionalString (development ? disabled) ''
+    ${lib.optionalString (development != null) ''
+      ${lib.optionalString (development ? disabled) ''
         export ILNP_DISABLED_KERNEL=${development.disabled}/bzImage
       ''}
       export ILNP_EXPECT_KUNIT=${if development.expectKunit or false then "1" else "0"}
-      ${pkgs.lib.optionalString (development.debug or null != null) ''
+      ${lib.optionalString (development.debug or null != null) ''
         export ILNP_DEBUG_KERNEL=${development.debug}
       ''}
-      export ILNP_TRACE=${pkgs.lib.getExe development.binaries.ilnp-trace}
+      export ILNP_TRACE=${lib.getExe development.binaries.ilnp-trace}
       export ILNP_DEV_KERNEL=${development.kernel}/bzImage
     ''}
     exec python3 -B ${scripts}/runner.py ${kernel}/bzImage ${image "router"}/initrd ${image "client"}/initrd ${image "server"}/initrd \

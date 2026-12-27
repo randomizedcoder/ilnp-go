@@ -1,14 +1,23 @@
-# Collect cached path runs and replay the closed captures.
+# nix/microvms/paths.nix
+#
+# Two suites from one file. Each collects its cached scenario runs and
+# replays their closed captures.
+#
+#   test-ilnp-paths     path moves and overlap (path_report.py)
+#   test-ilnp-delivery  (queued = true) reordering, recovery and delivery
+#                       under impairment (delivery_report.py)
 {
   pkgs,
   enabled,
-  handover,
+  normal,
   trace,
+  configOf,
+  reportScripts,
   queued ? false,
 }:
 let
   suite = if queued then "delivery" else "paths";
-  inherit (import ./matrix.nix { inherit pkgs handover; }) both collect;
+  inherit (normal) both collect;
   report = if queued then "delivery_report.py" else "path_report.py";
 in
 pkgs.runCommand "ilnp-${suite}-kvm"
@@ -23,7 +32,7 @@ pkgs.runCommand "ilnp-${suite}-kvm"
     cp ${../../docs/linux-ilnp-testing-implementation-plan.md} "$out/plan.md"
     cp ${../../upstream/patches/linux}/{commits,SHA256SUMS} "$out/"
     sha256sum ${enabled}/bzImage > "$out/kernels.sha256"
-    cp ${enabled.dev}/lib/modules/7.4.0/build/.config "$out/enabled.config"
+    cp ${configOf enabled} "$out/enabled.config"
     ${
       if queued then
         ''
@@ -65,5 +74,5 @@ pkgs.runCommand "ilnp-${suite}-kvm"
           ])}
         ''
     }
-    python3 -B ${./.}/${report} "$out"
+    python3 -B ${reportScripts}/${report} "$out"
   ''

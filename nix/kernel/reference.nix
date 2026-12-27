@@ -1,9 +1,13 @@
-# Extract the published Debian binaries without executing maintainer scripts.
-{ pkgs }:
-let
-  pins = builtins.fromJSON (builtins.readFile ../../upstream/pins.json);
-  source = key: pkgs.fetchurl { inherit (pins.${key}) url hash; };
-in
+# nix/kernel/reference.nix
+#
+# `handover-reference`: the published ILNP kernel (4.9.52) and glibc 2.24,
+# extracted from their Debian packages without executing maintainer scripts,
+# and ./reference.c linked against that glibc.
+#
+# Returns a derivation with bzImage, config, and guest/ (the probe, the
+# libraries and the virtio modules a reference guest loads).
+{ pkgs, fetchPin }:
+
 pkgs.stdenv.mkDerivation {
   pname = "ilnp-reference";
   version = "4.9.52";
@@ -14,8 +18,8 @@ pkgs.stdenv.mkDerivation {
     unpack() {
       tar xOf "$1" --wildcards '*/*deb_pkgs.tar.xz' | tar xJf - --strip-components=1 --wildcards "*/$2"
     }
-    unpack ${source "linux-reference"} 'linux-image-*_amd64.deb'
-    unpack ${source "glibc-reference"} 'libc6*_amd64.deb'
+    unpack ${fetchPin "linux-reference"} 'linux-image-*_amd64.deb'
+    unpack ${fetchPin "glibc-reference"} 'libc6*_amd64.deb'
     for file in linux-image-*.deb libc6_*.deb libc6-dev_*.deb; do
       ar p "$file" data.tar.xz | tar xJf -
     done

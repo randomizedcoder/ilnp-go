@@ -1,18 +1,18 @@
-# A subset of the actual extended runs, including a two-stream KUnit boot.
+# nix/microvms/fast.nix
+#
+# `test-ilnp-fast`: five runs taken from the extended campaign, including
+# a two-stream KUnit boot, with their report. The same derivations as the
+# extended runs, so either campaign reuses the other's.
 {
   pkgs,
   enabled,
   kunitKernel,
-  handover,
-  lab,
+  normal,
+  kunit,
   trace,
+  reportScripts,
 }:
 let
-  normal = import ./matrix.nix { inherit pkgs handover; };
-  kunit = import ./matrix.nix {
-    inherit pkgs;
-    handover = lab;
-  };
   replay = pkgs.writeShellApplication {
     name = "ilnp-fast-report";
     runtimeInputs = [
@@ -20,7 +20,7 @@ let
       trace
     ];
     text = ''
-      exec python3 -B ${./.}/fast_report.py "$@"
+      exec python3 -B ${reportScripts}/fast_report.py "$@"
     '';
   };
 in

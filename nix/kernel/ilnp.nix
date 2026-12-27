@@ -1,5 +1,25 @@
+# nix/kernel/ilnp.nix
+#
+# The guest kernel builder: the pinned Linux with a small x86_64 config for
+# the lab's QEMU guests. ./default.nix names the variants built with it.
+#
+#   patches   a patch list to apply as given (./development.nix)
+#   packaged  apply the reviewed series instead, with no fuzz, and check
+#             the patched files against upstream/patches/linux/files.sha256
+#   enabled   CONFIG_IPV6_ILNP=y (off otherwise, when a series is applied)
+#   kunit     add the in-kernel unit tests
+#   debug     "kasan" or "kcsan": that sanitizer, plus lock proving
+#
+# Returns a function from those options to a kernel.
 {
   pkgs,
+  lib,
+  pins,
+  fetchPin,
+  patchSeries,
+}:
+
+{
   patches ? [ ],
   enabled ? false,
   kunit ? false,
@@ -7,18 +27,17 @@
   debug ? null,
 }:
 let
-  pin = (builtins.fromJSON (builtins.readFile ../../upstream/pins.json)).linux;
-  series = if packaged then import ./series.nix { inherit (pkgs) lib; } else patches;
+  series = if packaged then patchSeries else patches;
   kernel = pkgs.buildLinux {
-    inherit (pin) version;
-    modDirVersion = "7.4.0";
-    src = pkgs.fetchurl { inherit (pin) url hash; };
+    inherit (pins.linux) version;
+    modDirVersion = lib.versions.pad 3 pins.linux.version;
+    src = fetchPin "linux";
     kernelPatches = series;
     autoModules = false;
     enableCommonConfig = false;
     defconfig = "x86_64_defconfig";
     structuredExtraConfig =
-      with pkgs.lib.kernel;
+      with lib.kernel;
       {
         NET_NS = yes;
         IPV6 = yes;
@@ -32,19 +51,19 @@ let
         RD_GZIP = yes;
         SERIAL_8250_CONSOLE = yes;
       }
-      // pkgs.lib.optionalAttrs (series != [ ]) {
+      // lib.optionalAttrs (series != [ ]) {
         IPV6_ILNP = if enabled then yes else no;
       }
-      // pkgs.lib.optionalAttrs kunit {
+      // lib.optionalAttrs kunit {
         KUNIT = yes;
         IPV6_ILNP_KUNIT_TEST = yes;
       }
-      // pkgs.lib.optionalAttrs (debug != null) {
+      // lib.optionalAttrs (debug != null) {
         DEBUG_KERNEL = yes;
         PROVE_LOCKING = yes;
       }
-      // pkgs.lib.optionalAttrs (debug == "kasan") { KASAN = yes; }
-      // pkgs.lib.optionalAttrs (debug == "kcsan") { KCSAN = yes; };
+      // lib.optionalAttrs (debug == "kasan") { KASAN = yes; }
+      // lib.optionalAttrs (debug == "kcsan") { KCSAN = yes; };
   };
 in
 if !packaged then

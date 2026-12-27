@@ -7,12 +7,18 @@
 #   test-ilnp-<suite> one suite: its cached live runs and the report on them
 #   test-ilnp-fast, -extended, -soak, -debug   the campaigns built from them
 #
-# Returns { packages, apps }. nix/README.md documents each target.
+# The files here get the names in `shared` below on top of the scope, so a
+# suite asks for `normal` or `kunit` and never builds a runner or a matrix
+# for itself.
+#
+# Returns { packages, apps }, and mkRunner for ../kernel/development.nix.
+# nix/README.md documents each target.
 {
   pkgs,
   lib,
   src,
   host,
+  callWith,
   kernel,
   binaries,
   goTests,
@@ -22,9 +28,90 @@
 let
   inherit (kernel.kernels) stock enabled disabled;
   kunitKernel = kernel.kernels.kunit;
-  trace = binaries.packages.ilnp-trace;
 
-  live = import ./live.nix { inherit pkgs; };
+  # The lock every live run holds, and the run id of a campaign.
+  live = call ./live.nix { };
+
+  # A runner boots the guests, here with `endpoint` as the client's and
+  # server's kernel. `debug` names a sanitizer build.
+  mkRunner = call ./handover.nix { };
+  runnerFor =
+    endpoint: debug:
+    mkRunner {
+      kernel = stock;
+      development = {
+        inherit debug;
+        inherit (kernel) probe;
+        binaries = binaries.packages;
+        kernel = endpoint;
+        expectKunit = endpoint != enabled;
+      }
+      // lib.optionalAttrs (endpoint != kunitKernel) { inherit disabled; };
+    }
+    // {
+      ilnpKernel =
+        if debug != null then
+          debug
+        else if endpoint == kunitKernel then
+          "kunit"
+        else
+          "enabled";
+    };
+  handover = runnerFor enabled null;
+  kunitRunner = runnerFor kunitKernel null;
+
+  # A matrix names one cached live run per mode or scenario of a runner.
+  matrixFor = call ./matrix.nix { };
+
+  # What the files here get by name, on top of the scope.
+  call = callWith shared;
+  shared = {
+    inherit (kernel) configOf reference;
+    inherit
+      stock
+      enabled
+      disabled
+      kunitKernel
+      live
+      handover
+      matrixFor
+      suites
+      debugBuilds
+      ;
+    trace = binaries.packages.ilnp-trace;
+    normal = matrixFor handover;
+    kunit = matrixFor kunitRunner;
+    wire = suites.test-ilnp-wire;
+
+    # The Python the report steps replay recorded runs with. Editing a
+    # .nix file or a test here does not rerun them.
+    reportScripts = lib.fileset.toSource {
+      root = ./.;
+      fileset = lib.fileset.fileFilter (file: file.hasExt "py" && !lib.hasPrefix "test_" file.name) ./.;
+    };
+
+    # Host-side checks recorded in a campaign. A new ILNP_RUN_ID reruns
+    # them along with the live runs.
+    campaignGoCheck = args: (mkGoCheck args).overrideAttrs live.stamp;
+    scapy = goTests.checks.test-ilnpv6-scapy.overrideAttrs live.stamp;
+  };
+
+  debugBuilds = lib.genAttrs [ "kasan" "kcsan" ] (kind: {
+    kernel = kernel.kernels.${kind};
+    runner = runnerFor kernel.kernels.${kind} kind;
+  });
+
+  suites = {
+    test-ilnp-contract = call ./kvm.nix { contract = true; };
+    test-ilnp-wire = call ./wire.nix { };
+    test-ilnp-unit = call ./unit.nix { };
+    test-ilnp-locators = call ./locators.nix { };
+    test-ilnp-sessions = call ./sessions.nix { };
+    test-ilnp-delivery = call ./paths.nix { queued = true; };
+    test-ilnp-paths = call ./paths.nix { };
+    test-ilnp-tcp = call ./tcp.nix { };
+  };
+
   # Pin the campaign inputs without retaining the checkout's build trees,
   # Git history or previous output links in the launcher's closure.
   campaignSource = lib.cleanSourceWith {
@@ -39,101 +126,10 @@ let
         rel == "build" || lib.hasPrefix "result" rel || (type == "directory" && lib.hasPrefix "." rel)
       );
   };
-  lab = endpoint: makeLab endpoint null;
-  makeLab =
-    endpoint: debug:
-    (import ./handover.nix {
-      inherit pkgs;
-      kernel = stock;
-      development = {
-        inherit debug;
-        inherit (kernel) probe;
-        binaries = binaries.packages;
-        kernel = endpoint;
-        expectKunit = endpoint != enabled;
-      }
-      // lib.optionalAttrs (endpoint != kunitKernel) { inherit disabled; };
-    })
-    // {
-      ilnpKernel =
-        if debug != null then
-          debug
-        else if endpoint == kunitKernel then
-          "kunit"
-        else
-          "enabled";
-    };
-
-  handover = lab enabled;
-  campaignGoCheck = args: (mkGoCheck args).overrideAttrs live.stamp;
-  wire = import ./wire.nix {
-    inherit pkgs;
-    mkGoCheck = campaignGoCheck;
-    kernel = kunitKernel;
-    lab = lab kunitKernel;
-    scapy = goTests.checks.test-ilnpv6-scapy.overrideAttrs live.stamp;
-  };
-  kvm =
-    contract:
-    import ./kvm.nix {
-      inherit
-        pkgs
-        handover
-        stock
-        enabled
-        disabled
-        contract
-        ;
-    };
-  debugBuilds = lib.genAttrs [ "kasan" "kcsan" ] (kind: {
-    kernel = kernel.kernels.${kind};
-    runner = makeLab kernel.kernels.${kind} kind;
-  });
-
-  suites = {
-    test-ilnp-contract = kvm true;
-    test-ilnp-wire = wire;
-    test-ilnp-unit = import ./unit.nix {
-      inherit pkgs wire;
-      mkGoCheck = campaignGoCheck;
-    };
-    test-ilnp-locators = import ./locators.nix {
-      inherit pkgs wire;
-      lab = lab kunitKernel;
-    };
-    test-ilnp-sessions = import ./sessions.nix {
-      inherit pkgs wire handover;
-      lab = lab kunitKernel;
-    };
-    test-ilnp-delivery = import ./paths.nix {
-      queued = true;
-      inherit
-        pkgs
-        enabled
-        handover
-        trace
-        ;
-    };
-    test-ilnp-paths = import ./paths.nix {
-      inherit
-        pkgs
-        enabled
-        handover
-        trace
-        ;
-    };
-    test-ilnp-tcp = import ./tcp.nix {
-      inherit
-        pkgs
-        enabled
-        kunitKernel
-        handover
-        ;
-      lab = lab kunitKernel;
-    };
-  };
 in
 {
+  inherit mkRunner;
+
   packages = lib.optionalAttrs host.kvm (
     suites
     // {
@@ -144,40 +140,15 @@ in
           exec python3 -B ${campaignSource}/nix/microvms/campaign.py "$@"
         '';
       };
-      test-ilnp-fast = import ./fast.nix {
-        inherit
-          pkgs
-          enabled
-          kunitKernel
-          handover
-          trace
-          ;
-        lab = lab kunitKernel;
-      };
-      test-ilnp-extended = import ./extended.nix {
-        inherit
-          pkgs
-          handover
-          suites
-          trace
-          ;
-      };
-      test-ilnp-soak = import ./soak.nix {
-        inherit
-          pkgs
-          enabled
-          handover
-          trace
-          ;
-      };
-      test-ilnp-debug = import ./debug.nix {
-        inherit pkgs debugBuilds trace;
-      };
+      test-ilnp-fast = call ./fast.nix { };
+      test-ilnp-extended = call ./extended.nix { };
+      test-ilnp-soak = call ./soak.nix { };
+      test-ilnp-debug = call ./debug.nix { };
       test-handover-vm = live.public handover;
-      test-handover-kunit = live.public (lab kunitKernel);
+      test-handover-kunit = live.public kunitRunner;
       test-handover-kasan = live.public debugBuilds.kasan.runner;
       test-handover-kcsan = live.public debugBuilds.kcsan.runner;
-      test-handover-kvm = kvm false;
+      test-handover-kvm = call ./kvm.nix { };
     }
   );
 

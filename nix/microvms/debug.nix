@@ -1,33 +1,34 @@
-# Keep each sanitizer boot independent so a failed lab can be retried alone.
+# nix/microvms/debug.nix
+#
+# `test-ilnp-debug`: stress, TCP, C handovers and two recovery scenarios
+# on the KASAN and KCSAN kernels. Each sanitizer boot is a run of its own,
+# so a failed lab can be retried alone.
 {
   pkgs,
+  lib,
   debugBuilds,
+  matrixFor,
   trace,
+  configOf,
+  reportScripts,
 }:
 let
   collect =
     kind: build:
     let
-      inherit
-        (import ./matrix.nix {
-          inherit pkgs;
-          handover = build.runner;
-        })
-        mode
-        variant
-        ;
+      inherit (matrixFor build.runner) mode variant;
     in
     ''
-      cp ${build.kernel.dev}/lib/modules/7.4.0/build/.config "$out/${kind}.config"
+      cp ${configOf build.kernel} "$out/${kind}.config"
       sha256sum ${build.kernel}/bzImage >> "$out/kernels.sha256"
       root="$out/${kind}"
       mkdir "$root"
       cp -r ${mode "stress" null} "$root/stress"
       cp -r ${mode "tcp" null} "$root/tcp"
-      ${pkgs.lib.concatMapStringsSep "\n"
+      ${lib.concatMapStringsSep "\n"
         (size: ''
           cp -r ${mode "c-handover" size} "$root/c-${size}"
-          ${pkgs.lib.concatMapStringsSep "\n"
+          ${lib.concatMapStringsSep "\n"
             (case: ''
               cp -r ${variant "${case}-go-${size}"} "$root/${case}-${size}"
               cp "$root/${case}-${size}/scenario.json" "$root/${case}-${size}.json"
@@ -56,7 +57,7 @@ pkgs.runCommand "ilnp-debug-kvm"
     mkdir "$out"
     cp ${../../docs/linux-ilnp-testing-implementation-plan.md} "$out/plan.md"
     cp ${../../upstream/patches/linux}/{commits,SHA256SUMS} "$out/"
-    ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList collect debugBuilds)}
+    ${lib.concatStringsSep "\n" (lib.mapAttrsToList collect debugBuilds)}
     ln -s ${trace}/bin/ilnp-trace "$out/ilnp-trace"
-    python3 -B ${./.}/debug_report.py "$out" > "$out/debug.json"
+    python3 -B ${reportScripts}/debug_report.py "$out" > "$out/debug.json"
   ''

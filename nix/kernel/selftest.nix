@@ -1,14 +1,21 @@
-# Produce the probe from the same pinned tree and checked series as the guests.
-{ pkgs }:
-let
-  pin = (builtins.fromJSON (builtins.readFile ../../upstream/pins.json)).linux;
-  series = import ./series.nix { inherit (pkgs) lib; };
-in
+# nix/kernel/selftest.nix
+#
+# The C probe the guests run (tools/testing/selftests/net/ilnp_tcp.c), built
+# from the same pinned tree and checked series as the guest kernels.
+#
+# Returns the probe binary as a single-file derivation.
+{
+  pkgs,
+  pins,
+  fetchPin,
+  patchSeries,
+}:
+
 pkgs.stdenv.mkDerivation {
   pname = "ilnp-tcp-selftest";
-  inherit (pin) version;
-  src = pkgs.fetchurl { inherit (pin) url hash; };
-  patches = map (item: item.patch) series;
+  inherit (pins.linux) version;
+  src = fetchPin "linux";
+  patches = map (item: item.patch) patchSeries;
   patchFlags = [
     "-p1"
     "--fuzz=0"

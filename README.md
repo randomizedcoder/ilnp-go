@@ -1,7 +1,10 @@
 # ilnp-go
 
-Experimental [Identifier-Locator Network Protocol](https://ilnp.cs.st-andrews.ac.uk/)
-(ILNP) support for Go.
+An experimental, end-to-end implementation of the
+[Identifier-Locator Network Protocol](https://ilnp.cs.st-andrews.ac.uk/)
+(ILNP) on current software: a Go library, a port of ILNPv6 TCP to Linux 7.4,
+DNS server patches, and a test lab that shows one TCP connection staying
+open while its host moves between networks.
 
 ILNP (RFC 6740–6744) splits an IPv6 address into a 64-bit **locator** (where a
 node is reachable) and a 64-bit **node identifier** (who it is). Transport
@@ -12,6 +15,91 @@ multihome — without breaking connections. DNS publishes the parts as the
 > **Experimental.** The DNS resolver and its integration tests run on stock
 > Linux. Keeping a TCP connection alive across IPv6 address changes requires
 > the [experimental ILNPv6 kernel port](#linux-kernels).
+
+## What this repository provides
+
+| Part | What you get | Where |
+|---|---|---|
+| **Go library** | ILNP types, a codec for the four DNS record types, a resolver, a TCP dialer and listener for ILNPv6 sockets, and a packet decoder. Works with a released Go toolchain | [Approach](#approach), [layout](#layout) |
+| **Command-line tools** | `ilnp-lookup` (like `dig`, for ILNP names), `ilnp-probe` (TCP test endpoints) and `ilnp-trace` (checks the packet capture of a handover) | [`cmd/`](cmd) |
+| **Linux 7.4 kernel port** | ILNPv6 for TCP as a patch series on a pinned upstream revision, with kernel unit tests and a C test program. An application opts in on each socket | [Linux kernels](#linux-kernels), [patch series](upstream/patches/linux/README.md) |
+| **DNS server patches** | PowerDNS returns a node's other ILNP records with the answer, as RFC 6742 allows | [PowerDNS patches](#powerdns-patches) |
+| **Go and x/net patches** | Typed ILNP records for the DNS message package the Go standard library uses | [`upstream/`](upstream/README.md) |
+| **Test lab** | Nix builds the kernels and boots a router, a moving client and a fixed server under KVM. Each run saves packet captures and a verdict that can be rechecked offline | [Integration tests](#integration-tests), [lab instructions](nix/README.md#linux-handover-lab) |
+| **Design and status records** | The port design, the test design, progress trackers with the evidence for each result, and the nine ILNP RFCs | [`docs/`](docs/README.md) |
+
+Everything builds from one [Nix flake](nix/README.md) with pinned sources,
+on x86_64 Linux, arm64 Linux and Apple silicon macOS. The kernel lab needs
+x86_64 Linux with KVM.
+
+## How this helps the ILNP project
+
+The ILNP RFCs are Experimental. The Linux implementation the ILNP project
+published is a [research kernel based on Linux 4.9.52](https://github.com/ilnp/ilnp-public-1/tree/068701b8ac26164d38a82b3a5008027539722787)
+that needs a patched C library. This repository asks what it takes to run
+ILNP on software in use today, and records the answer as code and tests.
+
+- **ILNP on a current kernel.** The port applies to Linux 7.4. It keeps
+  its state per network namespace, is off unless `CONFIG_IPV6_ILNP` is
+  set, and leaves ordinary IPv6 working beside it. The
+  [port design](docs/linux-ilnp-port.md) lists every file the 4.9.52 work
+  changed and the decision taken for each.
+- **No patched C library.** In the 4.9.52 kernel a patched glibc tells the
+  kernel about ILNP peers over a private Netlink protocol number, which
+  Linux has since assigned to another subsystem. Here an application sets
+  [one socket option](upstream/patches/linux/README.md#socket-contract),
+  so Go and C programs need nothing but the kernel. `ilnpnet.Dialer`
+  plugs into `net/http`.
+- **A handover anyone can repeat.** One command boots three virtual
+  machines and moves a TCP connection across four IPv6 networks. A run
+  passes only if both ends keep the same socket, there is no second TCP
+  handshake, and the router's captures hold the Locator Updates, nonces
+  and checksums the RFCs specify. The same cut on a stock kernel must
+  break the connection, which shows the old path really went away.
+- **Packets checked independently of the kernel.** `ilnpv6` decodes the
+  captures in Go, and scapy rebuilds its test packets byte for byte, so
+  the kernel is not only checked against itself.
+- **Several hundred recorded test cases.** They cover lost and late
+  Locator Updates, reordered segments, small MTUs, many streams sharing
+  one session, 100 moves on one connection, and KASAN and KCSAN kernels.
+  The [test tracker](docs/linux-ilnp-testing-implementation-status.md)
+  links each case to its evidence and lists
+  [what broke along the way](docs/linux-ilnp-testing-implementation-status.md#findings-and-regressions).
+- **DNS from client to server.** The resolver finds ILNP nodes through
+  the RFC 6742 records. BIND 9, Knot DNS and stock PowerDNS do not add a
+  node's other ILNP records to a reply (BIND 9 does for LP queries), so
+  the PowerDNS patches give the resolver a server that does.
+- **Feedback on the specifications.** Building both ends exposed a
+  [contradiction between RFC 6740 and RFC 6742](docs/ilnp-dns-additional-section-conflict.md)
+  about ILNP records in AAAA replies. The analysis comes with options
+  and a draft note to the RFC authors.
+- **Changes in a form that can be reviewed.** The Linux, Go, x/net and
+  PowerDNS changes are `git format-patch` series against pinned
+  revisions, and `nix flake check` applies and tests them.
+
+### What is still open
+
+- **Scope.** The port covers unicast TCP over ILNPv6 with one moving
+  client and a fixed server. UDP, ILNPv4, both ends moving at once and
+  load sharing across locators are not covered. See the
+  [limitations](docs/linux-ilnp-implementation-status.md#limitations-and-interoperability).
+- **No test against the original implementation.** The lab boots the
+  published 4.9.52 kernel packages, but the client guest panics while
+  configuring its first address, so there is
+  [no verdict on wire compatibility](nix/README.md#reference-experiment).
+- **Nothing is submitted.** No patch series has gone to its project and
+  the note to the RFC authors is unsent. See [not done](#roadmap).
+
+### Where to start
+
+| You want to | Go to |
+|---|---|
+| Resolve an ILNP name, on any of the three systems | [Quick start](#quick-start) |
+| Watch a TCP connection survive four moves (x86_64 Linux with KVM) | [TCP handover](#tcp-handover), or the [five fast handovers](nix/README.md#fast-handovers) |
+| Use ILNP from a Go program | [Quick start](#quick-start) and the [package examples](ilnpnet/example_test.go) |
+| Review the kernel changes | [Port design](docs/linux-ilnp-port.md), then the [patch series](upstream/patches/linux/README.md) |
+| See what was tested and what was found | [Implementation status](docs/linux-ilnp-implementation-status.md) and the [test tracker](docs/linux-ilnp-testing-implementation-status.md) |
+| Understand the DNS rule this repository follows | The note below and the [RFC conflict analysis](docs/ilnp-dns-additional-section-conflict.md) |
 
 > [!IMPORTANT]
 > **Where the ILNP RFCs contradict each other, this implementation follows

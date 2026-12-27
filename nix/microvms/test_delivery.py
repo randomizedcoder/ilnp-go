@@ -10,7 +10,7 @@ import runner
 
 
 class DeliveryTest(unittest.TestCase):
-    def test_schedule(self):
+    def test_schedule(self) -> None:
         for case, moves, markers, barriers in [
             ("T09-T01", 0, 24, [(10, 0), (23, 0)]),
             ("MOVE-012", 1, 23, [(10, 0), (13, 1), (24, 1)]),
@@ -34,7 +34,7 @@ class DeliveryTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "order"):
                         runner.check_schedule(schedule, wire, journal)
 
-    def test_unsupported_actions(self):
+    def test_unsupported_actions(self) -> None:
         for case, index, change in [
             ("T09-T01", 1, dict(milliseconds=24)),
             ("T09-T01", 2, dict(link=1)),
@@ -46,7 +46,7 @@ class DeliveryTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "events"):
                     runner.resolve_scenario(schedule)
 
-    def test_cleanup(self):
+    def test_cleanup(self) -> None:
         for error in (None, KeyboardInterrupt, RuntimeError):
             with self.subTest(description=error, expected="queue socket removed and journal closed"):
                 with tempfile.TemporaryDirectory() as tmp:
@@ -63,7 +63,7 @@ class DeliveryTest(unittest.TestCase):
                     self.assertFalse(path.exists())
                     self.assertEqual(json.loads((out / "queue.json").read_text()), [])
 
-    def test_exercise(self):
+    def test_exercise(self) -> None:
         for reply, expected in [("corrupt", "echo mismatch"), (None, "incomplete queue exercise")]:
             with self.subTest(description=reply, expected=expected):
                 client = Mock()
@@ -71,9 +71,9 @@ class DeliveryTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, expected):
                     delivery.Queue(delivery.REORDER).exercise(client, 9002, [])
 
-    def test_passthrough(self):
+    def test_passthrough(self) -> None:
         queue = delivery.Queue(delivery.CALIBRATE)
-        seen = []
+        seen: list[bytes] = []
         frame = bytes(14) + queue.first.encode()
         queue.forward(frame, seen.append)
         self.assertEqual(seen, [frame])

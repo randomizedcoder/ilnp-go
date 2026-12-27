@@ -12,11 +12,11 @@ from contract import records
 from runner import MATRICES, check_schedule, path_schedule, probes
 from sessions import read, result
 from tcp_report import single_flow_queries
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def variants(plan):
-    schedules = {}
+def variants(plan: str) -> tuple[dict[str, Json], dict[str, tuple[str, Json]]]:
+    schedules: dict[str, tuple[str, Json]] = {}
     for mode in ("paths", "overlap"):
         for case in MATRICES[mode]:
             for probe in probes(case):
@@ -29,7 +29,7 @@ def variants(plan):
     return rows, schedules
 
 
-def check_timing(path, moves):
+def check_timing(path: Path, moves: int) -> Json:
     timing = read(path / "timing.json")
     switches = timing["switch_seconds"]
     if (len(switches) != moves or any(not 0 < t <= 30 for t in switches)
@@ -38,7 +38,7 @@ def check_timing(path, moves):
     return timing
 
 
-def replay(path, kernel, schedule, trace):
+def replay(path: Path, kernel: str, schedule: Json, trace: str | Path) -> Json:
     case = schedule["case"]
     nonce = str(schedule["nonce_bytes"])
     mode = "go-reuse" if case == "MOVE-004" else schedule["probe"] + "-handover"
@@ -63,7 +63,7 @@ def replay(path, kernel, schedule, trace):
         barriers = path_matrix.barriers(schedule, journal)
     cookies = single_flow_queries(schedule, records(path / "queries.jsonl"), barriers)
     timing = check_timing(path, schedule["expect"]["moves"])
-    observed = dict(wire=wire, cookies=cookies, timing=timing)
+    observed: Json = dict(wire=wire, cookies=cookies, timing=timing)
     if case in conditions.CASES:
         observed["condition"] = conditions.check_run(path, case, trace)
         if observed["condition"] != run["condition"]:
@@ -78,7 +78,7 @@ def replay(path, kernel, schedule, trace):
     return observed
 
 
-def report(out, trace="ilnp-trace"):
+def report(out: Path, trace: str | Path = "ilnp-trace") -> list[Json]:
     rows, schedules = variants((out / "plan.md").read_text())
     kernel = (out / "kernels.sha256").read_text().split()[1]
     for key, (mode, schedule) in schedules.items():

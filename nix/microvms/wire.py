@@ -1,11 +1,15 @@
 """Reconcile T02 plan rows against Go, both KUnit logs and the live C run."""
 import json
 import sys
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import Any
+
+type Json = dict[str, Any]
 
 
-def plan_rows(plan, prefixes=("| WIRE-", "| NID-"), count=51):
-    rows = {}
+def plan_rows(plan: str, prefixes: str | tuple[str, ...] = ("| WIRE-", "| NID-"), count: int = 51) -> dict[str, Json]:
+    rows: dict[str, Json] = {}
     for line in plan.splitlines():
         if not line.startswith(prefixes):
             continue
@@ -20,8 +24,8 @@ def plan_rows(plan, prefixes=("| WIRE-", "| NID-"), count=51):
     return rows
 
 
-def reconcile(rows, events, result):
-    go = {}
+def reconcile(rows: dict[str, Json], events: Iterable[Json], result: Json) -> Iterator[Json]:
+    go: dict[str, str] = {}
     for event in events:
         name = event.get("Test", "")
         case = name.partition("/")[2]
@@ -37,7 +41,7 @@ def reconcile(rows, events, result):
     if (wire["Flows"], wire["Markers"], wire["Exchanges"]) != (1, 21, 2):
         raise ValueError(f"unexpected C handover result: {wire}")
 
-    observed = {"Go": go, "KVM": {"NID-003": wire}}
+    observed: dict[str, Json] = {"Go": go, "KVM": {"NID-003": wire}}
     for role in ("client", "server"):
         passed = result["kunit"]["passed"][role]
         observed["KUnit/" + role] = {case: "ok" for case in passed if case.startswith(("WIRE-", "NID-"))}

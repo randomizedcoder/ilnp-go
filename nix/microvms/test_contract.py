@@ -3,22 +3,24 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 import contract
+from wire import Json
 
 
 class ContractTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         self.rows = contract.plan_rows(plan.read_text(), "| ABI-", 31)
         self.native = {case: contract.native_calls(case) for case, row in self.rows.items()
                        if row["layers"] == ["C"]}
-        self.live = {"ABI-006": {"KVM": {}}, "ABI-007": {"C": [], "KVM": {}}, "ABI-010": {"KVM": {}}}
+        self.live: dict[str, Json] = {"ABI-006": {"KVM": {}}, "ABI-007": {"C": [], "KVM": {}}, "ABI-010": {"KVM": {}}}
 
-    def report(self):
+    def report(self) -> list[Json]:
         return list(contract.reconcile(self.rows, self.native, self.live))
 
-    def test_full_plan(self):
+    def test_full_plan(self) -> None:
         self.assertEqual(len(self.native), 28)
         self.assertEqual(len(self.report()), 31)
         self.assertEqual(self.native["ABI-008/45"][2],
@@ -26,7 +28,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(self.native["ABI-008/45"][4],
                          "info 45 0 44 1 12 4 2001:db8:1::2 2001:db8:1::1 165")
 
-    def test_missing_cases(self):
+    def test_missing_cases(self) -> None:
         del self.live["ABI-007"]["C"]
         with self.assertRaisesRegex(ValueError, "missing layer"):
             self.report()
@@ -34,7 +36,7 @@ class ContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "native missing"):
             self.report()
 
-    def test_incorrect_transcript(self):
+    def test_incorrect_transcript(self) -> None:
         for description, case, index, old, new in [
             ("wrong errno", "ABI-003/3", 0, "22", "0"),
             ("failed retry", "ABI-003/5", 2, "4 4 0", "4 4 22"),
@@ -53,12 +55,12 @@ class ContractTest(unittest.TestCase):
                     self.report()
                 calls[index] = original
 
-    def test_control_needs_both_echoes_and_endpoints(self):
+    def test_control_needs_both_echoes_and_endpoints(self) -> None:
         path = Path(self.enterContext(tempfile.TemporaryDirectory()))
         client = path / "client.jsonl"
         server = path / "server.jsonl"
 
-        def line(args, result):
+        def line(args: list[Any], result: Any) -> str:
             return json.dumps([0, args, {"ok": result}]) + "\n"
 
         for disabled, port in ((True, 9001), (False, 9002)):
@@ -78,9 +80,9 @@ class ContractTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "server"):
                         contract.refusal(path, True)
 
-    def test_migration_requires_original_cookies(self):
+    def test_migration_requires_original_cookies(self) -> None:
         wire = dict(Flows=1, Exchanges=2, Markers=21)
-        queries = []
+        queries: list[Json] = []
         fixed = "2001:db8:1140:1000:14:4fff:ff20:ee64"
         for barrier, link in ((10, 0), (12, 1), (23, 1)):
             mobile = f"2001:db8:10:{link}:14:4fff:ff20:ee65"

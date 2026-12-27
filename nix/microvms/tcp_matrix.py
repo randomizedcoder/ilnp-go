@@ -1,11 +1,15 @@
 """Inputs and host assertions for the T06 namespace rows."""
 import errno
 import hashlib
+from collections.abc import Iterator
+from typing import Any
+
+type Json = dict[str, Any]
 
 MSS = {4: {1500: 1420, 1280: 1200}, 12: {1500: 1412, 1280: 1192}}
 
 
-def cases():
+def cases() -> Iterator[Json]:
     # The no-opt-in pair distinguishes a lab-wide stall from an ILNP regression.
     for size in (None, 4, 12):
         for receiver in ("server", "client"):
@@ -21,7 +25,7 @@ def cases():
                 yield dict(case=f"MTU-002/{size}-{mtu}-{n}", size=size, mtu=mtu, length=n)
 
 
-def check(inputs, row):
+def check(inputs: Json, row: Json) -> None:
     case, size = inputs["case"], inputs["size"]
     mtu, length = inputs.get("mtu", 1500), inputs.get("length")
     if (row["case"], row["size"]) != (case, size) or row["residual"] != []:
@@ -59,9 +63,9 @@ def check(inputs, row):
             raise ValueError("missing LU retry")
     elif case.startswith("MTU-"):
         target = 1280 if length is None else mtu
-        expected = [[dict(mtu=m, timestamps=True, offloads=False, mss=MSS[size][m])] * 2
-                    for m in (mtu, target)]
-        if row["paths"] != expected:
+        paths = [[dict(mtu=m, timestamps=True, offloads=False, mss=MSS[size][m])] * 2
+                 for m in (mtu, target)]
+        if row["paths"] != paths:
             raise ValueError(f"wrong MSS or link settings: {row['paths']}")
         limit = MSS[size][target]
         total = 3 if length is None else length

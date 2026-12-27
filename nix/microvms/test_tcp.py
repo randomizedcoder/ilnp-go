@@ -12,14 +12,15 @@ import stress
 import tcp_guest
 import tcp_matrix
 import tcp_report
+from wire import Json
 
 
-def observed(inputs, index=0):
+def observed(inputs: Json, index: int = 0) -> Json:
     case, size = inputs["case"], inputs["size"]
     mtu, length = inputs.get("mtu", 1500), inputs.get("length")
     a, b = ["2001:db8:1::1", 40000, 0, 0], ["2001:db8:1::2", 9002, 0, 0]
     peers = [[2 * index + 1, a, b], [2 * index + 2, b, a]]
-    row = dict(case=case, size=size, before=peers, after=deepcopy(peers), residual=[], close="ordered EOFs")
+    row: Json = dict(case=case, size=size, before=peers, after=deepcopy(peers), residual=[], close="ordered EOFs")
     if case.startswith("TCP-002/"):
         row.update(length=length, delimiter="ff656e64")
     elif case == "TCP-003":
@@ -45,7 +46,7 @@ def observed(inputs, index=0):
 
 
 class TCPTest(unittest.TestCase):
-    def test_plan(self):
+    def test_plan(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         rows = tcp_report.namespace_rows(plan.read_text())
         self.assertEqual(len(rows), 23)
@@ -53,13 +54,13 @@ class TCPTest(unittest.TestCase):
         self.assertEqual(len(cases), 36)
         for case, row in rows.items():
             sizes = [args["size"] for args in cases if args["case"] == case]
-            expected = [4, 12] if case.startswith("TCP") else [int(case.split("/")[1].split("-")[0])]
+            expected: list[int | None] = [4, 12] if case.startswith("TCP") else [int(case.split("/")[1].split("-")[0])]
             if case == "TCP-006":
                 expected = [None, None, 4, 4, 12, 12]
             with self.subTest(case=case, description=row["description"], expected=row["expected"]):
                 self.assertEqual(sizes, expected)
 
-    def test_transcript(self):
+    def test_transcript(self) -> None:
         rows = [observed(args, i) for i, args in enumerate(tcp_matrix.cases())]
         events = [(i, ["tcp", args], {"ok": rows[i]}) for i, args in enumerate(tcp_matrix.cases())]
         result = dict(cases=rows)
@@ -76,7 +77,7 @@ class TCPTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reused socket"):
             tcp_report.reconcile(result, events)
 
-    def test_assertions(self):
+    def test_assertions(self) -> None:
         cases = {args["case"]: args for args in tcp_matrix.cases()}
         for description, case, changed, expected in (
             ("empty record", "TCP-002/0", {}, None),
@@ -109,7 +110,7 @@ class TCPTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, expected):
                         tcp_matrix.check(args, row)
 
-    def test_both_endpoints(self):
+    def test_both_endpoints(self) -> None:
         args = dict(case="MTU-001/4", size=4)
         for index in (0, 1):
             for field, value in (("mss", 1420), ("offloads", True), ("timestamps", False), ("mtu", 1500)):
@@ -122,7 +123,7 @@ class TCPTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "identity"):
                 tcp_matrix.check(args, row)
 
-    def test_empty_send_and_fragmented_delimiter(self):
+    def test_empty_send_and_fragmented_delimiter(self) -> None:
         client, server = Mock(), Mock()
         client.send.return_value = 0
         client.recv.return_value = b"\xffend"
@@ -134,7 +135,7 @@ class TCPTest(unittest.TestCase):
                 server.recv.side_effect = [data]
                 tcp_guest.record(client, server, 0)
 
-    def test_half_close(self):
+    def test_half_close(self) -> None:
         for description, reads, expected in (
             ("both drained", (b"", b""), None),
             ("extra forward byte", (b"x", b""), "missing FIN"),
@@ -150,7 +151,7 @@ class TCPTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, expected):
                         stress.orderly_close(client, server)
 
-    def test_retry(self):
+    def test_retry(self) -> None:
         packet = bytearray(80)
         packet[6] = 60
         packet[40:44] = bytes((58, 0, 0x8b, 4))
@@ -171,10 +172,10 @@ class TCPTest(unittest.TestCase):
                 if expected == 2:
                     self.assertEqual(stress.wait_for_retry(observer, 4), expected)
                 else:
-                    with self.assertRaisesRegex(RuntimeError, expected):
+                    with self.assertRaisesRegex(RuntimeError, str(expected)):
                         stress.wait_for_retry(observer, 4)
 
-    def test_plain_control(self):
+    def test_plain_control(self) -> None:
         client, server = Mock(), Mock()
         client.getsockopt.return_value = bytes(44)
         for description, flag, expected in (
@@ -189,7 +190,7 @@ class TCPTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, expected):
                         stress.check_original_path(client, server, None)
 
-    def test_capture(self):
+    def test_capture(self) -> None:
         packet = bytearray(81)
         struct.pack_into("!HB", packet, 4, 41, 60)
         packet[40:44] = bytes((6, 0, 0x8b, 4))

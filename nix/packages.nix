@@ -37,6 +37,10 @@ rec {
     jq
     curl
 
+    # Python (the lab runner and report scripts)
+    versions.pythonTypes # python3 with mypy and scapy
+    versions.ruff
+
     # Nix
     versions.nixfmt
     versions.deadnix

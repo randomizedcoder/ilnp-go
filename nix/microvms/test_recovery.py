@@ -7,14 +7,14 @@ from pathlib import Path
 import delivery
 import recovery
 import runner
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def journal(case):
+def journal(case: str) -> list[Json]:
     target = 1 if case == recovery.RETRY else 2
-    rows = []
+    rows: list[Json] = []
 
-    def echo(link, count):
+    def echo(link: int, count: int) -> None:
         for _ in range(count):
             rows.append(dict(Link=link, Marker=str(len(rows)), Port=9002))
 
@@ -30,7 +30,7 @@ def journal(case):
 
 
 class RecoveryTest(unittest.TestCase):
-    def test_plan(self):
+    def test_plan(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         rows = plan_rows(plan.read_text(), ("| MOVE-007/", "| MOVE-008/", "| MOVE-013/"), 10)
         for case, exchanges, markers, stay in [
@@ -52,7 +52,7 @@ class RecoveryTest(unittest.TestCase):
                             runner.check_schedule(schedule, wire, entries)
         self.assertFalse(rows)
 
-    def test_schedule(self):
+    def test_schedule(self) -> None:
         for case, description, field, value in [
             ("MOVE-007", "pass reply immediately", "hold_replies", False),
             ("MOVE-008", "drop the retry too", "drop_replies", 2),
@@ -65,7 +65,7 @@ class RecoveryTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "events"):
                     runner.resolve_scenario(schedule)
 
-    def test_transitions(self):
+    def test_transitions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             states = [dict(role=role, sockets={"1": ["4", link, "d"]})
@@ -87,7 +87,7 @@ class RecoveryTest(unittest.TestCase):
                     else:
                         recovery.check_queries(path)
 
-    def test_cleanup(self):
+    def test_cleanup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             with self.assertRaises(KeyboardInterrupt):

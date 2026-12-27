@@ -8,14 +8,14 @@ import wire
 
 
 class SessionTest(unittest.TestCase):
-    def test_manifest(self):
+    def test_manifest(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         rows = wire.plan_rows(plan.read_text(), ("| SESSION-", "| ROUTE-", "| NETNS-"), 22)
         ids = [case for case, row in rows.items() if row["layers"] == ["KUnit"]]
         self.assertEqual(ids, [case for group in runner.KUNIT_SESSIONS.values() for case in group])
         self.assertEqual(len(ids), 15)
 
-    def test_stress_needs_both_sizes_and_retries(self):
+    def test_stress_needs_both_sizes_and_retries(self) -> None:
         lines = []
         for size in (4, 12):
             for cycle in (1, 2):
@@ -32,7 +32,7 @@ class SessionTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sessions.stress("\n".join(lines + [line]))
 
-    def test_route_recovery(self):
+    def test_route_recovery(self) -> None:
         source = "2001:db8:10:1:14:4fff:ff20:ee65"
         failure = (["unreachable", runner.SERVER, source, "c1"], {"ok": "Network is unreachable"})
         client = [(0, *failure)] + [
@@ -48,11 +48,11 @@ class SessionTest(unittest.TestCase):
             with self.subTest(name=name, change=change), self.assertRaisesRegex(ValueError, "traffic"):
                 sessions.recovery(client, {**traces, name: {**traces[name], **change}})
 
-    def test_cancellation(self):
+    def test_cancellation(self) -> None:
         before = dict(namespaces="", children=[], sockets=[], pipes=["inherited"])
         active = dict(namespaces="client (id: 1)\nrouter\nserver\n", children=["4"], links=2,
                       pipes=["inherited", "to", "from"], sockets=["r0", "r1", "r2", "r3", "rs"])
-        data = {"pass": False, "error": "KeyboardInterrupt()", "verdict": "inconclusive",
+        data: wire.Json = {"pass": False, "error": "KeyboardInterrupt()", "verdict": "inconclusive",
                 "variant": "setup", "id": "NETNS-003", "first_failed_barrier": "cancel during setup",
                 "cleanup": dict(before=before, active=active, after=before)}
         self.assertEqual(sessions.cancellation(data, "setup"), data["cleanup"])

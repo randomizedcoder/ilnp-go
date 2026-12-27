@@ -1,16 +1,18 @@
 """Reconcile T04 with the successful move and the independent timeout run."""
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def read(path):
+def read(path: Path) -> Any:
     return json.loads(path.read_text())
 
 
-def check_run(path, mode, nonce, required):
+def check_run(path: Path, mode: str, nonce: str, required: set[str]) -> tuple[str, Json]:
     result = read(path / "result.json")
     if not result["pass"] or (result["mode"], result["nonce_size"]) != (mode, nonce):
         raise ValueError(f"missing successful {mode} with {nonce}-byte nonces")
@@ -39,7 +41,7 @@ def check_run(path, mode, nonce, required):
         raise ValueError(f"unexpected {mode} publications {commits}")
     if log.count("ILNP locator update timed out") != int(not move):
         raise ValueError(f"unexpected {mode} timeout count")
-    evidence = dict(wire=wire, publications=commits, queries=steps)
+    evidence: Json = dict(wire=wire, publications=commits, queries=steps)
     if not move:
         counts = read(path / "timeout.json")
         if (counts["Updates"], counts["Acks"], counts["Packets"]) != (5, 0, wire["Packets"]):
@@ -48,7 +50,7 @@ def check_run(path, mode, nonce, required):
     return result["kernel"], evidence
 
 
-def reconcile(rows, handover, timeout):
+def reconcile(rows: dict[str, Json], handover: Path, timeout: Path) -> Iterator[Json]:
     required = {case for case, row in rows.items() if row["layers"] == ["KUnit"]}
     if len(required) != 71 or rows.keys() - required != {"LU-001", "LU-005"}:
         raise ValueError("expected 71 KUnit cases and two live scenarios")
@@ -58,6 +60,7 @@ def reconcile(rows, handover, timeout):
         raise ValueError("different endpoint kernels")
     observations = {"LU-001": moved, "LU-005": expired}
     for case, row in rows.items():
+        observed: Json
         if case in observations:
             if row["layers"] != ["KVM"]:
                 raise ValueError(f"unexpected layers for {case}")

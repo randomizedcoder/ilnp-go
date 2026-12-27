@@ -1,18 +1,19 @@
 """Reconcile only the Go and KUnit layers of the testing plan."""
 import json
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 import runner
 from sessions import result
-from wire import plan_rows
+from wire import Json, plan_rows
 
 MODULE = "github.com/randomizedcoder/ilnp-go"
 PACKAGES = {"NID-004": MODULE, "NID-001": MODULE + "/ilnpv6", "WIRE": MODULE + "/ilnpv6",
             "GO": MODULE + "/ilnpnet", "TRACE": MODULE + "/internal/ilnpwire"}
 
 
-def rows(plan):
+def rows(plan: str) -> dict[str, Json]:
     # Two rows also need live observations. Keep their original layers so
     # a unit-layer pass cannot be counted as a full variant pass.
     selected = [line for line in plan.splitlines() if line.startswith("| ") and
@@ -20,8 +21,8 @@ def rows(plan):
     return plan_rows("\n".join(selected), "| ", 170)
 
 
-def go_results(required, events):
-    passed = {}
+def go_results(required: set[str], events: Iterable[Json]) -> dict[str, Json]:
+    passed: dict[str, Json] = {}
     for event in events:
         name = event.get("Test", "")
         case = name.partition("/")[2]
@@ -37,7 +38,7 @@ def go_results(required, events):
     return passed
 
 
-def reconcile(plan, events, passed):
+def reconcile(plan: str, events: Iterable[Json], passed: dict[str, list[str]]) -> Json:
     selected = rows(plan)
     go = go_results({case for case, row in selected.items() if "Go" in row["layers"]}, events)
     if len(go) != 77:
@@ -49,7 +50,7 @@ def reconcile(plan, events, passed):
             or passed != {role: list(runner.KUNIT_CASES) for role in ("client", "server")}):
         raise ValueError("KUnit plan or endpoint results differ")
     for case, row in selected.items():
-        observed = {}
+        observed: Json = {}
         if case in go:
             observed["Go"] = go[case]
         if case in names:
@@ -61,7 +62,7 @@ def reconcile(plan, events, passed):
     return dict(kunit=passed, variants=list(selected.values()))
 
 
-def report(out):
+def report(out: Path) -> Json:
     kernel = (out / "kernel.sha256").read_text().split()[1]
     path = out / "handover"
     run = result(path, "c-handover", "12")

@@ -11,8 +11,10 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Any, cast
 
 import conditions
 import cycles
@@ -23,6 +25,12 @@ from probe_log import probe_log
 import routed_mtu
 import soak
 import tcp_matrix
+
+type Json = dict[str, Any]
+type Progress = Callable[[str], None]
+type Identities = dict[str, set[str]]  # socket cookies by endpoint role
+type IdleState = tuple[Json, int, float]  # journal entry, sequence, start time
+type Control = tuple[int, tuple[int, ...], str, int, int]
 
 STRICT = ("c-timeout", "c-route", "strict-errors", "c", "c-handover", "c-two", "go", "go-handover",
           "go-two", "go-reuse", "go-ilnpnet", "go-ordinary", "go-controls")
@@ -91,7 +99,7 @@ KUNIT_CASES = (*KUNIT_BASE, *(row for rows in KUNIT_PARAMS.values() for row in r
 SANITIZERS = {"kasan": "KernelAddressSanitizer initialized (generic)", "kcsan": "kcsan: enabled early"}
 
 
-def check_kernel_log(log, role):
+def check_kernel_log(log: str, role: str) -> None:
     for word in ("Kernel panic", "BUG:", "WARNING:", "possible circular locking", "inconsistent lock state",
                  "suspicious RCU usage", "Oops:", "possible recursive locking", "turning off the locking",
                  "debugging disabled", "KCSAN: data-race", "KASAN: "):
@@ -99,7 +107,7 @@ def check_kernel_log(log, role):
             raise RuntimeError(f"kernel fault on {role}: {word}")
 
 
-def debug_log(messages, role, kind):
+def debug_log(messages: Iterable[str], role: str, kind: str) -> str:
     """Require uninterrupted /dev/kmsg sequence numbers through the final command."""
     lines = []
     for seq, message in enumerate(messages):
@@ -118,7 +126,7 @@ def debug_log(messages, role, kind):
     return log
 
 
-def check_kunit(log, version=KUNIT_VERSION):
+def check_kunit(log: str, version: int = KUNIT_VERSION) -> list[str]:
     """Check the complete KTAP suite, allowing unrelated printk lines."""
     if version not in KUNIT_SUITES:
         raise ValueError(f"unknown KUnit suite version {version}")
@@ -129,7 +137,7 @@ def check_kunit(log, version=KUNIT_VERSION):
                     r"|# ilnp_test_\w+: pass:)", line):
             records.append(line)
 
-    def totals(name, n):
+    def totals(name: str, n: int) -> str:
         return f"# {name}: pass:{n} fail:0 skip:0 total:{n}"
 
     # Linux 7.4 emits a plan for the suite. KUNIT_ARRAY_PARAM_DESC
@@ -137,7 +145,7 @@ def check_kunit(log, version=KUNIT_VERSION):
     groups = KUNIT_SUITES[version]
     tests = (*KUNIT_BASE, *groups)
     expected = ["KTAP version 1", "1..1", "KTAP version 1", "# Subtest: ilnp-cache", f"1..{len(tests)}"]
-    passed = []
+    passed: list[str] = []
     for i, name in enumerate(tests, 1):
         if name in groups:
             rows = groups[name]
@@ -157,7 +165,7 @@ def check_kunit(log, version=KUNIT_VERSION):
     return passed
 
 
-def save_result(out, result):
+def save_result(out: Path, result: Json) -> None:
     """Publish a complete snapshot, including hashes of closed artifacts."""
     if run_id := os.getenv("ILNP_RUN_ID"):
         result["run_id"] = run_id
@@ -188,13 +196,13 @@ RECIPES = {**conditions.CASES, **recovery.CASES, **delivery.CASES, **PATHS, **pa
            **{case: list(range(len(mtus))) for case, mtus in routed_mtu.CASES.items()}}
 
 
-def probes(case):
+def probes(case: str) -> tuple[str, ...]:
     if case == "TCP-001":
         return ("c",)
     return ("go", "c") if case in ("MOVE-001", recovery.CANCEL, recovery.RETRY) else ("go",)
 
 
-def resolve_scenario(data):
+def resolve_scenario(data: Any) -> Json:
     if isinstance(data, dict) and data.get("case") in soak.CASES:
         return soak.resolve(data)
     if not isinstance(data, dict) or not isinstance(data.get("case"), str) or data["case"] not in RECIPES:
@@ -227,17 +235,17 @@ def resolve_scenario(data):
     return expected
 
 
-def path_schedule(case, probe, nonce, seed, ports=None):
+def path_schedule(case: str, probe: str, nonce: int, seed: int, ports: list[int] | None = None) -> Json:
     links = RECIPES[case]
     if ports is None:
         ports = list(range(9002, 9002 + GROUPS.get(case, 2 if case in SHARED else 1)))
     moves = len(links) - 1
     markers = 10 + 11 * moves + int(case == "MOVE-004")
-    expected = dict(version=1, case=case, seed=seed, probe=probe, nonce_bytes=nonce,
-                    ports=ports, initial_link=links[0],
-                    events=[dict(action="move", to=i) for i in links[1:]],
-                    expect=dict(moves=moves, markers_per_flow=markers, handshakes_per_flow=1),
-                    budgets_s=dict(move=30, echo_gap=5, run=180))
+    expected: Json = dict(version=1, case=case, seed=seed, probe=probe, nonce_bytes=nonce,
+                          ports=ports, initial_link=links[0],
+                          events=[dict(action="move", to=i) for i in links[1:]],
+                          expect=dict(moves=moves, markers_per_flow=markers, handshakes_per_flow=1),
+                          budgets_s=dict(move=30, echo_gap=5, run=180))
     if case in conditions.CASES:
         expected["events"] = [conditions.action(case)]
         if case == conditions.READY:
@@ -274,7 +282,7 @@ def path_schedule(case, probe, nonce, seed, ports=None):
     return expected
 
 
-def scheduled_args(args, schedule):
+def scheduled_args(args: argparse.Namespace, schedule: Json) -> argparse.Namespace:
     mode = "go-reuse" if schedule["case"] == "MOVE-004" else schedule["probe"] + "-handover"
     if schedule["case"] in SHARED or (schedule["case"] in soak.CASES and len(schedule["ports"]) == 2):
         mode = "go-two"
@@ -284,7 +292,7 @@ def scheduled_args(args, schedule):
                                  "schedule": schedule})
 
 
-def check_schedule(schedule, wire, journal):
+def check_schedule(schedule: Json, wire: Json, journal: list[Json]) -> None:
     expect = schedule["expect"]
     ports = schedule["ports"]
     counts = expect["markers_per_flow"]
@@ -305,7 +313,7 @@ def check_schedule(schedule, wire, journal):
     if markers != totals:
         raise RuntimeError(f"unexpected marker count per port: {markers}, expected {totals}")
     # Check the planned barriers independently of packet replay.
-    planned = []
+    planned: list[Control] = []
     if schedule["case"] == "TCP-001":
         planned = [(0, (9,), "close", ports[0], 0)]
     elif schedule["case"] == "TCP-005":
@@ -321,8 +329,8 @@ def check_schedule(schedule, wire, journal):
                 planned.append((0, (21,), "bulk", ports[0], 0))
             else:
                 planned.append((2 * step, (10 + 12 * step,), "bulk", ports[0], event["to"]))
-    controls = []
-    seen = Counter()
+    controls: list[Control] = []
+    seen: Counter[int] = Counter()
     updates = 0
     for entry in journal:
         if "Control" in entry:
@@ -344,11 +352,11 @@ def check_schedule(schedule, wire, journal):
             raise RuntimeError("unexpected shared flow order")
 
 
-def membership(log, role, schedule):
+def membership(log: str, role: str, schedule: Json) -> list[str]:
     """Read both observations for each move while the flow set is stable."""
     operation = 2 if role == "client" else 1
     count = len(schedule["ports"])
-    expected = []
+    expected: list[str] = []
     for event in schedule["events"]:
         expected.extend([f"op={operation} sessions=1 pending=0 flows={count}"] * 2)
         if "close_after_cut" in event:
@@ -359,7 +367,7 @@ def membership(log, role, schedule):
     return observed
 
 
-def schedules(cases, size=None):
+def schedules(cases: Iterable[str], size: str | None = None) -> Iterator[tuple[str, Json]]:
     for case in cases:
         for probe in probes(case):
             for nonce in ([int(size)] if size else [4, 12]):
@@ -367,7 +375,7 @@ def schedules(cases, size=None):
                 yield key.replace("/", "-"), path_schedule(case, probe, nonce, 17)
 
 
-def variant(name):
+def variant(name: str) -> Json:
     """Select one matrix entry using its existing output directory name."""
     for key, schedule in schedules(RECIPES):
         if name == key:
@@ -375,7 +383,7 @@ def variant(name):
     raise ValueError(f"unknown variant {name}")
 
 
-def run_paths(args, out, cases=PATHS):
+def run_paths(args: argparse.Namespace, out: Path, cases: Iterable[str] = PATHS) -> None:
     failures = []
     for name, schedule in schedules(cases, args.nonce):
         target = out / name
@@ -388,14 +396,14 @@ def run_paths(args, out, cases=PATHS):
         raise RuntimeError(failures)
 
 
-def interfaces(role):
+def interfaces(role: str) -> Iterator[tuple[str, str, str]]:
     for i, (router, endpoint, _) in enumerate(LINKS):
         if role == "router" or role == ("server" if endpoint == "s0" else "client"):
             local, remote = (router, endpoint) if role == "router" else (endpoint, router)
             yield local, remote, f"52:54:00:12:0{ROLES.index(role)}:0{i}"
 
 
-def stop(proc):
+def stop(proc: subprocess.Popen[bytes]) -> None:
     if proc.poll() is None:
         proc.terminate()
         try:
@@ -405,7 +413,7 @@ def stop(proc):
             proc.wait()
 
 
-def console_devices(role, out, legacy):
+def console_devices(role: str, out: str | Path, legacy: bool) -> list[str]:
     args = ["-serial", f"file:{out}/{role}.log"]
     if legacy:
         return args + ["-serial", "stdio"]
@@ -425,7 +433,8 @@ def console_devices(role, out, legacy):
 
 
 class Guest:
-    def __init__(self, stack, role, kernel, image, tmp, out, queue=None, legacy=False):
+    def __init__(self, stack: ExitStack, role: str, kernel: str, image: str, tmp: str, out: Path,
+                 queue: delivery.LinkQueue | None = None, legacy: bool = False) -> None:
         self.role = role
         args = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "2048",
                 "-nodefaults", "-no-reboot", "-display", "none", "-kernel", kernel,
@@ -444,25 +453,27 @@ class Guest:
         (out / f"{role}.json").write_text(json.dumps(args))
         self.proc = subprocess.Popen(args, cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=stack.enter_context((out / f"{role}.err").open("w")))
-        stack.callback(self.proc.stdout.close)
-        stack.callback(self.proc.stdin.close)
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.stdin, self.stdout = self.proc.stdin, self.proc.stdout
+        stack.callback(self.stdout.close)
+        stack.callback(self.stdin.close)
         stack.callback(stop, self.proc)
         self.log = stack.enter_context((out / f"{role}.jsonl").open("w"))
         self.deadline = time.monotonic() + 90
 
-    def call(self, *args):
+    def call(self, *args: Any) -> Any:
         if args:
-            self.proc.stdin.write((json.dumps(args) + "\n").encode())
-            self.proc.stdin.flush()
+            self.stdin.write((json.dumps(args) + "\n").encode())
+            self.stdin.flush()
         budget = 16 if args and args[0] not in ("stress", "cycle") else 90
         limit = min(self.deadline, time.monotonic() + budget)
         buf = bytearray()
         with selectors.DefaultSelector() as poll:
-            poll.register(self.proc.stdout, selectors.EVENT_READ)
+            poll.register(self.stdout, selectors.EVENT_READ)
             while not buf.endswith(b"\n"):
                 if not poll.select(max(0, limit - time.monotonic())):
                     raise TimeoutError((self.role, args))
-                part = os.read(self.proc.stdout.fileno(), 4096)
+                part = os.read(self.stdout.fileno(), 4096)
                 if not part:
                     raise EOFError((self.role, args))
                 buf.extend(part)
@@ -472,14 +483,14 @@ class Guest:
             raise RuntimeError((self.role, args, response["error"]))
         return response["ok"]
 
-    def ip(self, *args):
+    def ip(self, *args: str) -> str:
         return self.call("ip", *args)
 
-    def up(self, dev):
+    def up(self, dev: str) -> None:
         self.ip("link", "set", dev, "up")
 
 
-def verify(out, nonce, timeout=3, initial_link=0):
+def verify(out: Path, nonce: str, timeout: float = 3, initial_link: int = 0) -> Json:
     deadline = time.monotonic() + timeout
     while True:
         completed = subprocess.run([os.getenv("ILNP_TRACE", "ilnp-trace"), "-dir", out,
@@ -492,7 +503,8 @@ def verify(out, nonce, timeout=3, initial_link=0):
         time.sleep(.05)
 
 
-def endpoint_queries(path, offset, count, cookies, expected, timeout=1):
+def endpoint_queries(path: Path, offset: int, count: int, cookies: set[str] | None,
+                     expected: tuple[str | None, str, str], timeout: float = 1) -> dict[str, tuple[str, str, str]]:
     """Require fresh, newline-terminated records from every active socket.
 
     The guest replies over the control port while QEMU may still be writing the probe log.
@@ -520,7 +532,7 @@ def endpoint_queries(path, offset, count, cookies, expected, timeout=1):
         time.sleep(.01)
 
 
-def check_ilnpnet(log, role):
+def check_ilnpnet(log: str, role: str) -> None:
     operation = "dial" if role == "client" else "accepted"
     if len(re.findall(rf"^\d\d:\d\d:\d\d\.\d+ {operation}\r?$", log, re.MULTILINE)) != 1:
         raise ValueError(f"expected one {role} {operation}")
@@ -530,17 +542,17 @@ def check_ilnpnet(log, role):
         raise ValueError(f"missing {role} ConnInfo evidence")
 
 
-def probe_ports(mode, schedule):
+def probe_ports(mode: str | None, schedule: Json | None) -> Sequence[int]:
     if schedule:
         return schedule["ports"]
     return (9002, 9003) if mode in ("c-two", "go-two", "go-controls") else (9002,)
 
 
-def c_records(log, role, ports):
+def c_records(log: str, role: str, ports: Iterable[int]) -> dict[int, tuple[int, list[str]]]:
     """Join per-record checksums to the socket's stable application ports."""
-    sockets = {}
-    listeners = {}
-    history = {port: [] for port in ports}
+    sockets: dict[int, tuple[int, int]] = {}
+    listeners: dict[int, int] = {}
+    history: dict[int, list[str]] = {port: [] for port in ports}
     for line in log.splitlines():
         query = re.fullmatch(r"cookie=(\d+) nonce_size=\d+ .* ports=(\d+),(\d+)", line)
         if query:
@@ -563,7 +575,7 @@ def c_records(log, role, ports):
     return {port: (sockets[listeners[port]][0], values) for port, values in history.items()}
 
 
-def check_c_streams(out, ports, *, replay=False):
+def check_c_streams(out: Path, ports: Iterable[int], *, replay: bool = False) -> dict[str, Json]:
     """Bind the final replay to both endpoints after the serial logs close."""
     client, server = (c_records(probe_log(out, role).read_text(errors="replace"), role, ports)
                       for role in ("client", "server"))
@@ -584,7 +596,7 @@ def check_c_streams(out, ports, *, replay=False):
     return {str(port): entry["Stream"] for port, entry in last.items()}
 
 
-def check_plain(out):
+def check_plain(out: Path) -> None:
     """Require each direction on the original fixed tuple, directly over IPv6."""
     plain = json.loads((out / "plain.json").read_text())
     markers = plain["markers"]
@@ -600,7 +612,7 @@ def check_plain(out):
                 raise ValueError(f"missing plain IPv6 marker {marker} on {src} -> {dst}")
 
 
-def check_blocked(out):
+def check_blocked(out: Path) -> None:
     """Freeze the pre-restoration traffic for independent replay."""
     evidence = {}
     for link in ("r0", "rs"):
@@ -613,14 +625,14 @@ def check_blocked(out):
     (out / "blocked.json").write_text(json.dumps(evidence))
 
 
-def control_sequence(reply, action):
+def control_sequence(reply: str, action: str) -> int:
     match = re.fullmatch(action + r" ([1-9]\d*)", reply)
     if not match:
         raise ValueError(f"expected {action} sequence, got {reply!r}")
     return int(match[1])
 
 
-def idle_query(guest, out, port, seq, cookies, expected):
+def idle_query(guest: Guest, out: Path, port: int, seq: int, cookies: set[str], expected: tuple[str, str, str]) -> Json:
     """Require a fresh serial query on the idle port, even if other flows log ticks."""
     path = probe_log(out, guest.role)
     offset = path.stat().st_size
@@ -643,7 +655,7 @@ def idle_query(guest, out, port, seq, cookies, expected):
         time.sleep(.01)
 
 
-def go_cookies(out, role, ports, identities):
+def go_cookies(out: Path, role: str, ports: Sequence[int], identities: Identities) -> dict[int, str]:
     """Bind each listener to its original cookie before changing the live set."""
     log = probe_log(out, role).read_text(errors="replace")
     rows = re.findall(r"frame=0 cookie=(\d+) socket=\[.+?\]:(\d+) remote=\[.+?\]:(\d+) ", log)
@@ -654,17 +666,18 @@ def go_cookies(out, role, ports, identities):
     return cookies
 
 
-def start_idle(client, expected, idle, link):
+def start_idle(client: Guest, expected: list[Json], idle: int, link: int) -> IdleState:
     marker = secrets.token_hex(16)
     seq = control_sequence(client.call("marker", "idle " + marker, idle), "idle")
     # Interim verification covers this echo and the overlap update. Add
     # the paired control assertions together once the resume echo arrives.
-    entry = dict(Link=link, Port=idle, Marker=marker)
+    entry: Json = dict(Link=link, Port=idle, Marker=marker)
     expected.append(entry)
     return entry, seq, time.monotonic()
 
 
-def resume_idle(client, server, out, progress, expected, ports, identities, nonce, link, state):
+def resume_idle(client: Guest, server: Guest, out: Path, progress: Progress, expected: list[Json], ports: Sequence[int],
+                identities: Identities, nonce: str, link: int, state: IdleState) -> Json:
     entry, seq, started = state
     idle = entry["Port"]
     mobile = LINKS[link][2][:-2] + ":" + TOKEN[2:]
@@ -688,7 +701,7 @@ def resume_idle(client, server, out, progress, expected, ports, identities, nonc
     return dict(idle_port=idle, idle_seconds=resumed-started, snapshots=snapshots, first_echo_seconds=delay)
 
 
-def close_stream(client, server, expected, active, link, command):
+def close_stream(client: Guest, server: Guest, expected: list[Json], active: int, link: int, command: str) -> Json:
     marker = secrets.token_hex(16)
     final = control_sequence(client.call("marker", command + " " + marker, active), "closed")
     first = final - 63 if command == "half-close" else final
@@ -700,7 +713,7 @@ def close_stream(client, server, expected, active, link, command):
     return dict(closed_port=active, final_sequence=final)
 
 
-def sample_group(client, ports, sample):
+def sample_group(client: Guest, ports: Iterable[int], sample: Callable[[], object]) -> None:
     """Drain every in-flight echo before comparing five live captures."""
     held = []
     try:
@@ -715,7 +728,8 @@ def sample_group(client, ports, sample):
                 raise RuntimeError(f"failed to release port {port}")
 
 
-def close_first(client, server, out, expected, ports, identities, link):
+def close_first(client: Guest, server: Guest, out: Path, expected: list[Json], ports: Sequence[int],
+                identities: Identities, link: int) -> Json:
     active, survivor = ports
     evidence = close_stream(client, server, expected, active, link, "close")
     for guest in (client, server):
@@ -724,7 +738,8 @@ def close_first(client, server, out, expected, ports, identities, link):
     return evidence
 
 
-def exercise_controls(client, server, out, progress, expected, ports, identities, nonce):
+def exercise_controls(client: Guest, server: Guest, out: Path, progress: Progress, expected: list[Json],
+                      ports: Sequence[int], identities: Identities, nonce: str) -> tuple[int]:
     """Calibrate each operation on link 0 before combining it with a move."""
     active, idle = ports
     progress("two-frame pipeline")
@@ -750,16 +765,18 @@ def exercise_controls(client, server, out, progress, expected, ports, identities
     return (idle,)
 
 
-def control(router, client, server, out, progress, reference=None, strict=None, mode=None, schedule=None, queue=None, live=None):
-    expected = []
+def control(router: Guest, client: Guest, server: Guest, out: Path, progress: Progress, reference: str | None = None,
+            strict: str | None = None, mode: str | None = None, schedule: Json | None = None,
+            queue: delivery.LinkQueue | None = None, live: soak.Live | None = None) -> None:
+    expected: list[Json] = []
     ports = probe_ports(mode, schedule)
-    probe = "/ilnp-probe" if mode.startswith("go") else "/ilnp_tcp"
-    switches = []
-    identities = {}
-    plain = {"markers": []}
+    probe = "/ilnp-probe" if cast(str, mode).startswith("go") else "/ilnp_tcp"
+    switches: list[float] = []
+    identities: Identities = {}
+    plain: Json = {"markers": []}
     case = schedule["case"] if schedule else None
 
-    def check(timeout=3, paused=False):
+    def check(timeout: float = 3, paused: bool = False) -> None:
         (out / "expectations.json").write_text(json.dumps(expected, indent=2))
         if live:
             if paused:
@@ -767,24 +784,24 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             else:
                 sample_group(client, ports, lambda: live.check(expected, timeout))
         elif (case in GROUPS or case in conditions.DELAYS) and not paused:
-            sample_group(client, ports, lambda: verify(out, strict, timeout, steps[0]))
+            sample_group(client, ports, lambda: verify(out, cast(str, strict), timeout, steps[0]))
         else:
-            verify(out, strict, timeout, steps[0])
+            verify(out, cast(str, strict), timeout, steps[0])
 
-    def markers(link, count, idle=None):
+    def markers(link: int, count: int, idle: IdleState | None = None) -> None:
         progress(f"r{link} markers and endpoint queries")
         offsets = {role: probe_log(out, role).stat().st_size for role in ("client", "server")}
         for _ in range(count):
             for port in ports:
                 if idle and port == idle[0]["Port"]:
                     evidence = resume_idle(client, server, out, progress, expected, ports,
-                                           identities, strict, link, idle)
+                                           identities, cast(str, strict), link, idle)
                     (out / "controls.json").write_text(json.dumps(evidence, indent=2))
                     idle = None
                     continue
                 marker = secrets.token_hex(16)
                 if case == conditions.INTERRUPT and expected and expected[-1].get("Set") == [1]:
-                    queue.marker = marker.encode()
+                    cast(conditions.Forward, queue).marker = marker.encode()
                 if client.call("marker", marker, port) != marker:
                     raise RuntimeError("strict echo mismatch")
                 expected.append(dict(Link=link, Port=port, Marker=marker))
@@ -805,15 +822,15 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             (out / "plain.json").write_text(json.dumps(plain))
 
     mtus = schedule.get("access_mtu") if schedule else None
-    samples = []
+    samples: list[Json] = []
 
-    def measure(link):
+    def measure(link: int) -> None:
         progress(f"r{link} segmented echo")
         samples.append(routed_mtu.bulk(client, server, ports[0], link, expected))
         (out / "mtu.json").write_text(json.dumps(samples, indent=2))
         check()
 
-    def finish():
+    def finish() -> None:
         if schedule and "finish" in schedule:
             progress("orderly shutdown on final path")
             evidence = close_stream(client, server, expected, ports[0], steps[-1], schedule["finish"])
@@ -854,25 +871,25 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
     if mode == "go-ordinary":
         plain["port"] = router.call("dial", fixed + "1", SERVER, 9000)[1]
 
-    def ordinary(guest, source):
+    def ordinary(guest: Guest, source: str) -> None:
         marker = secrets.token_hex(16)
         guest.call("dial", source, SERVER, 9001)
         for op, args in (("echo", (9001, marker)), ("udp", (source, SERVER, marker))):
             if guest.call(op, *args) != marker:
                 raise RuntimeError(f"ordinary IPv6 {op} failed")
 
-    def echo(port):
+    def echo(port: int) -> None:
         marker = secrets.token_hex(16)
         result = client.call("echo", port, marker)
         if result != marker:
             raise RuntimeError(result)
 
-    def reference_echo():
+    def reference_echo() -> None:
         marker = secrets.token_hex(16)
         if client.call("reference", marker) != marker:
             raise RuntimeError("historical marker mismatch")
 
-    def cut(link):
+    def cut(link: int) -> None:
         r, c, prefix = LINKS[link]
         progress(f"cut {r}")
         router.call("stop-ra", r)
@@ -889,26 +906,26 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                 raise RuntimeError(f"old address or route survived on {c}")
 
     retain = schedule and schedule["case"] == "MOVE-006"
-    reuse_after = None
+    reuse_after: float | None = None
     steps = [0, 1, 2, 3]
     if mode == "go-reuse":
         steps.append(0)
-    if case in soak.CASES:
+    if schedule and case in soak.CASES:
         steps = [schedule["initial_link"]] + [e["to"] for e in schedule["events"]]
     elif schedule:
         steps = RECIPES[schedule["case"]]
-    events = schedule["events"] if schedule else []
+    events: list[Json] = schedule["events"] if schedule else []
     recovering = isinstance(queue, recovery.Replies)
     if case in delivery.CASES:
         events = [event for event in events if event["action"] == "move"]
-    configured = set()
+    configured: set[int] = set()
     for step, i in enumerate(steps):
         progress(f"step {step} bring up r{i}")
         previous = 0 if recovering else steps[step-1]
-        event = events[step-1] if step and events else {}
-        idle = None
+        event: Json = events[step-1] if step and events else {}
+        idle: IdleState | None = None
         if step and case == soak.SEEDED:
-            queue.arm(event)
+            cast(conditions.Forward, queue).arm(event)
         if retain and step:
             # The previous address is already usable. Leave another
             # full poll interval before starting the next RA and DAD.
@@ -1036,7 +1053,7 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                 finish()
                 return
             else:
-                if recovering and step == 1:
+                if isinstance(queue, recovery.Replies) and step == 1:
                     queue.exercise(client, out, cut, markers, expected, check, progress)
                     if queue.case != recovery.RETRY:
                         continue
@@ -1050,9 +1067,9 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
             ordinary(client, address)
             if case in delivery.CASES and step == 0:
                 progress("private router queue exercise")
-                queue.exercise(client, ports[0], expected)
+                cast(delivery.Queue, queue).exercise(client, ports[0], expected)
                 check()
-                if schedule["case"] == delivery.CALIBRATE:
+                if case == delivery.CALIBRATE:
                     progress("clean path after queue exercise")
                     markers(i, 10)
                     finish()
@@ -1063,7 +1080,7 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
                 markers(i, 10)
                 finish()
                 return
-            if retain:
+            if retain and schedule:
                 if step < len(steps) - 1:
                     continue
                 for withdrawal in schedule["events"][step:]:
@@ -1129,7 +1146,7 @@ def control(router, client, server, out, progress, reference=None, strict=None, 
         print(f"link {i} verified", flush=True)
 
 
-def inventory(tmp):
+def inventory(tmp: Path) -> Json:
     children = Path(f"/proc/self/task/{os.getpid()}/children").read_text().split()
     pipes = []
     for fd in Path("/proc/self/fd").iterdir():
@@ -1143,7 +1160,7 @@ def inventory(tmp):
                 sockets=sorted(p.name for p in tmp.glob("*") if p.is_socket()))
 
 
-def interrupt_lab(router, tmp, stage, progress, evidence):
+def interrupt_lab(router: Guest, tmp: Path, stage: str, progress: Progress, evidence: Json) -> None:
     evidence["before"]["namespaces"] = router.ip("netns", "list")
     links = {"setup": 2, "operation": 5}[stage]
     names = router.call("smoke-open", links)
@@ -1156,7 +1173,7 @@ def interrupt_lab(router, tmp, stage, progress, evidence):
         evidence["after"] = dict(namespaces=router.call("smoke-close"))
 
 
-def run_cancellation(args, out):
+def run_cancellation(args: argparse.Namespace, out: Path) -> None:
     for stage in ("setup", "operation"):
         target = out / stage
         target.mkdir()
@@ -1172,7 +1189,7 @@ def run_cancellation(args, out):
             raise RuntimeError(f"expected interruption during {stage}")
 
 
-def scenario(args, out, reference, cancel=None):
+def scenario(args: argparse.Namespace, out: Path, reference: str | None, cancel: str | None = None) -> None:
     print(f"Artifacts in {out}", flush=True)
     endpoint = args.old_kernel if reference else args.kernel
     strict = args.nonce if args.mode in STRICT else None
@@ -1191,7 +1208,7 @@ def scenario(args, out, reference, cancel=None):
                 "strict-errors": "strict refusal between ordinary echoes",
                 "c-route": "no B offer while unreachable, then the same TCP flow moves to B",
                 "c-timeout": "five updates without ACK, original path still usable"}
-    result = {"mode": args.mode, "kernel": endpoint, "nonce_size": strict,
+    result: Json = {"mode": args.mode, "kernel": endpoint, "nonce_size": strict,
               "experiment": reference, "pass": False, "verdict": "inconclusive",
               "id": args.mode, "variant": reference or strict, "layer": "KVM", "seed": None,
               "expected": expected.get(args.mode, "strict echoes and path changes match expectations.json"),
@@ -1209,7 +1226,7 @@ def scenario(args, out, reference, cancel=None):
                       expected=schedule["expect"], initial_link=schedule["initial_link"])
     save_result(out, result)
 
-    def progress(barrier):
+    def progress(barrier: str) -> None:
         result["first_failed_barrier"] = barrier
 
     ready = False
@@ -1219,7 +1236,7 @@ def scenario(args, out, reference, cancel=None):
             tmp = stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
             if cancel:
                 result["cleanup"]["before"] = inventory(Path(tmp))
-            queue = None
+            queue: delivery.LinkQueue | None = None
             if schedule and (schedule["case"] in delivery.CASES or schedule["case"] in recovery.CASES
                              or schedule["case"] in conditions.QUEUED or schedule["case"] == soak.SEEDED):
                 queue = stack.enter_context(delivery.link(tmp, out, schedule["case"]))
@@ -1267,8 +1284,9 @@ def scenario(args, out, reference, cancel=None):
                 live = None
                 if schedule and schedule["case"] in soak.CASES:
                     live = soak.Live(out, stack.enter_context(soak.follow(out, schedule)))
-                control(*guests, out, progress, reference, strict, args.mode, schedule, queue, live)
-            messages = {}
+                router, client, server = guests
+                control(router, client, server, out, progress, reference, strict, args.mode, schedule, queue, live)
+            messages: dict[str, list[str]] = {}
             if debug:
                 result["debug"] = debug
                 for guest in guests:
@@ -1371,7 +1389,7 @@ def scenario(args, out, reference, cancel=None):
         save_result(out, result)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("kernel")
     parser.add_argument("images", nargs=3)

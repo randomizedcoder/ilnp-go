@@ -1,27 +1,28 @@
 """SOAK-003 schedule and evidence tests."""
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import cycles
-from wire import plan_rows
+from wire import Json, plan_rows
 
 
-def response(index, size, marker):
+def response(index: int, size: int, marker: str) -> Json:
     return dict(boot="single-boot", size=size, echo=marker, namespaces=[2*index-1, 2*index],
                 residual=[], children=[], close="ordered EOFs")
 
 
-def transcript():
-    entries = [[0, [], {"ok": "client"}]]
+def transcript() -> list[Any]:
+    entries: list[Any] = [[0, [], {"ok": "client"}]]
     for index in range(1, 101):
-        args = ["cycle", index, 4 if index % 2 else 12, f"{index:032x}"]
+        args: list[Any] = ["cycle", index, 4 if index % 2 else 12, f"{index:032x}"]
         entries.append([18*index, args, {"ok": response(*args[1:])}])
     return entries
 
 
 class CyclesTest(unittest.TestCase):
-    def test_plan(self):
+    def test_plan(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         row = plan_rows(plan.read_text(), ("| SOAK-003 |",), 1)["SOAK-003"]
         with self.subTest(description=row["description"], expected=row["expected"]):
@@ -36,7 +37,7 @@ class CyclesTest(unittest.TestCase):
             self.assertEqual(len({args[3] for args in calls}), 100)
             self.assertEqual(output.call_count, 100)
 
-    def test_replay(self):
+    def test_replay(self) -> None:
         for description, index, edit, expected in [
             ("exact campaign deadline", 100, {}, None),
             ("first cycle wrong nonce", 1, dict(size=12), "nonce"),
@@ -58,7 +59,7 @@ class CyclesTest(unittest.TestCase):
                     self.assertEqual(cycles.replay(entries), dict(boot="single-boot", cycles=100,
                                                                  namespaces=200, echoes=100, seconds=1800))
 
-    def test_boundaries(self):
+    def test_boundaries(self) -> None:
         for description, count, request, total, expected in [
             ("one short", 99, 18, 1800, "100 cycles"),
             ("one extra", 101, 18, 1800, "100 cycles"),
@@ -79,7 +80,7 @@ class CyclesTest(unittest.TestCase):
                 else:
                     self.assertEqual(cycles.replay(entries)["cycles"], 100)
 
-    def test_stop(self):
+    def test_stop(self) -> None:
         guest = Mock()
         guest.call.side_effect = [response(1, 4, "f"*32), TimeoutError("worker")]
         progress = Mock()

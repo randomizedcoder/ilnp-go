@@ -8,23 +8,26 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
+from typing import Any, cast
 
 import stress
 
+type Json = dict[str, Any]
 
-def identity(conn):
+
+def identity(conn: socket.socket) -> list[Any]:
     # SO_COOKIE is a native u64 on the x86_64 guest.
     cookie, = struct.unpack("=Q", conn.getsockopt(socket.SOL_SOCKET, 57, 8))
     return [cookie, conn.getsockname(), conn.getpeername()]
 
 
-def echo(client, server, data):
+def echo(client: socket.socket, server: socket.socket, data: bytes) -> bytearray:
     client.sendall(data)
     server.sendall(stress.receive(server, data))
     return stress.receive(client, data)
 
 
-def record(client, server, length):
+def record(client: socket.socket, server: socket.socket, length: int) -> Json:
     data = bytes(range(length))
     delimiter = b"\xffend"
     # Exercise send(0) even on Python implementations where sendall(b"") is a no-op.
@@ -37,19 +40,19 @@ def record(client, server, length):
     return dict(length=len(actual) - len(delimiter), delimiter=actual[-len(delimiter):].hex())
 
 
-def window(sender):
+def window(sender: socket.socket) -> int:
     # Linux tcp_info.tcpi_snd_wnd, scaled peer receive window in bytes.
     return struct.unpack_from("=I", sender.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 232), 228)[0]
 
 
-def pressure(sender, receiver):
+def pressure(sender: socket.socket, receiver: socket.socket) -> Json:
     data = hashlib.shake_256(b"TCP-006").digest(256 * 1024)
     sender.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
     sender.setblocking(False)
     sent = blocked = 0
     windows = [window(sender)]
 
-    def fill():
+    def fill() -> None:
         nonlocal sent, blocked
         while sent < len(data):
             try:
@@ -98,7 +101,7 @@ def pressure(sender, receiver):
                 next=followup.decode())
 
 
-def path_state(connection):
+def path_state(connection: stress.Pair) -> list[Json]:
     left, right, client, server = connection
     states = []
     for ns, dev, conn in ((left, "vleft", client), (right, "vright", server)):
@@ -117,7 +120,7 @@ def path_state(connection):
     return states
 
 
-def capture(stack, ns, dev):
+def capture(stack: ExitStack, ns: str, dev: str) -> socket.socket:
     with stress.namespace(ns):
         observer = stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x86DD)))
         observer.bind((dev, 0x86DD))
@@ -125,8 +128,8 @@ def capture(stack, ns, dev):
         return observer
 
 
-def lengths(observer, size, ports):
-    result = []
+def lengths(observer: socket.socket, size: int, ports: tuple[int, int]) -> list[int]:
+    result: list[int] = []
     while True:
         try:
             packet = observer.recv(65535)
@@ -146,7 +149,7 @@ def lengths(observer, size, ports):
             result.append(len(packet))
 
 
-def mtu_case(connection, size, length):
+def mtu_case(connection: stress.Pair, size: int, length: int | None) -> Json:
     left, right, client, server = connection
     paths = [path_state(connection)]
     if length is None:
@@ -162,20 +165,20 @@ def mtu_case(connection, size, length):
     return dict(paths=paths, packets=packets, echoed=len(actual))
 
 
-def run(case, size, mtu=1500, length=None, receiver=None):
+def run(case: str, size: int, mtu: int = 1500, length: int | None = None, receiver: str | None = None) -> Json:
     with ExitStack() as stack:
         connection = stress.pair(stack, 0, size, mtu=mtu, receiver=receiver)
         left, _, client, server = connection
-        result = dict(case=case, size=size, before=[identity(client), identity(server)])
+        result: Json = dict(case=case, size=size, before=[identity(client), identity(server)])
         if case.startswith("TCP-002/"):
-            result.update(record(client, server, length))
+            result.update(record(client, server, cast(int, length)))
         elif case == "TCP-003":
             result["retransmits"] = stress.retransmit(client, server)
             result["next"] = echo(client, server, b"next").decode()
         elif case == "TCP-004":
             echo(client, server, b"last")
         elif case == "TCP-006":
-            sender, reader = {"client": (server, client), "server": (client, server)}[receiver]
+            sender, reader = {"client": (server, client), "server": (client, server)}[cast(str, receiver)]
             result.update(pressure(sender, reader), receiver=receiver)
         elif case.startswith("MTU-"):
             result.update(mtu_case(connection, size, length))

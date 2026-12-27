@@ -13,8 +13,8 @@ from probe_log import probe_log
 
 
 class VariantTest(unittest.TestCase):
-    def test_matrix(self):
-        names = set()
+    def test_matrix(self) -> None:
+        names: set[str] = set()
         for mode, cases in runner.MATRICES.items():
             for case in cases:
                 for probe in runner.probes(case):
@@ -31,7 +31,7 @@ class VariantTest(unittest.TestCase):
         self.assertEqual(len(fast_report.CASES), 5)
         self.assertTrue({key for _, key in fast_report.CASES} <= names)
 
-    def test_invalid(self):
+    def test_invalid(self) -> None:
         for description, name in [
             ("zero nonce", "MOVE-001-go-0"), ("wrong case", "MOVE-000-go-4"),
             ("unsupported probe", "MOVE-010-c-4"), ("unknown delay", "MOVE-011-go-4-26ms"),
@@ -41,7 +41,7 @@ class VariantTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unknown variant"):
                     runner.variant(name)
 
-    def test_replay(self):
+    def test_replay(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         lines = []
         for name in ("enabled", "kunit"):
@@ -77,9 +77,9 @@ class VariantTest(unittest.TestCase):
 
 
 class ProbeLogTest(unittest.TestCase):
-    def test_kernel_interruption(self):
+    def test_kernel_interruption(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        queries = []
+        queries: list[dict[str, object]] = []
         for role in ("client", "server"):
             console = root / f"{role}.log"
             console.write_text("cookie=1 nonce_size=4 local=a peer=2001:[ 2.0] ILNP committed\ndb8::1\n")

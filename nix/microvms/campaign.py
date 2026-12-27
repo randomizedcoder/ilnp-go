@@ -18,7 +18,7 @@ TARGETS = {
 }
 
 
-def check_results(root, count, run_id):
+def check_results(root: Path, count: int, run_id: str) -> None:
     # Several suites link to the same evidence. Check each physical file once.
     files = {p.resolve() for p in root.rglob("result.json", recurse_symlinks=True)}
     if len(files) != count:
@@ -28,7 +28,7 @@ def check_results(root, count, run_id):
             raise ValueError(f"wrong or missing run ID in {path}")
 
 
-def run(source, out):
+def run(source: Path, out: Path) -> None:
     out.mkdir()
     run_id = str(uuid.uuid4())
     print(f"Run {run_id} in {out}", flush=True)

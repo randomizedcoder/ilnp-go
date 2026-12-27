@@ -9,17 +9,19 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import Mock, call, patch
 
 import runner
 import tcp_report
+from wire import Json
 
 
 class GuestLogTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.guest = self.boot("client", False)
 
-    def boot(self, role, legacy):
+    def boot(self, role: str, legacy: bool) -> dict[str, Any]:
         # Emulate the guest's serial control channel with no requests.
         with (patch("sys.argv", ["guest.py", role]), patch.object(Path, "exists", return_value=legacy),
               patch("os.open", return_value=7) as opened, patch("tty.setraw") as raw,
@@ -30,7 +32,7 @@ class GuestLogTest(unittest.TestCase):
             self.assertEqual(raw.called, legacy)
             return guest
 
-    def test_channels(self):
+    def test_channels(self) -> None:
         for role, legacy, expected in [
             ("client", False, ["control", "probe"]),
             ("server", False, ["control", "probe"]),
@@ -50,14 +52,15 @@ class GuestLogTest(unittest.TestCase):
                 if "probe" in expected:
                     self.assertIn("virtserialport,chardev=probe,nr=1,name=ilnp-probe", args)
 
-    def test_virtio_port_registration(self):
-        for description, number, replies, times, expected, delays in [
+    def test_virtio_port_registration(self) -> None:
+        table: list[tuple[str, int, list[Any], list[float], int | type[Exception], list[float]]] = [
             ("control ready at boot", 2, [7], [0], 7, []),
             ("control registered late", 2, [FileNotFoundError(), 7], [0, 0], 7, [0.01]),
             ("probe registered late", 1, [FileNotFoundError(), 8], [0, 0], 8, [0.01]),
             ("absent at deadline", 2, [FileNotFoundError()], [0, 2], TimeoutError, []),
             ("permanent failure", 1, [PermissionError()], [0], PermissionError, []),
-        ]:
+        ]
+        for description, number, replies, times, expected, delays in table:
             with (self.subTest(description=description, expected=expected),
                   patch("time.monotonic", side_effect=times), patch("time.sleep") as sleep,
                   patch("os.open", side_effect=replies) as opened):
@@ -71,7 +74,7 @@ class GuestLogTest(unittest.TestCase):
                 self.assertEqual(opened.call_args_list, [call(port, flags)] * len(replies))
                 self.assertEqual(sleep.call_args_list, [call(delay) for delay in delays])
 
-    def test_debug_console(self):
+    def test_debug_console(self) -> None:
         for role, legacy, kind, headless in [
             ("client", False, "kcsan", True),
             ("server", False, "kasan", True),
@@ -85,12 +88,12 @@ class GuestLogTest(unittest.TestCase):
                 self.assertEqual("pc,i8042=off" in args, headless)
                 self.assertEqual("-machine" in args, headless)
 
-    def test_one_write_per_command(self):
+    def test_one_write_per_command(self) -> None:
         with patch("subprocess.check_output"), patch("sys.stdout") as console:
             self.guest["run"]("ip", "-6", "-o", "addr", "show", "dev", "c1", "scope", "global")
             console.write.assert_called_once_with("+ ip -6 -o addr show dev c1 scope global\n")
 
-    def test_private_router_addresses(self):
+    def test_private_router_addresses(self) -> None:
         command = self.guest["command"]
         for role, name, skip in [
             ("router", "r0", True), ("router", "r3", True), ("router", "rs", False),
@@ -108,7 +111,7 @@ class GuestLogTest(unittest.TestCase):
                     expected.append(call(Path("/proc/sys/net/ipv6/conf", name, "dad_transmits"), "0"))
                 self.assertEqual(writes.call_args_list, expected)
 
-    def test_probe_destination(self):
+    def test_probe_destination(self) -> None:
         command = self.guest["command"]
         for op, probe, description, pipe in [
             ("strict", "/ilnp-probe", "synchronous Go queries under load", False),
@@ -129,7 +132,7 @@ class GuestLogTest(unittest.TestCase):
                 self.assertEqual(opened.call_args.args[0], "/dev/vport0p1")
                 self.assertEqual(thread.call_count, 2 if pipe else 0)
 
-    def test_private_probe_output(self):
+    def test_private_probe_output(self) -> None:
         # Reproduce a second probe reporting its digest after the first
         # 128 bytes of the first probe's query have arrived.
         query = "cookie=2 " + "x" * 119 + " ports=56496,9003\n"
@@ -137,7 +140,7 @@ class GuestLogTest(unittest.TestCase):
         forward = self.guest["forward_records"]
 
         class SplitQuery(io.BytesIO):
-            def read1(self, size):
+            def read1(self, size: int | None = -1, /) -> bytes:
                 if self.tell() == 128:
                     forward(io.StringIO(digest), output)
                 return super().read1(128)
@@ -150,7 +153,7 @@ class GuestLogTest(unittest.TestCase):
 
 
 class StreamTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.ports = [9002, 9003]
         self.journal = self.out / "expectations.json"
@@ -166,7 +169,7 @@ class StreamTest(unittest.TestCase):
                     lines.append(f"stream cookie={cookie} records={seq} fnv64={seq + port:016x}")
             (self.out / f"{role}.log").write_text("\r\n".join(lines) + "\r\n")
 
-    def test_interleaved_streams(self):
+    def test_interleaved_streams(self) -> None:
         summaries = runner.check_c_streams(self.out, self.ports)
         entries = json.loads(self.journal.read_text())
         self.assertEqual(entries[:2], self.entries[:2])
@@ -175,7 +178,7 @@ class StreamTest(unittest.TestCase):
             self.assertEqual(entries[i + 2]["Stream"], expected)
             self.assertEqual(summaries[str(port)], expected)
 
-    def test_read_only_replay(self):
+    def test_read_only_replay(self) -> None:
         summaries = runner.check_c_streams(self.out, self.ports)
         self.assertEqual(runner.check_c_streams(self.out, self.ports, replay=True), summaries)
         entries = json.loads(self.journal.read_text())
@@ -185,7 +188,7 @@ class StreamTest(unittest.TestCase):
             runner.check_c_streams(self.out, self.ports, replay=True)
         self.assertEqual(json.loads(self.journal.read_text()), entries)
 
-    def test_reject(self):
+    def test_reject(self) -> None:
         path = self.out / "server.log"
         original = path.read_text()
         for description, old, new, expected in [
@@ -210,7 +213,7 @@ class StreamTest(unittest.TestCase):
 
 
 class SharedTest(unittest.TestCase):
-    def test_scenarios(self):
+    def test_scenarios(self) -> None:
         for name, case, port, action in [
             ("close", "MULTI-002", 9002, "close_after_cut"),
             ("idle", "MULTI-003", 9003, "idle_until_overlap"),
@@ -229,16 +232,16 @@ class SharedTest(unittest.TestCase):
             custom = runner.path_schedule(case, "go", 4, 0, [1, 65535])
             self.assertEqual(runner.resolve_scenario(custom)["events"][0][action], 1 if port == 9002 else 65535)
 
-    def test_barriers(self):
+    def test_barriers(self) -> None:
         a, b = (dict(Port=p, Marker="frame") for p in (9002, 9003))
         overlap, cut = dict(Set=[1, 0]), dict(Set=[1])
         close = dict(a, Control="close", Link=1)
         idle = dict(b, Control="idle", Link=0)
         resume = dict(b, Control="resume", Link=1)
-        start = [a, b] * 10
+        start: list[Json] = [a, b] * 10
         first = start + [overlap, a, b, cut] + start
-        second = [dict(Set=[2, 1]), b, dict(Set=[2])] + [b] * 10
-        for description, case, journal, expected in [
+        second: list[Json] = [dict(Set=[2, 1]), b, dict(Set=[2]), *[b] * 10]
+        table: list[tuple[str, str, list[Json], str]] = [
             ("close after cut", "MULTI-002", first + [close] + second, "pass"),
             ("close too early", "MULTI-002", first[:-1] + [close, b] + second, "flow controls"),
             ("missing close", "MULTI-002", first + [a] + second, "flow controls"),
@@ -247,7 +250,8 @@ class SharedTest(unittest.TestCase):
             ("resume after cut", "MULTI-003", start + [idle, overlap, a, cut, resume] + start, "flow controls"),
             ("active flow late", "MULTI-003", start + [idle, overlap, resume, a, cut] + start, "flow controls"),
             ("wrong path", "MULTI-003", start + [idle, overlap, a, dict(resume, Link=0), cut] + start, "flow controls"),
-        ]:
+        ]
+        for description, case, journal, expected in table:
             with self.subTest(description=description, expected=expected):
                 schedule = runner.path_schedule(case, "go", 12, 17)
                 wire = dict(Flows=2, Markers=54, Exchanges=4) if case == "MULTI-002" else dict(
@@ -258,7 +262,7 @@ class SharedTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, expected):
                         runner.check_schedule(schedule, wire, journal)
 
-    def test_idle_query(self):
+    def test_idle_query(self) -> None:
         out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         log = out / "client.log"
         row = "frame=8 cookie=2 socket=[::1]:4444 remote=[::2]:9003 nonce_size=4 local=::1 peer=::2\r\n"
@@ -276,12 +280,12 @@ class SharedTest(unittest.TestCase):
                 class Guest:
                     role = "client"
 
-                    def call(self, *args):
+                    def call(self, *args: Any) -> str:
                         with log.open("a") as f:
                             f.write(fresh)
                         return reply
 
-                args = (Guest(), out, 9003, 8, {"2"}, ("4", "::1", "::2"))
+                args = (cast(runner.Guest, Guest()), out, 9003, 8, {"2"}, ("4", "::1", "::2"))
                 if expected == "pass":
                     self.assertEqual(runner.idle_query(*args)["cookie"], "2")
                 else:
@@ -290,7 +294,7 @@ class SharedTest(unittest.TestCase):
 
 
 class TCPMatrixTest(unittest.TestCase):
-    def test_plan_and_schedules(self):
+    def test_plan_and_schedules(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         rows = tcp_report.stream_rows(plan.read_text())
         for matrix, count in [("streams", 4), ("shared", 12)]:
@@ -309,7 +313,7 @@ class TCPMatrixTest(unittest.TestCase):
                     self.assertEqual(len(schedule["ports"]), int(case.split("/")[1]) if "/" in case else
                                      2 if matrix == "shared" else 1)
 
-    def test_final_barriers(self):
+    def test_final_barriers(self) -> None:
         a = dict(Port=9002, Link=0, Marker="frame")
         b = dict(a, Link=1)
         first = [a] * 9
@@ -332,7 +336,7 @@ class TCPMatrixTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, expected):
                         runner.check_schedule(schedule, wire, prefix + [last])
 
-    def test_membership(self):
+    def test_membership(self) -> None:
         schedule = runner.path_schedule("MULTI-004/16", "go", 12, 17)
         good = "[ 3.4000] ILNP membership op=2 sessions=1 pending=0 flows=16\n"
         for description, log, expected in [
@@ -358,7 +362,7 @@ class TCPMatrixTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "session membership"):
             runner.membership(first * 2, "server", close)
 
-    def test_scaled_order(self):
+    def test_scaled_order(self) -> None:
         for count in (4, 8, 16):
             schedule = runner.path_schedule(f"MULTI-004/{count}", "go", 4, 17)
             ports = list(range(9002, 9002 + count))
@@ -380,10 +384,10 @@ class TCPMatrixTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "flow order"):
                 runner.check_schedule(schedule, wire, journal)
 
-    def test_surviving_queries(self):
+    def test_surviving_queries(self) -> None:
         path = Path(self.enterContext(tempfile.TemporaryDirectory()))
         schedule = runner.path_schedule("MULTI-002", "go", 12, 17)
-        queries = []
+        queries: list[Json] = []
         for barrier, link in ((20, 0), (23, 1), (44, 1), (47, 2), (58, 2)):
             mobile = f"2001:db8:10:{link}:14:4fff:ff20:ee65"
             for role, src, dst in [("client", mobile, runner.SERVER), ("server", runner.SERVER, mobile)]:
@@ -409,7 +413,7 @@ class TCPMatrixTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "cookie"):
                         tcp_report.stream_queries(path, schedule, queries[:-1] + [last])
 
-    def test_close_sequence(self):
+    def test_close_sequence(self) -> None:
         for description, command, reply, first in [
             ("single frame", "close", "closed 9", 9),
             ("first full block", "half-close", "closed 64", 1),
@@ -420,7 +424,7 @@ class TCPMatrixTest(unittest.TestCase):
             with self.subTest(description=description, expected=first):
                 client, server = Mock(), Mock()
                 client.call.side_effect = [reply, True]
-                journal = []
+                journal: list[Json] = []
                 args = client, server, journal, 9002, 1, command
                 if first is None:
                     with self.assertRaises(ValueError):
@@ -433,7 +437,7 @@ class TCPMatrixTest(unittest.TestCase):
                     server.call.assert_called_once_with("wait-close", 9002)
                     self.assertEqual(client.call.call_args, call("wait-close", 9002))
 
-    def test_sample_group(self):
+    def test_sample_group(self) -> None:
         for description, replies, failure, expected in [
             ("all echoes drained", ["held", "held", "released", "released"], None, None),
             ("second probe failed", ["held", "", "released"], None, "drain"),
@@ -444,7 +448,7 @@ class TCPMatrixTest(unittest.TestCase):
                 guest = Mock()
                 guest.call.side_effect = replies
 
-                def sample():
+                def sample() -> None:
                     self.assertEqual(guest.call.call_args_list,
                                      [call("marker", "hold", p) for p in (9002, 9003)])
                     if failure:

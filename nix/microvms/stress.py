@@ -8,21 +8,25 @@ import struct
 import subprocess
 import sys
 import time
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from typing import Any
+
+type Pair = tuple[str, str, socket.socket, socket.socket]  # left and right namespace, client, server
 
 IPV6_ILNP_STRICT = 79
 IPV6_ILNP_INFO = 81
 SO_NETNS_COOKIE = 71
 
 
-def ip(*args):
+def ip(*args: str) -> None:
     # Keep ethtool diagnostics out of the C probe's result stream.
     subprocess.run(["ip", *args], check=True, stdout=sys.stderr)
 
 
 @contextmanager
-def namespace(name):
+def namespace(name: str) -> Iterator[None]:
     with open("/proc/self/ns/net", "rb") as original, open("/run/netns/" + name, "rb") as target:
         os.setns(target.fileno(), os.CLONE_NEWNET)
         try:
@@ -31,7 +35,7 @@ def namespace(name):
             os.setns(original.fileno(), os.CLONE_NEWNET)
 
 
-def endpoint(stack, name, size, addr, port):
+def endpoint(stack: ExitStack, name: str, size: int | None, addr: str, port: int) -> socket.socket:
     with namespace(name):
         conn = stack.enter_context(socket.socket(socket.AF_INET6))
         conn.settimeout(4)
@@ -42,7 +46,7 @@ def endpoint(stack, name, size, addr, port):
         return conn
 
 
-def topology(stack, index):
+def topology(stack: ExitStack, index: int) -> tuple[str, str]:
     left, right = f"left{index}", f"right{index}"
     for ns in left, right:
         ip("netns", "add", ns)
@@ -58,7 +62,7 @@ def topology(stack, index):
     return left, right
 
 
-def abi(case):
+def abi(case: str) -> None:
     with ExitStack() as stack:
         left, right = topology(stack, 0)
         subprocess.run(["/ilnp_tcp", "abi", case, "/run/netns/" + left, "/run/netns/" + right],
@@ -67,7 +71,7 @@ def abi(case):
         raise RuntimeError("namespace leak after " + case)
 
 
-def check_bound_device(left, size):
+def check_bound_device(left: str, size: int) -> None:
     with namespace(left), socket.socket(socket.AF_INET6) as bound:
         bound.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         bound.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"vleft\0")
@@ -80,7 +84,7 @@ def check_bound_device(left, size):
             raise RuntimeError("device-bound strict socket accepted")
 
 
-def pair(stack, index, size, *, mtu=1500, receiver=None):
+def pair(stack: ExitStack, index: int, size: int | None, *, mtu: int = 1500, receiver: str | None = None) -> Pair:
     left, right = topology(stack, index)
     if size is not None:
         check_bound_device(left, size)
@@ -101,7 +105,7 @@ def pair(stack, index, size, *, mtu=1500, receiver=None):
     return left, right, client, server
 
 
-def check_original_path(client, server, size):
+def check_original_path(client: socket.socket, server: socket.socket, size: int | None) -> None:
     a, b = (socket.inet_pton(socket.AF_INET6, f"2001:db8:1::{suffix}") for suffix in (1, 2))
     for conn, local, peer in ((client, a, b), (server, b, a)):
         info = conn.getsockopt(socket.IPPROTO_IPV6, IPV6_ILNP_INFO, 44)
@@ -110,11 +114,11 @@ def check_original_path(client, server, size):
             raise RuntimeError("unexpected negotiation or original path changed")
 
 
-def namespace_ids(pair):
+def namespace_ids(pair: Pair) -> tuple[bytes, ...]:
     return tuple(conn.getsockopt(socket.SOL_SOCKET, SO_NETNS_COOKIE, 8) for conn in pair[2:])
 
 
-def recreate(size):
+def recreate(size: int) -> None:
     """NETNS-002. Leave a transfer outstanding while replacing the other pair."""
     with ExitStack() as stack:
         survivor = pair(stack, 0, size)
@@ -151,7 +155,7 @@ def recreate(size):
     print(f"NETNS-002 nonce={size} namespaces=6 survivor=10 replacement=10 residual=0", flush=True)
 
 
-def receive(conn, expected):
+def receive(conn: socket.socket, expected: bytes | bytearray) -> bytearray:
     data = bytearray()
     while len(data) < len(expected):
         part = conn.recv(len(expected) - len(data))
@@ -163,7 +167,7 @@ def receive(conn, expected):
     return data
 
 
-def exchange(pairs, delta):
+def exchange(pairs: Sequence[Pair], delta: int) -> None:
     sent = []
     for i, (_, _, client, _) in enumerate(pairs):
         mss = client.getsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG)
@@ -178,8 +182,8 @@ def exchange(pairs, delta):
         receive(client, data)
 
 
-def retransmit(client, server):
-    def count():
+def retransmit(client: socket.socket, server: socket.socket) -> list[int]:
+    def count() -> int:
         # Linux struct tcp_info.tcpi_total_retrans.
         return struct.unpack_from("=I", client.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104), 100)[0]
 
@@ -205,12 +209,12 @@ def retransmit(client, server):
     return [before, after]
 
 
-def set_mtu(left, right, mtu):
+def set_mtu(left: str, right: str, mtu: int) -> None:
     for ns, dev in ((left, "vleft"), (right, "vright")):
         ip("-n", ns, "link", "set", dev, "mtu", str(mtu))
 
 
-def lower_mtu(pair, size):
+def lower_mtu(pair: Pair, size: int) -> None:
     left, right, client, server = pair
     before = client.getsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG)
     set_mtu(left, right, 1280)
@@ -229,12 +233,12 @@ def lower_mtu(pair, size):
         exchange([pair], delta)
 
 
-def wait_for_retry(observer, size):
+def wait_for_retry(observer: socket.socket, size: int) -> int:
     # Only count the two-locator offer on the original veth. Seeing it
     # twice proves that retry is active before we recycle the interface.
     deadline = time.monotonic() + 5
     expected = socket.inet_pton(socket.AF_INET6, "2001:db8:2::1")[:8]
-    first = None
+    first: bytes | None = None
     seen = 0
     while seen < 2:
         remaining = deadline - time.monotonic()
@@ -253,7 +257,7 @@ def wait_for_retry(observer, size):
     return seen
 
 
-def orderly_close(client, server):
+def orderly_close(client: socket.socket, server: socket.socket) -> None:
     client.shutdown(socket.SHUT_WR)
     if server.recv(1):
         raise RuntimeError("missing FIN")
@@ -263,7 +267,7 @@ def orderly_close(client, server):
     client.close()
 
 
-def retained_tuple(left):
+def retained_tuple(left: str) -> int:
     with namespace(left):
         states = [row.split()[3] for row in Path("/proc/net/tcp6").read_text().splitlines()[1:]
                   if row.split()[1].endswith(":9C40") and row.split()[2].endswith(":232A")]
@@ -280,7 +284,7 @@ def retained_tuple(left):
                 raise RuntimeError("early port reuse")
 
 
-def pending_reset(stack, connection, size, *, reuse=False):
+def pending_reset(stack: ExitStack, connection: Pair, size: int, *, reuse: bool = False) -> int:
     # Suppress LU acknowledgements while retaining the original TCP path.
     left, right, client, server = connection
     ip("-n", right, "-6", "rule", "add", "priority", "10", "ipproto", "58", "blackhole")
@@ -316,7 +320,7 @@ def pending_reset(stack, connection, size, *, reuse=False):
         raise RuntimeError("reset did not reach client")
 
 
-def cycle(size, marker):
+def cycle(size: int, marker: str) -> dict[str, Any]:
     with ExitStack() as stack:
         connection = pair(stack, 0, size)
         client, server = connection[2:]
@@ -330,7 +334,7 @@ def cycle(size, marker):
     return dict(size=size, namespaces=ids, echo=echo, close="ordered EOFs")
 
 
-def exercise(size):
+def exercise(size: int) -> None:
     with ExitStack() as stack:
         pairs = [pair(stack, i, size) for i in range(2)]
         for delta in (-1, 0, 1):

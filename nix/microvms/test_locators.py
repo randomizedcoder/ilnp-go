@@ -10,7 +10,7 @@ import wire
 
 
 class LocatorTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         plan = Path(__file__).resolve().parents[2] / "docs/linux-ilnp-testing-implementation-plan.md"
         self.rows = wire.plan_rows(plan.read_text(), ("| LOC-", "| LU-", "| TIME-"), 73)
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -34,15 +34,15 @@ class LocatorTest(unittest.TestCase):
         (self.timeout / "client.log").write_text("[ 9.1] ILNP locator update timed out\n")
         (self.timeout / "timeout.json").write_text(json.dumps({"Updates": 5, "Acks": 0, "Packets": 308}))
 
-    def report(self):
+    def report(self) -> list[wire.Json]:
         return list(locators.reconcile(self.rows, self.move, self.timeout))
 
-    def test_all_layers(self):
+    def test_all_layers(self) -> None:
         report = self.report()
         self.assertEqual(len(report), 73)
         self.assertEqual(sum(len(row["observed"]) == 4 for row in report), 71)
 
-    def test_missing_or_duplicate_tick(self):
+    def test_missing_or_duplicate_tick(self) -> None:
         path = self.timeout / "result.json"
         original = path.read_text()
         for duplicate in (False, True):
@@ -57,7 +57,7 @@ class LocatorTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "c-timeout/server"):
                     self.report()
 
-    def test_reject_inconsistent_live_evidence(self):
+    def test_reject_inconsistent_live_evidence(self) -> None:
         cases = [
             ("pending retained", self.move, "client.log", "pending=0", "pending=1", "publications"),
             ("no withdrawal", self.move, "client.log", "advertised=1", "advertised=2", "publications"),

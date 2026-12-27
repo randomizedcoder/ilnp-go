@@ -10,11 +10,13 @@ import threading
 import time
 import traceback
 import tty
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import IO, Any
 
 
-def open_port(path, flags):
+def open_port(path: str, flags: int) -> int:
     # devtmpfs may still be registering the virtio ports when PID 1 starts.
     deadline = time.monotonic() + 2
     while True:
@@ -33,16 +35,17 @@ if Path("/reference").exists():
     tty.setraw(control)
 else:
     control = open_port("/dev/vport0p2", os.O_RDWR)
-streams = {}
+# Probes, sockets, radvd and the open topology, keyed by port, device or name.
+streams: dict[Any, Any] = {}
 console_lock = threading.Lock()
 
 
-def diagnostic(line):
+def diagnostic(line: str) -> None:
     with console_lock:
         sys.stdout.write(line)
 
 
-def forward_records(pipe, output):
+def forward_records(pipe: IO[str], output: IO[str]) -> None:
     # libc may split a query across writes. Reassemble it on the probe's
     # private pipe before sharing the virtio port with other probes.
     with pipe:
@@ -51,19 +54,19 @@ def forward_records(pipe, output):
                 output.write(line)
 
 
-def run(*args):
+def run(*args: str) -> str:
     # PID 1 runs unbuffered. A multi-argument print would let a probe
     # write a complete record between the "+" and the final newline.
     diagnostic("+ " + " ".join(map(str, args)) + "\n")
     return subprocess.check_output(args, text=True)
 
 
-def ip(*args):
+def ip(*args: str) -> str:
     return run("ip", *args)
 
 
 @contextmanager
-def smoke(links):
+def smoke(links: int) -> Iterator[str]:
     before = ip("netns", "list")
     owned = []
     try:
@@ -87,7 +90,7 @@ def smoke(links):
             raise RuntimeError("namespace leak")
 
 
-def receive(conn, size):
+def receive(conn: socket.socket, size: int) -> bytearray:
     buf = bytearray()
     while len(buf) < size:
         data = conn.recv(size - len(buf))
@@ -97,12 +100,12 @@ def receive(conn, size):
     return buf
 
 
-def listen(addr, port):
+def listen(addr: str, port: int) -> None:
     server = socket.socket(socket.AF_INET6)
     server.bind((addr, port))
     server.listen()
 
-    def serve():
+    def serve() -> None:
         while True:
             conn, peer = server.accept()
             diagnostic(f"accepted {peer} {port}\n")
@@ -117,9 +120,9 @@ def listen(addr, port):
     threading.Thread(target=serve, daemon=True).start()
 
 
-def children():
+def children() -> set[int]:
     # PID 1 also adopts any children left behind by the cycle worker.
-    pids = set()
+    pids: set[int] = set()
     for status in Path("/proc").glob("[0-9]*/status"):
         try:
             if "PPid:\t1" in status.read_text().splitlines():
@@ -129,7 +132,7 @@ def children():
     return pids
 
 
-def command(op, *args):
+def command(op: str, *args: Any) -> Any:
     if op == "kernel-log":
         # Include whole ring buffer records below the console log level.
         marker = f"ILNP end of test {role}"
@@ -233,19 +236,19 @@ def command(op, *args):
                 run("ethtool", "-K", name, "rx", "off", "sg", "off")
                 print(run("ethtool", "-k", name))
         if Path("/reference").exists():
-            for knob in Path("/proc/sys/net/ilnp6").iterdir():
-                print(knob, knob.read_text())
+            for setting in Path("/proc/sys/net/ilnp6").iterdir():
+                print(setting, setting.read_text())
     elif op == "ip":
         return ip(*args)
     elif op == "mtu":
         dev, = args
         link, = json.loads(ip("-j", "link", "show", dev))
-        flags = dict(line.strip().split(": ", 1) for line in run("ethtool", "-k", dev).splitlines()
-                     if ": " in line)
+        settings = dict(line.strip().split(": ", 1) for line in run("ethtool", "-k", dev).splitlines()
+                        if ": " in line)
         features = ("generic-receive-offload", "generic-segmentation-offload",
                     "tcp-segmentation-offload", "tx-checksumming")
         return dict(mtu=link["mtu"], up="UP" in link["flags"],
-                    offloads=any(flags[name].split()[0] != "off" for name in features))
+                    offloads=any(settings[name].split()[0] != "off" for name in features))
     elif op == "reject-address":
         dev, address = args
         result = subprocess.run(["ip", "-6", "addr", "add", address + "/64", "dev", dev, "nodad"],
@@ -283,32 +286,33 @@ def command(op, *args):
                                          "-p", f"/run/{dev}.pid", "-m", "stderr"])
     elif op == "extend-dad":
         # Only the disposable client's candidate interface is affected.
-        knob = Path("/proc/sys/net/ipv6/conf/c1/dad_transmits")
-        knob.write_text("4")
-        return int(knob.read_text())
+        transmits = Path("/proc/sys/net/ipv6/conf/c1/dad_transmits")
+        transmits.write_text("4")
+        return int(transmits.read_text())
     elif op == "tentative":
         address, = args
         for _ in range(100):
-            result = ip("-6", "-o", "addr", "show", "dev", "c1", "scope", "global")
-            if address + "/64" in result:
-                if "tentative" not in result or "dadfailed" in result:
-                    raise RuntimeError(result)
-                return result
+            addresses = ip("-6", "-o", "addr", "show", "dev", "c1", "scope", "global")
+            if address + "/64" in addresses:
+                if "tentative" not in addresses or "dadfailed" in addresses:
+                    raise RuntimeError(addresses)
+                return addresses
             time.sleep(.1)
         raise RuntimeError("missing tentative address on c1")
     elif op == "ready":
         dev, address = args
         for _ in range(100):
-            result = ip("-6", "-o", "addr", "show", "dev", dev, "scope", "global")
-            if address + "/64" in result and not any(x in result for x in ("tentative", "dadfailed", "deprecated")):
-                return result
+            addresses = ip("-6", "-o", "addr", "show", "dev", dev, "scope", "global")
+            if address + "/64" in addresses and not any(x in addresses for x in ("tentative", "dadfailed", "deprecated")):
+                return addresses
             time.sleep(.1)
-        raise RuntimeError(result)
+        raise RuntimeError(addresses)
     elif op == "ordinary-listener":
         listen(args[0], 9002)
     elif op == "reject-plain":
         proc = subprocess.Popen(["/ilnp_tcp", "client", *args], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE)
+        assert proc.stdout is not None
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
@@ -338,7 +342,7 @@ def command(op, *args):
         udp = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
         udp.bind((args[0], 9001))
 
-        def serve_udp():
+        def serve_udp() -> None:
             while True:
                 data, peer = udp.recvfrom(1024)
                 udp.sendto(data, peer)
@@ -373,7 +377,7 @@ def command(op, *args):
     return True
 
 
-def reply(result):
+def reply(result: Any) -> None:
     data = memoryview((json.dumps(result) + "\n").encode())
     while data:
         data = data[os.write(control, data):]

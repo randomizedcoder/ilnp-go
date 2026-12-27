@@ -1,4 +1,8 @@
 """T08 single-flow marker barriers and the two overlap matrix schedules."""
+from typing import Any
+
+type Json = dict[str, Any]
+type Record = list[Any]  # [seconds, arguments, reply]
 
 OVERLAP = {"MOVE-006": [0, 1, 2, 3], "MOVE-009": [0]}
 # Each entry is the complete ordered advertisement after one change.
@@ -7,7 +11,7 @@ SETS = [[1, 0], [2, 0, 1], [3, 0, 1, 2], [3, 1, 2], [3, 2], [3]]
 STATIONARY_SECONDS = 20
 
 
-def events(case):
+def events(case: str) -> list[Json]:
     if case == "MOVE-009":
         return [dict(action="stay", seconds=STATIONARY_SECONDS)]
     changes = [("add", i) for i in (1, 2, 3)] + [("withdraw", i) for i in (0, 1, 2)]
@@ -15,7 +19,7 @@ def events(case):
             for (action, i), locators in zip(changes, SETS, strict=True)]
 
 
-def barriers(schedule, journal):
+def barriers(schedule: Json, journal: list[Json]) -> list[tuple[int, int]]:
     active = schedule["initial_link"]
     expected = [active] * 10
     queries = [(10, active)]
@@ -39,7 +43,7 @@ def barriers(schedule, journal):
     return queries
 
 
-def check_capture(case, counts, transcript):
+def check_capture(case: str, counts: Json, transcript: list[Record]) -> None:
     # An unanswered update does not contribute to the matched exchange
     # total. Count both directions on the closed fixed-side capture.
     total = len(SETS) if case == "MOVE-006" else 0

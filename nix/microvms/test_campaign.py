@@ -4,17 +4,18 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import IO, Any
 from unittest.mock import patch
 
 import campaign
 
 
 class CampaignTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.source = self.root / "snapshot"
 
-    def test_shared_evidence(self):
+    def test_shared_evidence(self) -> None:
         lab = self.root / "wire"
         lab.mkdir()
         (self.root / "unit").symlink_to(lab, target_is_directory=True)
@@ -33,8 +34,8 @@ class CampaignTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected 2"):
             campaign.check_results(self.root, 2, "abc")
 
-    def test_campaign(self):
-        def build(command, *, env, stdout, **kwargs):
+    def test_campaign(self) -> None:
+        def build(command: list[str], *, env: dict[str, str], stdout: IO[str], **kwargs: Any) -> None:
             target = command[3].split("#")[1]
             self.assertEqual(command[3], f"path:{self.source}#{target}")
             self.assertIn("--impure", command)
@@ -49,7 +50,7 @@ class CampaignTest(unittest.TestCase):
                 path.mkdir(parents=True)
                 (path / "result.json").write_text(json.dumps({"run_id": env["ILNP_RUN_ID"]}))
 
-        ids = set()
+        ids: set[str] = set()
         for description, failed, expected in [
             ("stop at first failure", "test-ilnp-contract", ["passed", "failed"]),
             ("fresh attempt ends with L11", None, ["passed"] * 6),

@@ -16,13 +16,14 @@ import tcp_report
 import unit_report
 import wire
 from sessions import read, result
+from wire import Json
 
 SUITES = {"unit": 170, "wire": 51, "contract": 31, "locators": 73, "sessions": 22,
           "tcp": 36, "paths": 16, "delivery": 20, "controls": 5}
 
 
-def required(plan):
-    priorities = {}
+def required(plan: str) -> tuple[dict[str, Json], dict[str, str]]:
+    priorities: dict[str, str] = {}
     selected = []
     for line in plan.splitlines():
         cells = line.split("|")
@@ -35,13 +36,14 @@ def required(plan):
     return rows, priorities
 
 
-def reconcile(plan, suites):
+def reconcile(plan: str, suites: dict[str, list[Json]]) -> list[Json]:
     rows, priorities = required(plan)
     if suites.keys() != SUITES.keys():
         raise ValueError("missing or extra suite")
     # Unit observations overlap several live reports. Count each ID once
     # and retain the source of every layer, including the two pending ones.
-    units, cases = {}, {}
+    units: dict[str, Json] = {}
+    cases: dict[str, str] = {}
     for name, count in SUITES.items():
         if len(suites[name]) != count:
             raise ValueError(f"expected {count} {name} rows")
@@ -62,7 +64,7 @@ def reconcile(plan, suites):
 
     variants = []
     for case, row in rows.items():
-        sources = {}
+        sources: dict[str, str] = {}
         for layer in row["layers"]:
             if layer in ("Go", "KUnit"):
                 if layer not in units.get(case, {}):
@@ -76,12 +78,12 @@ def reconcile(plan, suites):
     return variants
 
 
-def digest(path):
+def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def builds(out):
+def builds(out: Path) -> dict[str, Json]:
     reference = out / "contract"
     subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"], cwd=reference / "series", check=True)
     kernels = {k: v + "/bzImage" for k, v in read(reference / "build.json")["kernels"].items()}
@@ -113,7 +115,7 @@ def builds(out):
     return {k: dict(image=v, sha256=images[k], config_sha256=configs[k]) for k, v in kernels.items()}
 
 
-def replay_suites(out, plan):
+def replay_suites(out: Path, plan: str) -> tuple[dict[str, list[Json]], dict[str, Json]]:
     path = out / "wire"
     with (path / "go.jsonl").open() as events:
         identity = list(wire.reconcile(wire.plan_rows(plan), map(json.loads, events),
@@ -125,8 +127,8 @@ def replay_suites(out, plan):
                    contract=contract.report(out / "contract"), sessions=sessions.report(out / "sessions"),
                    tcp=tcp_report.report(out / "tcp"), paths=path_report.report(out / "paths"),
                    delivery=delivery_report.report(out / "delivery"))
-    files = {}
-    suites = {}
+    files: dict[str, Json] = {}
+    suites: dict[str, list[Json]] = {}
     for name, data in reports.items():
         filename = name + ".json" if isinstance(data, dict) else "variants.json"
         path = out / name / filename
@@ -139,11 +141,11 @@ def replay_suites(out, plan):
     return suites, files
 
 
-def runs(out, builds):
+def runs(out: Path, builds: dict[str, Json]) -> dict[str, Json]:
     # Count physical labs once. The unit, locator and session packages
     # link to the same wire handover. rglob skips these directory links.
     names = {v["image"]: k for k, v in builds.items()}
-    evidence = {}
+    evidence: dict[str, Json] = {}
     for suite in ("contract", "wire", "locators", "sessions", "tcp", "paths", "delivery",
                   "go-ilnpnet", "go-ordinary"):
         for file in sorted((out / suite).rglob("result.json")):
@@ -168,7 +170,7 @@ def runs(out, builds):
     return evidence
 
 
-def report(out):
+def report(out: Path) -> Json:
     plan = (out / "plan.md").read_text()
     images = builds(out)
     suites, files = replay_suites(out, plan)

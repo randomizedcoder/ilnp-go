@@ -5,14 +5,21 @@ import random
 import selectors
 import subprocess
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+type Json = dict[str, Any]
+type Record = list[Any]  # [seconds, arguments, reply]
+type Checkpoint = Callable[[list[int], list[Json]], Json]
 
 LONG = "SOAK-001"
 SEEDED = "SOAK-002"
 CASES = (LONG, SEEDED)
 
 
-def schedule(seed=None, events=None):
+def schedule(seed: Any = None, events: Any = None) -> Json:
     long = seed is None
     if not long and (type(seed) is not int or not 0 <= seed < 32):
         raise ValueError("expected seed 0..31")
@@ -29,6 +36,7 @@ def schedule(seed=None, events=None):
         elif rng:
             target = rng.sample([v for v in range(4) if v != link], 3)[0]
         else:
+            assert events is not None
             if not isinstance(events[i], dict):
                 raise ValueError("invalid saved move")
             target = events[i].get("to")
@@ -46,18 +54,18 @@ def schedule(seed=None, events=None):
                 budgets_s=dict(move=30, echo_gap=5, run=3600 if long else 180))
 
 
-def resolve(data):
+def resolve(data: Json) -> Json:
     expected = schedule(None if data["case"] == LONG else data.get("seed"), data.get("events"))
     if json.dumps(data, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("inconsistent endurance schedule")
     return expected
 
 
-def barriers(plan, journal):
-    order = []
-    positions = []
+def barriers(plan: Json, journal: list[Json]) -> list[tuple[int, int]]:
+    order: list[tuple[int, Any]] = []
+    positions: list[tuple[int, int]] = []
 
-    def markers(link, count):
+    def markers(link: int, count: int) -> None:
         order.extend([(link, p) for p in plan["ports"]] * count)
         positions.append((len(order), link))
 
@@ -76,19 +84,21 @@ def barriers(plan, journal):
 
 
 @contextmanager
-def follow(out, plan, trace=None):
+def follow(out: Path, plan: Json, trace: str | Path | None = None) -> Iterator[Checkpoint]:
     command = [trace or os.environ["ILNP_TRACE"], "-follow", "-dir", out,
                "-nonce", str(plan["nonce_bytes"]), "-initial-link", str(plan["initial_link"])]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as proc, selectors.DefaultSelector() as poll:
-        poll.register(proc.stdout, selectors.EVENT_READ)
+        stdin, stdout = proc.stdin, proc.stdout
+        assert stdin is not None and stdout is not None
+        poll.register(stdout, selectors.EVENT_READ)
 
-        def send(ends, want):
-            proc.stdin.write(json.dumps(dict(Ends=ends, Want=want)) + "\n")
-            proc.stdin.flush()
+        def send(ends: list[int], want: list[Json]) -> Json:
+            stdin.write(json.dumps(dict(Ends=ends, Want=want)) + "\n")
+            stdin.flush()
             if not poll.select(3):
                 raise TimeoutError("trace checkpoint stalled")
-            line = proc.stdout.readline()
+            line = stdout.readline()
             if not line:
                 raise RuntimeError("trace verifier stopped")
             return json.loads(line)
@@ -96,7 +106,7 @@ def follow(out, plan, trace=None):
         try:
             yield send
         finally:
-            proc.stdin.close()
+            stdin.close()
             if proc.poll() is None:
                 try:
                     proc.wait(timeout=3)
@@ -107,17 +117,17 @@ def follow(out, plan, trace=None):
             raise RuntimeError("trace verifier failed")
 
 
-def ends(out):
+def ends(out: Path) -> list[int]:
     return [(out / f"{name}.pcap").stat().st_size for name in ("r0", "r1", "r2", "r3", "rs")]
 
 
 class Live:
-    def __init__(self, out, send):
+    def __init__(self, out: Path, send: Checkpoint) -> None:
         self.out = out
         self.send = send
         self.offset = 0
 
-    def check(self, expected, timeout):
+    def check(self, expected: list[Json], timeout: float) -> None:
         deadline = time.monotonic() + timeout
         while True:
             sizes = ends(self.out)
@@ -132,7 +142,7 @@ class Live:
             time.sleep(.05)
 
 
-def replay_chunks(out, plan, journal, wire, trace=None):
+def replay_chunks(out: Path, plan: Json, journal: list[Json], wire: Json, trace: str | Path | None = None) -> Json:
     # Capture once after each LU/ACK pair and marker group, then once
     # paused. Include any trailing ACKs written while stopping the guests.
     positions = [n for n, _ in barriers(plan, journal)]
@@ -160,7 +170,7 @@ def replay_chunks(out, plan, journal, wire, trace=None):
     return dict(chunks=len(slices), sha256=result["SHA256"])
 
 
-def check_transcript(plan, journal, entries, queue):
+def check_transcript(plan: Json, journal: list[Json], entries: list[Record], queue: list[Json]) -> Json:
     echoes = [(t, args[1], args[2]) for t, args, reply in entries
               if args[:1] == ["marker"] and args[1] == reply["ok"]]
     if [(m, p) for _, m, p in echoes] != [(e["Marker"], e["Port"]) for e in journal if "Marker" in e]:

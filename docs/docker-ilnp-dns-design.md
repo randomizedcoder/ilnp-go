@@ -314,7 +314,7 @@ tests := []struct {
 |---|---|---|
 | Unit: derivation | New test beside the function in `daemon/libnetwork/` | `make test-unit TESTDIRS=./daemon/libnetwork`, and the Nix check |
 | Unit: replies | `resolver_test.go`, with `tstwriter` (`:35`), a fake backend and a counting upstream as in `TestProxyNXDOMAIN` (`:270`) | Same |
-| Unit: option validation | Through `Controller.NewNetwork` on a test controller, as `newController` builds one (`libnetwork_linux_test.go:46-58`), so all three [stages](#d1-the-network-option) run. Rows on default pools give the controller its own `OptionDefaultAddressPoolConfig` | Same |
+| Unit: option validation | Through `Controller.NewNetwork` on a test controller, as `newController` builds one (`libnetwork_linux_test.go:46-58`), so all three [stages](#d1-the-network-option) run. Rows on default pools give the controller its own `OptionDefaultAddressPoolConfig` | `make test-unit` only. The tests create a network namespace (`netnsutils.SetupTestOSContext`), so they need root and cannot run in the Nix build sandbox |
 | Integration | `integration/networking/`, a real daemon and containers | `make test-integration TEST_FILTER=…` |
 | End to end | Nix guest on the ILNP kernel | `nix run path:.#…`, see [below](#end-to-end-check) |
 

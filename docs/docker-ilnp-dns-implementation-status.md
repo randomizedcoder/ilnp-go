@@ -1,12 +1,14 @@
 # Docker ILNP DNS implementation status
 
-**8 of 23 tasks complete · 3 of 9 phases complete · 29 of 67 cases verified**
+**11 of 23 tasks complete · 4 of 9 phases complete · 55 of 67 cases verified**
 
-M00, M01 and M02 are complete. The six decisions are taken. The
-untouched resolver tests pass at the pin, and DDNS-042 fails there with
-SERVFAIL, as the design says it must until the resolver answers ILNP
-queries. The record derivation and the network option are written and
-their 29 cases pass.
+M00 to M03 are complete. The six decisions are taken. The resolver
+now answers NID and L64 queries for the names of a network that has
+the option, and gives an empty reply, never SERVFAIL, for the other
+names Docker owns. The 55 unit cases pass, with the
+untouched tests of the baseline, on one clean checkout. What is left
+in moby is the specification and the integration tests with real
+containers.
 
 The moby work is on the local branch `libnet-ilnp-dns`. Its commits are
 work commits until
@@ -22,11 +24,11 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 8 of 23 |
+| Tasks complete | 11 of 23 |
 | Cases asserted / observed only | 65 / 2 |
 | Cases observed | 0 of 2 |
-| Cases implemented / passed / failed / inconclusive | 30 / 29 / 1 / 0 |
-| Cases not run | 37 |
+| Cases implemented / passed / failed / inconclusive | 55 / 55 / 0 / 0 |
+| Cases not run | 12 |
 | Open decisions | 0 |
 | Open findings | 0 |
 
@@ -34,11 +36,11 @@ cases. This record holds their state and the evidence.
 
 | Class | Planned | Implemented | Passed | Failed |
 |---|---:|---:|---:|---:|
-| Positive | 14 | 5 | 5 | 0 |
-| Negative | 19 | 9 | 9 | 0 |
-| Boundary | 14 | 7 | 7 | 0 |
-| Corner | 20 | 9 | 8 | 1 |
-| Total | 67 | 30 | 29 | 1 |
+| Positive | 14 | 11 | 11 | 0 |
+| Negative | 19 | 16 | 16 | 0 |
+| Boundary | 14 | 12 | 12 | 0 |
+| Corner | 20 | 16 | 16 | 0 |
+| Total | 67 | 55 | 55 | 0 |
 
 The two observed cases, DDNS-094 (Boundary) and DDNS-096 (Corner), are
 counted as planned and can never count as passed.
@@ -50,7 +52,7 @@ counted as planned and can never count as passed.
 | [M00 Baseline and decisions](docker-ilnp-dns-implementation-plan.md#m00-baseline-and-decisions) | [3/3](#m00-register) | — | Complete |
 | [M01 Record derivation](docker-ilnp-dns-implementation-plan.md#m01-record-derivation) | [1/1](#m01-register) | 10/10 | Complete |
 | [M02 Option and validation](docker-ilnp-dns-implementation-plan.md#m02-option-and-validation) | [3/3](#m02-register) | 19/19 | Complete |
-| [M03 Backend and replies](docker-ilnp-dns-implementation-plan.md#m03-backend-and-replies) | [0/3](#m03-register) | 0/26 | Not started |
+| [M03 Backend and replies](docker-ilnp-dns-implementation-plan.md#m03-backend-and-replies) | [3/3](#m03-register) | 26/26 | Complete |
 | [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [0/2](#m04-register) | 0/5 | Not started |
 | [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [0/2](#m05-register) | — | Not started |
 | [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [1/3](#m06-register) | — | In progress |
@@ -91,6 +93,8 @@ counted as planned and can never count as passed.
 | W01 | `de75c22c48`, a work commit on `libnet-ilnp-dns` | None | — | The same | The pin plus the DDNS-042 test. Local only |
 | W02 | `637a21e4e7`, a work commit on `libnet-ilnp-dns` | None | — | The same | W01 plus the derivation and its table. Local only |
 | W03 | `009c638379`, a work commit on `libnet-ilnp-dns` | None | — | The same | W02 plus the option, its three validation stages and their table. Local only |
+| W04 | `457f86eb77`, a work commit on `libnet-ilnp-dns` | None | — | The same | W03 plus the backend, the handler and both tables. Superseded by W05, which adds a row to DDNS-037. Local only |
+| W05 | `156feb753d`, a work commit on `libnet-ilnp-dns`. Its parent `8db762c96e` has the code and the reply table | None | — | The same | W04 with a third row for DDNS-037. Local only |
 
 ## Decisions
 
@@ -120,7 +124,7 @@ answer is recorded here and in the design.
 | Which kernel options Docker needs beyond the `ilnp-vm` kernel | R5 | M07-T02 | — |
 | Whether a container must turn `tx off` on `eth0`, and whether the host end matters | R3 | M08-T02 | — |
 | Whether connection tracking drops ILNP packets | R4 | M08-T02 | — |
-| Whether an outside name's NID reply is relayed unchanged | [What works today](docker-ilnp-dns-design.md#dns-for-outside-names-probably) | M03-T03, DDNS-025 | — |
+| Whether an outside name's NID reply is relayed unchanged | [What works today](docker-ilnp-dns-design.md#dns-for-outside-names-yes) | M03-T03, DDNS-025 | It is: the answer and the additional L64 record come back with the upstream's TTL and preference. Run R023, [reply](#reply-evidence) |
 | Whether ILNP sockets work in a container at all | [What works today](docker-ilnp-dns-design.md#sockets-probably-untested) | M08-T01, DDNS-090 | — |
 
 ## Findings
@@ -130,6 +134,7 @@ answer is recorded here and in the design.
 | F001 | Design review | The /64 check sat in `validateConfiguration`, which runs before IPAM allocates a subnet, so a default pool that is not a /64 could not be rejected | Closed | Validation split into three stages. Checking it found the same ordering problem for `--config-from` networks and the Swarm redirect. Design commit `cf07a88`, DDNS-073 to 078 |
 | F002 | M00-T02 | The plan's path rule made `docs/…` paths relative to the moby root, so `docs/spec/container-dns.md` named a file that does not exist. The spec is `daemon/libnetwork/docs/spec/container-dns.md` | Closed | Rule corrected in the plan |
 | F003 | M00-T02 | The first baseline, R003, ran in the working tree while files were being added to it. The development container mounts that directory, so the run tested a tree that matched no commit | Closed | R003 is void. R007 repeats it on a clean checkout of the pin. Recorded runs now use a clean checkout: rule 6 above, and the plan's rules |
+| F004 | M03-T03 | The first mutation run, R021, showed two faults. In the script: two mutations did not compile, and counted as caught, and one changed another line than its label said. In the table: no row could catch a size limit one byte too small, because the DNS library treats a limit under 512 as 512, so at 512 that mutation changes nothing | Closed | DDNS-037 has a third row, at an EDNS buffer of 513, in the design and in the table. The script now refuses a text that is not there exactly once and reports a change that does not compile as invalid. R024 and R025 repeat the run: 23 mutations, each fails a row |
 
 ## Execution history
 
@@ -154,10 +159,20 @@ listed too. They are marked, and no verdict rests on one.
 | R013 | 2026-12-28 | W02 | `go test -count=1 -v -run TestILNPRecords ./daemon/libnetwork`, no root | Pass: DDNS-001 to 010 | [Derivation](#derivation-evidence) |
 | R014 | 2026-12-28 | W02, one mutation at a time | The R013 command after each of eight changes to `resolver_ilnp.go` | Every mutation fails at least one row | [Derivation](#derivation-evidence) |
 | R015 | 2026-12-28 | W03, one mutation at a time | The R008 command after each of ten changes to the validation | Every mutation fails at least one row | [Option validation](#option-validation-evidence) |
+| R016 | 2026-12-28 | Working tree at W03 plus the reply table, before the handler | `go test -count=1 -v -run TestILNPReplies ./daemon/libnetwork`, no root | 5 rows pass: DDNS-025, 030, 031, 032, 044, which describe what the resolver already did. The rest fail, as wanted | — |
+| R017 | 2026-12-28 | Working tree with the handler | The R016 command with the other tests of `resolver_test.go` | 1 failure: DDNS-033 pinned a reply of 354 bytes and got 444. The row was wrong, not the code: see [Reply](#reply-evidence) | — |
+| R018 | 2026-12-28 | Working tree with the sandbox table | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork TESTFLAGS='-test.run TestILNPSandboxResolve'` | Pass, 16 rows. Repeated on a clean checkout as R023 | — |
+| R019 | 2026-12-28 | W04 | `go test -count=1 -v -run 'TestILNPReplies\|TestILNPRecords' ./daemon/libnetwork`, no root | Pass, 37 rows. Superseded with W04 | — |
+| R020 | 2026-12-28 | W04 | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | Pass: 266 tests, 0 failures. Superseded with W04 | — |
+| R021 | 2026-12-28 | W04, one mutation at a time | The reply table, or the R018 command, after each of 21 changes | Void in part: F004. Of the 21, 2 did not compile and 1 changed another line than meant. 1 real survivor: a size limit one byte too small | — |
+| R022 | 2026-12-28 | W05 | The R019 command | Pass, 38 rows: DDNS-001 to 010 and the 28 reply rows | — |
+| R023 | 2026-12-28 | W05 | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | Pass: 267 tests, 0 failures, none skipped. DDNS-020 to 045 pass at both layers. DDNS-001 to 010 and 060 to 078 pass again. The 190 baseline tests pass | [Reply](#reply-evidence) |
+| R024 | 2026-12-28 | W05, one mutation at a time | The reply table, no root, after each of 18 changes. The R018 command after each of 4 | Every mutation fails at least one row. The script then stopped at a 23rd before changing anything: its text to replace was not unique. Tree clean after | [Reply](#reply-evidence) |
+| R025 | 2026-12-28 | W05, one mutation | The R018 command after the 23rd change, restated | The mutation fails 3 rows | [Reply](#reply-evidence) |
+| R026 | 2026-12-28 | W05 | `go vet .` and `GOOS=windows go vet .` in `daemon/libnetwork`, and `gofmt -l .` | Pass, and no file to reformat. The Windows backend compiles | — |
 
 Run IDs are given when a run starts, so they are not in time order
-where runs overlapped. The IDs missing from this table belong to tasks
-that are not yet recorded.
+where runs overlapped.
 
 ### Baseline evidence
 
@@ -357,6 +372,108 @@ rejected, by stage 2 with the same message, and the row passes. A
 config-only network never reaches stage 2, so DDNS-076 has no second
 net.
 
+### Reply evidence
+
+R023, the whole `./daemon/libnetwork` unit suite at `156feb753d`, in
+moby's development container, on a clean checkout:
+
+```text
+PASS daemon/libnetwork.TestILNPReplies/DDNS-020_NID_query (0.00s)
+PASS daemon/libnetwork.TestILNPReplies/DDNS-025_NID_query,_name_not_Docker's,_upstream_answers_NID_with_L64_additional (0.00s)
+PASS daemon/libnetwork.TestILNPReplies/DDNS-037_a_reply_that_is_exactly_512_bytes (0.00s)
+PASS daemon/libnetwork.TestILNPReplies/DDNS-037_a_reply_that_would_be_one_byte_longer_than_512_bytes (0.00s)
+PASS daemon/libnetwork.TestILNPReplies/DDNS-037_a_reply_that_is_exactly_an_EDNS_buffer_of_513_bytes (0.00s)
+PASS daemon/libnetwork.TestILNPReplies/DDNS-042_NID_query_for_a_Docker_name,_no_upstream_configured_and_forwarding_off (0.00s)
+PASS daemon/libnetwork.TestILNPReplies (0.01s)
+PASS daemon/libnetwork.TestILNPSandboxResolve/DDNS-040_name_on_two_of_the_client's_networks,_the_first_with_the_option (0.18s)
+PASS daemon/libnetwork.TestILNPSandboxResolve/DDNS-041_as_DDNS-040,_the_first_network_without_the_option (0.19s)
+PASS daemon/libnetwork.TestILNPSandboxResolve (3.09s)
+DONE 267 tests in 41.353s
+```
+
+The run has no failure and no skipped test. 267 is the baseline's 190,
+the 11 of `TestILNPRecords`, the 20 of `TestILNPNetworkOption`, the 29
+of `TestILNPReplies` and the 17 of `TestILNPSandboxResolve`. DDNS-042,
+red since M00-T03, passes. The excerpt shows 10 of the 46 lines of the
+two new tests.
+
+The cases run at two layers:
+
+| Layer | Test | Rows | Needs root | What it uses |
+|---|---|---:|---|---|
+| Replies | `TestILNPReplies` | 28 | No | The resolver, a backend with fixed networks, and an upstream server on the loopback that counts its queries |
+| Backend | `TestILNPSandboxResolve` | 16 | Yes | A controller, four bridge networks, nine containers' endpoints, and a client sandbox per row |
+
+How the reply rows are checked:
+
+- Every row compares the whole reply: the response code, both record
+  sections, the TC flag and the number of queries the upstream got.
+  Records are compared as a set, since the resolver shuffles them.
+- The rows with many records compare a count per type, TTL and
+  preference, and check that no record repeats and that each belongs to
+  the name. The boundary rows also pin the size of the packed reply.
+- DDNS-037 is three rows. Two names with 21 addresses differ by one
+  letter, so the full reply is 512 bytes for one and 513 for the other.
+  The third row asks for the longer name with an EDNS buffer of 513.
+- DDNS-033 pins 444 bytes: once the additional records are left out,
+  the 15 answers fit with their names written in full, and the DNS
+  library then sends them uncompressed.
+- DDNS-043 expects the records of DDNS-020 under the name as the client
+  spelt it, `SeRvEr.`
+- DDNS-044 sets `ndots`. The query is still forwarded: that rule covers
+  A and AAAA only (`resolver.go:484-485`).
+- DDNS-045 gives the backend three addresses: one good, one link-local
+  and one with a zero Node Identifier.
+
+How the backend rows are checked:
+
+- A row names the client's networks and their priorities. The sandbox
+  searches them from the highest priority down.
+- DDNS-040 is three rows: the second network without the option, both
+  with it, and both with it and the priorities swapped. The last two
+  expect different addresses, so the order decides and nothing else.
+- DDNS-029 uses a network without IPv6. A network with the option
+  always has IPv6, so the reply table covers that half with its fake
+  backend.
+- The rows named DDNS-030 expect "not found", which is what makes the
+  resolver forward.
+
+R024 and R025 check that the rows can fail. Each line is one change to
+the code, and the cases that then fail:
+
+| Mutation | Table | Cases that fail |
+|---|---|---|
+| Forward the four ILNP types | Replies | DDNS-020 to 024, 026 to 029, 033 to 043, 045 |
+| Forward L32 and LP | Replies | DDNS-027, 028 |
+| Forward a Docker name that has no records | Replies | DDNS-026, 029, 041 |
+| Answer L32 as NID | Replies | DDNS-027 |
+| Answer LP as L64 | Replies | DDNS-028 |
+| Answer NID with L64 records | Replies | DDNS-020, 022 to 024, 033 to 038, 040, 042, 043, 045 |
+| No additional records in an NID reply | Replies | DDNS-020, 022 to 024, 035 to 038, 040, 042, 043, 045 |
+| No additional records in an L64 reply | Replies | DDNS-021, 039 |
+| Keep the additional records that do not fit | Replies | DDNS-033, 037 |
+| Always drop the additional records | Replies | DDNS-020 to 024, 035 to 040, 042, 043, 045 |
+| Drop the additional records only if none fits | Replies | DDNS-033 |
+| Size limit one byte too large | Replies | DDNS-037 |
+| Size limit one byte too small | Replies | DDNS-037 |
+| Ignore the EDNS buffer size | Replies | DDNS-035, 037 |
+| Limit TCP to 512 bytes | Replies | DDNS-036 |
+| Preference 11 | Replies | DDNS-020 to 024, 033 to 040, 042, 043, 045 |
+| NID TTL one second longer | Replies | DDNS-020 to 024, 033 to 040, 042, 043, 045 |
+| L64 TTL one second longer | Replies | DDNS-020 to 024, 035 to 040, 042, 043, 045 |
+| Ignore the option | Backend | DDNS-026, 041 |
+| Forward a name whose network lacks the option | Backend | DDNS-026, 029, 041 |
+| Look up the IPv4 addresses | Backend | DDNS-020, 023, 024, 038, 040, 043 |
+| Report the first network, not the one with the name | Backend | DDNS-023, 026 |
+| Search only the first network for the name | Backend | DDNS-023, 026, 029 |
+
+No mutation removes the shuffle: the tables compare sets, so they
+cannot see the order. DDNS-025, 030, 031, 032 and 044 fail under no
+mutation, and should not: they describe what the resolver did before
+this change, and it must go on doing it. R016 ran the table before the
+handler existed, in the working tree, and those five rows were the ones
+that passed.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -367,6 +484,7 @@ net.
 | 2026-12-28 | M06-T01 | Build spike: the nixpkgs recipe builds the pin | R005 |
 | 2026-12-28 | M01-T01 | `ilnpFromAddr` and `ilnpValueSets`, with their table | R013, R014 |
 | 2026-12-28 | M02-T01, M02-T02, M02-T03 | The option, its three validation stages, and their table | R011, R015 |
+| 2026-12-28 | M03-T01, M03-T02, M03-T03 | `ResolveILNP` on the backends, `handleILNPQuery`, the reply table and the sandbox table. The three tasks are two work commits: the interface, the handler and the reply table do not build apart | R023, R024, R025, R026, F004 |
 
 ## Registers
 
@@ -443,41 +561,44 @@ description and expected outcome are the design's words.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| M03-T01 | Add `ResolveILNP` to `DNSBackend` | Not started | — | — | — |
-| M03-T02 | Add `handleILNPQuery` | Not started | — | — | — |
-| M03-T03 | Test the replies | Not started | — | — | — |
+| M03-T01 | Add `ResolveILNP` to `DNSBackend` | Complete | `8db762c96e` | R023, R026 | On `*Sandbox` through a new `lookupName`, which also returns the network. On the Windows `*Network` it returns no address |
+| M03-T02 | Add `handleILNPQuery` | Complete | `8db762c96e` | R023, R024 | The size rule asks `Msg.Truncate` on a copy of the reply |
+| M03-T03 | Test the replies | Complete | `8db762c96e`, `156feb753d` | R023, R024, R025 | 28 reply rows and 16 rows on a real sandbox. F004 |
 
-DDNS-042 is written in M00-T03 and must fail there. DDNS-040 and
-DDNS-041 run at two layers: the reply table and a real `Sandbox`.
+DDNS-042 was written in M00-T03 and failed there, as it had to. It
+passes since M03-T02. Every case runs in the reply table. The cases
+that depend on which network answers also run on a real `Sandbox`:
+DDNS-040 and DDNS-041, as the plan asks, and DDNS-020, 023, 024, 026,
+029, 030, 038 and 043.
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-020 | Positive | NID query | NOERROR, 1 NID answer, preference 10, TTL 600, 1 L64 additional, forwarded 0 | M03-T03 | Not started | Not run | — |
-| DDNS-021 | Positive | L64 query | NOERROR, 1 L64 answer, 1 NID additional, forwarded 0 | M03-T03 | Not started | Not run | — |
-| DDNS-022 | Positive | NID query over TCP | Records as DDNS-020 | M03-T03 | Not started | Not run | — |
-| DDNS-023 | Positive | NID query for `<name>.<network>` | As DDNS-020 | M03-T03 | Not started | Not run | — |
-| DDNS-024 | Positive | NID query for a network alias | As DDNS-020 | M03-T03 | Not started | Not run | — |
-| DDNS-025 | Positive | NID query, name not Docker's, upstream answers NID with L64 additional | Upstream's answer and additional relayed, forwarded 1 | M03-T03 | Not started | Not run | — |
-| DDNS-026 | Negative | NID query, Docker name on a network without the option | Empty NOERROR, forwarded 0 | M03-T03 | Not started | Not run | — |
-| DDNS-027 | Negative | L32 query | Empty NOERROR, forwarded 0 | M03-T03 | Not started | Not run | — |
-| DDNS-028 | Negative | LP query | Empty NOERROR, forwarded 0 | M03-T03 | Not started | Not run | — |
-| DDNS-029 | Negative | NID query, the name has an IPv4 address only | Empty NOERROR, forwarded 0 | M03-T03 | Not started | Not run | — |
-| DDNS-030 | Negative | NID query, name not Docker's, upstream answers NXDOMAIN | NXDOMAIN relayed, forwarded 1 | M03-T03 | Not started | Not run | — |
-| DDNS-031 | Negative | AAAA query | AAAA answer as today, no ILNP record in additional | M03-T03 | Not started | Not run | — |
-| DDNS-032 | Negative | A query | A answer as today, no ILNP record in additional | M03-T03 | Not started | Not run | — |
-| DDNS-033 | Boundary | NID query, the answers fit in 512 bytes and the additional records do not | Every NID answer, additional empty, TC clear | M03-T03 | Not started | Not run | — |
-| DDNS-034 | Boundary | NID query, the answers alone exceed 512 bytes | Truncated answer, TC set | M03-T03 | Not started | Not run | — |
-| DDNS-035 | Boundary | As DDNS-034 with an EDNS buffer of 1232 | Every answer, TC clear | M03-T03 | Not started | Not run | — |
-| DDNS-036 | Boundary | As DDNS-034 over TCP | Every answer and additional record | M03-T03 | Not started | Not run | — |
-| DDNS-037 | Boundary | A reply that is exactly 512 bytes, and one a byte longer | Whole reply. Additional dropped, TC clear | M03-T03 | Not started | Not run | — |
-| DDNS-038 | Corner | NID query, an alias shared by three containers on one /64 | 3 NID answers, 1 L64 additional | M03-T03 | Not started | Not run | — |
-| DDNS-039 | Corner | L64 query for the same alias | 1 L64 answer, 3 NID additional | M03-T03 | Not started | Not run | — |
-| DDNS-040 | Corner | Name on two of the client's networks, the first with the option | Records from the first network only | M03-T03 | Not started | Not run | — |
-| DDNS-041 | Corner | As DDNS-040, the first network without the option | Empty NOERROR: the first network decides, as for AAAA | M03-T03 | Not started | Not run | — |
-| DDNS-042 | Corner | NID query for a Docker name, no upstream configured and forwarding off | Records as DDNS-020, never SERVFAIL | M03-T03 | Complete | Fail R012, wanted until M03-T02 | [Baseline](#baseline-evidence) |
-| DDNS-043 | Corner | NID query, the name in mixed case | Same reply as lower case | M03-T03 | Not started | Not run | — |
-| DDNS-044 | Corner | NID query for a single-label name not Docker's, `ndots` set | Forwarded 1, as other types are today | M03-T03 | Not started | Not run | — |
-| DDNS-045 | Corner | The backend returns a good address and one that fails derivation | Records for the good address only | M03-T03 | Not started | Not run | — |
+| DDNS-020 | Positive | NID query | NOERROR, 1 NID answer, preference 10, TTL 600, 1 L64 additional, forwarded 0 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-021 | Positive | L64 query | NOERROR, 1 L64 answer, 1 NID additional, forwarded 0 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-022 | Positive | NID query over TCP | Records as DDNS-020 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-023 | Positive | NID query for `<name>.<network>` | As DDNS-020 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-024 | Positive | NID query for a network alias | As DDNS-020 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-025 | Positive | NID query, name not Docker's, upstream answers NID with L64 additional | Upstream's answer and additional relayed, forwarded 1 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-026 | Negative | NID query, Docker name on a network without the option | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-027 | Negative | L32 query | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-028 | Negative | LP query | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-029 | Negative | NID query, the name has an IPv4 address only | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-030 | Negative | NID query, name not Docker's, upstream answers NXDOMAIN | NXDOMAIN relayed, forwarded 1 | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-031 | Negative | AAAA query | AAAA answer as today, no ILNP record in additional | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-032 | Negative | A query | A answer as today, no ILNP record in additional | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-033 | Boundary | NID query, the answers fit in 512 bytes and the additional records do not | Every NID answer, additional empty, TC clear | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-034 | Boundary | NID query, the answers alone exceed 512 bytes | Truncated answer, TC set | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-035 | Boundary | As DDNS-034 with an EDNS buffer of 1232 | Every answer, TC clear | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-036 | Boundary | As DDNS-034 over TCP | Every answer and additional record | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-037 | Boundary | A reply that is exactly the size limit, and one a byte longer. At 512 bytes, and at an EDNS buffer of 513 | Whole reply at the limit. A byte over: additional dropped, TC clear | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-038 | Corner | NID query, an alias shared by three containers on one /64 | 3 NID answers, 1 L64 additional | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-039 | Corner | L64 query for the same alias | 1 L64 answer, 3 NID additional | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-040 | Corner | Name on two of the client's networks, the first with the option | Records from the first network only | M03-T03 | Complete | Pass R023, both layers | [Reply](#reply-evidence) |
+| DDNS-041 | Corner | As DDNS-040, the first network without the option | Empty NOERROR: the first network decides, as for AAAA | M03-T03 | Complete | Pass R023, both layers | [Reply](#reply-evidence) |
+| DDNS-042 | Corner | NID query for a Docker name, no upstream configured and forwarding off | Records as DDNS-020, never SERVFAIL | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-043 | Corner | NID query, the name in mixed case | Same reply as lower case | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-044 | Corner | NID query for a single-label name not Docker's, `ndots` set | Forwarded 1, as other types are today | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
+| DDNS-045 | Corner | The backend returns a good address and one that fails derivation | Records for the good address only | M03-T03 | Complete | Pass R023 | [Reply](#reply-evidence) |
 
 ### M04 register
 

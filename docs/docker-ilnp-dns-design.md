@@ -93,11 +93,13 @@ The SERVFAIL case is deliberate on the client side: a server failure must
 not become a silent downgrade. So the resolver has to give a real answer.
 Each such query also sends a container name to an outside server.
 
-### DNS for outside names: probably
+### DNS for outside names: yes
 
 A query for a name Docker does not own is relayed and the reply returned
 with all its sections (`resolver.go:511-585`). ILNP queries for outside
-names should work unchanged. [DDNS-025](#resolver-replies) confirms it.
+names work unchanged. [DDNS-025](#resolver-replies) confirms it: an NID
+reply comes back with its additional L64 record, and with the TTL and
+the preference that the outside server sent.
 
 ### The DNS library needs no change
 
@@ -273,6 +275,10 @@ A new `handleILNPQuery` takes the four types in the `serveDNS` switch.
   the full reply does not fit. TC is then set only when the answers do
   not fit. This is the rule of the PowerDNS patches: all the additional
   records or none, and no TC for their sake.
+- The handler asks `Msg.Truncate`, on a copy of the reply, whether the
+  additional records fit. So one measure of size decides both steps.
+  `Truncate` sends a reply uncompressed if it fits that way, and treats
+  a limit under 512 bytes as 512.
 
 ### D6 Documentation in moby
 
@@ -367,7 +373,7 @@ over UDP with no EDNS, and the name has one address on one ILNP network.
 | DDNS-034 | Boundary | NID query, the answers alone exceed 512 bytes | Truncated answer, TC set |
 | DDNS-035 | Boundary | As DDNS-034 with an EDNS buffer of 1232 | Every answer, TC clear |
 | DDNS-036 | Boundary | As DDNS-034 over TCP | Every answer and additional record |
-| DDNS-037 | Boundary | A reply that is exactly 512 bytes, and one a byte longer | Whole reply. Additional dropped, TC clear |
+| DDNS-037 | Boundary | A reply that is exactly the size limit, and one a byte longer. At 512 bytes, and at an EDNS buffer of 513 | Whole reply at the limit. A byte over: additional dropped, TC clear |
 | DDNS-038 | Corner | NID query, an alias shared by three containers on one /64 | 3 NID answers, 1 L64 additional |
 | DDNS-039 | Corner | L64 query for the same alias | 1 L64 answer, 3 NID additional |
 | DDNS-040 | Corner | Name on two of the client's networks, the first with the option | Records from the first network only |

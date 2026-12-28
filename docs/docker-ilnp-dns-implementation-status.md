@@ -1,8 +1,9 @@
 # Docker ILNP DNS implementation status
 
-**4 of 23 tasks complete · 1 of 9 phases complete · 0 of 67 cases verified**
+**5 of 23 tasks complete · 2 of 9 phases complete · 10 of 67 cases verified**
 
-M00 is complete. The six decisions are taken. The untouched resolver
+M00 and M01 are complete. The six decisions are taken. The untouched
+resolver
 tests pass at the pin, and DDNS-042 fails there with SERVFAIL, as the
 design says it must until the resolver answers ILNP queries.
 
@@ -20,11 +21,11 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 4 of 23 |
+| Tasks complete | 5 of 23 |
 | Cases asserted / observed only | 65 / 2 |
 | Cases observed | 0 of 2 |
-| Cases implemented / passed / failed / inconclusive | 1 / 0 / 1 / 0 |
-| Cases not run | 66 |
+| Cases implemented / passed / failed / inconclusive | 11 / 10 / 1 / 0 |
+| Cases not run | 56 |
 | Open decisions | 0 |
 | Open findings | 0 |
 
@@ -32,11 +33,11 @@ cases. This record holds their state and the evidence.
 
 | Class | Planned | Implemented | Passed | Failed |
 |---|---:|---:|---:|---:|
-| Positive | 14 | 0 | 0 | 0 |
-| Negative | 19 | 0 | 0 | 0 |
-| Boundary | 14 | 0 | 0 | 0 |
-| Corner | 20 | 1 | 0 | 1 |
-| Total | 67 | 1 | 0 | 1 |
+| Positive | 14 | 2 | 2 | 0 |
+| Negative | 19 | 3 | 3 | 0 |
+| Boundary | 14 | 3 | 3 | 0 |
+| Corner | 20 | 3 | 2 | 1 |
+| Total | 67 | 11 | 10 | 1 |
 
 The two observed cases, DDNS-094 (Boundary) and DDNS-096 (Corner), are
 counted as planned and can never count as passed.
@@ -46,7 +47,7 @@ counted as planned and can never count as passed.
 | Phase and plan | Tasks complete | Cases passed | State |
 |---|---|---|---|
 | [M00 Baseline and decisions](docker-ilnp-dns-implementation-plan.md#m00-baseline-and-decisions) | [3/3](#m00-register) | — | Complete |
-| [M01 Record derivation](docker-ilnp-dns-implementation-plan.md#m01-record-derivation) | [0/1](#m01-register) | 0/10 | Not started |
+| [M01 Record derivation](docker-ilnp-dns-implementation-plan.md#m01-record-derivation) | [1/1](#m01-register) | 10/10 | Complete |
 | [M02 Option and validation](docker-ilnp-dns-implementation-plan.md#m02-option-and-validation) | [0/3](#m02-register) | 0/19 | Not started |
 | [M03 Backend and replies](docker-ilnp-dns-implementation-plan.md#m03-backend-and-replies) | [0/3](#m03-register) | 0/26 | Not started |
 | [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [0/2](#m04-register) | 0/5 | Not started |
@@ -87,6 +88,7 @@ counted as planned and can never count as passed.
 |---|---|---|---|---|---|
 | C00 | `02a6a8329638181e54b7e3d9afbcd70a99bba381` (`master`) | None | `77df0a8` | Go 1.27.4 on the host. Go 1.27.5 in moby's development container (`Dockerfile:3`) | The unpatched pin the design was written against |
 | W01 | `de75c22c48`, a work commit on `libnet-ilnp-dns` | None | — | The same | The pin plus the DDNS-042 test. Local only |
+| W02 | `637a21e4e7`, a work commit on `libnet-ilnp-dns` | None | — | The same | W01 plus the derivation and its table. Local only |
 
 ## Decisions
 
@@ -140,8 +142,11 @@ listed too. They are marked, and no verdict rests on one.
 | R003 | 2026-12-28 | Working tree, matching no commit | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | Void: F003 | — |
 | R004 | 2026-12-28 | Working tree at W01 | `go test -count=1 -v -run TestILNPReplies ./daemon/libnetwork`, no root | Fail, SERVFAIL. Repeated on a clean checkout as R012 | — |
 | R005 | 2026-12-28 | C00 | `nix build --impure -f moby-spike.nix`: the `docker_29.moby` recipe of the flake's nixpkgs with `src` set to the pin | Pass: built in 58 seconds | [Build spike](#build-spike-evidence) |
+| R006 | 2026-12-28 | Working tree at W02 | `go test -count=1 -v -run TestILNPRecords ./daemon/libnetwork`, no root | Pass. Repeated on a clean checkout as R013 | — |
 | R007 | 2026-12-28 | C00 | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | Pass: 190 tests, 0 failures | [Baseline](#baseline-evidence) |
 | R012 | 2026-12-28 | W01 | `go test -count=1 -v -run TestILNPReplies ./daemon/libnetwork`, no root | Fail, SERVFAIL: the failure M00-T03 wants | [Baseline](#baseline-evidence) |
+| R013 | 2026-12-28 | W02 | `go test -count=1 -v -run TestILNPRecords ./daemon/libnetwork`, no root | Pass: DDNS-001 to 010 | [Derivation](#derivation-evidence) |
+| R014 | 2026-12-28 | W02, one mutation at a time | The R013 command after each of eight changes to `resolver_ilnp.go` | Every mutation fails at least one row | [Derivation](#derivation-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped. The IDs missing from this table belong to tasks
@@ -232,6 +237,48 @@ etc/systemd/system/docker.{service,socket}
 | Check phase | The recipe's check phase runs no tests (`getGoDirs: command not found`, then it carries on) | The tests run in their own derivation, `checks.test-upstream-moby`, M06-T03 |
 | `virtualisation.docker.package` | Read, not built. The module wants one package with `bin/dockerd`, the systemd units, a `version`, and the `docker` client on the path. The nixpkgs `docker` derivation takes its `moby` from a `let`, so the patched daemon cannot be passed in by `override` | M07-T03 joins the patched daemon with a client-only `docker_29` and proves it by booting the guest |
 
+### Derivation evidence
+
+R013, the derivation table at `637a21e4e7`, on a clean checkout, without
+root:
+
+```text
+637a21e4e78c84d98c4d57c552c0893a8abb81e1
+--- PASS: TestILNPRecords (0.00s)
+    --- PASS: TestILNPRecords/DDNS-001_a_global_unicast_address (0.00s)
+    --- PASS: TestILNPRecords/DDNS-002_a_ULA_address_from_Docker's_default_pool (0.00s)
+    --- PASS: TestILNPRecords/DDNS-003_an_IPv4_address (0.00s)
+    --- PASS: TestILNPRecords/DDNS-004_an_IPv4-mapped_IPv6_address (0.00s)
+    --- PASS: TestILNPRecords/DDNS-005_the_zero_netip.Addr (0.00s)
+    --- PASS: TestILNPRecords/DDNS-006_low_64_bits_all_ones (0.00s)
+    --- PASS: TestILNPRecords/DDNS-007_low_64_bits_one,_the_smallest_Node_Identifier (0.00s)
+    --- PASS: TestILNPRecords/DDNS-008_low_64_bits_zero,_the_subnet-router_anycast_address (0.00s)
+    --- PASS: TestILNPRecords/DDNS-009_a_link-local_address (0.00s)
+    --- PASS: TestILNPRecords/DDNS-010_an_address_with_a_zone (0.00s)
+ok  	github.com/moby/moby/v2/daemon/libnetwork	0.007s
+```
+
+Each row also passes its address twice to `ilnpValueSets` and expects
+each value once. That is the rule DDNS-038 and DDNS-039 rest on.
+
+R014 checks that the rows can fail. Each line is one change to the
+code, and the rows that then fail:
+
+| Mutation | Rows that fail |
+|---|---|
+| Accept an address that is not IPv6 | DDNS-003 |
+| Accept an IPv4-mapped address | DDNS-004 |
+| Accept a link-local address | DDNS-009 |
+| Accept a zero Node Identifier | DDNS-008 |
+| Read the Locator from the low half | DDNS-001, 002, 006, 007, 010 |
+| Read the Node Identifier little-endian | DDNS-001, 002, 007, 010 |
+| Do not deduplicate Node Identifiers | DDNS-001, 002, 006, 007, 010 |
+| Do not deduplicate Locators | DDNS-001, 002, 006, 007, 010 |
+
+No single mutation fails DDNS-005. The zero `netip.Addr` is refused
+twice, as not IPv6 and as a zero Node Identifier, so one check can go
+and the row still passes.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -240,6 +287,7 @@ etc/systemd/system/docker.{service,socket}
 | 2026-12-27 | — | Plan and this record written | — |
 | 2026-12-28 | M00-T01, M00-T02, M00-T03 | Decisions recorded. Branch and worktrees made. Baseline taken. DDNS-042 written and seen to fail | R002, R007, R012, F002, F003 |
 | 2026-12-28 | M06-T01 | Build spike: the nixpkgs recipe builds the pin | R005 |
+| 2026-12-28 | M01-T01 | `ilnpFromAddr` and `ilnpValueSets`, with their table | R013, R014 |
 
 ## Registers
 
@@ -263,20 +311,20 @@ description and expected outcome are the design's words.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| M01-T01 | Derive NID and L64 from addresses | Not started | — | — | — |
+| M01-T01 | Derive NID and L64 from addresses | Complete | `637a21e4e7` | R013, R014 | No root needed. The preference constant comes with its first use, in M03 |
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-001 | Positive | `2001:db8:1140:1000:14:4fff:ff20:ee64` | L64 `2001:0db8:1140:1000`, NID `0014:4fff:ff20:ee64` | M01-T01 | Not started | Not run | — |
-| DDNS-002 | Positive | A ULA address from Docker's default pool | L64 is the pool's /64, NID the low 64 bits | M01-T01 | Not started | Not run | — |
-| DDNS-003 | Negative | An IPv4 address | No record | M01-T01 | Not started | Not run | — |
-| DDNS-004 | Negative | IPv4-mapped `::ffff:192.0.2.1` | No record | M01-T01 | Not started | Not run | — |
-| DDNS-005 | Negative | The zero `netip.Addr` | No record | M01-T01 | Not started | Not run | — |
-| DDNS-006 | Boundary | Low 64 bits all ones | NID `ffff:ffff:ffff:ffff`, exact | M01-T01 | Not started | Not run | — |
-| DDNS-007 | Boundary | Low 64 bits `::1` | NID `0000:0000:0000:0001` | M01-T01 | Not started | Not run | — |
-| DDNS-008 | Boundary | Low 64 bits zero (subnet-router anycast) | No record | M01-T01 | Not started | Not run | — |
-| DDNS-009 | Corner | A link-local `fe80::/64` address | No record | M01-T01 | Not started | Not run | — |
-| DDNS-010 | Corner | An address with a zone, `%eth0` | Zone ignored, records as DDNS-001 | M01-T01 | Not started | Not run | — |
+| DDNS-001 | Positive | `2001:db8:1140:1000:14:4fff:ff20:ee64` | L64 `2001:0db8:1140:1000`, NID `0014:4fff:ff20:ee64` | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
+| DDNS-002 | Positive | A ULA address from Docker's default pool | L64 is the pool's /64, NID the low 64 bits | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
+| DDNS-003 | Negative | An IPv4 address | No record | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
+| DDNS-004 | Negative | IPv4-mapped `::ffff:192.0.2.1` | No record | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
+| DDNS-005 | Negative | The zero `netip.Addr` | No record | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
+| DDNS-006 | Boundary | Low 64 bits all ones | NID `ffff:ffff:ffff:ffff`, exact | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
+| DDNS-007 | Boundary | Low 64 bits `::1` | NID `0000:0000:0000:0001` | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
+| DDNS-008 | Boundary | Low 64 bits zero (subnet-router anycast) | No record | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
+| DDNS-009 | Corner | A link-local `fe80::/64` address | No record | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
+| DDNS-010 | Corner | An address with a zone, `%eth0` | Zone ignored, records as DDNS-001 | M01-T01 | Complete | Pass R013 | [Derivation](#derivation-evidence) |
 
 ### M02 register
 

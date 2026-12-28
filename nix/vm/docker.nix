@@ -7,6 +7,7 @@
 #   package      the patched daemon with the docker client beside it
 #   image        a dockerTools image with the probes, loaded at boot
 #   checkConfig  moby's contrib/check-config.sh
+#   kernelCheck  `ilnp-docker-kernel-check`, which reads that script's verdict
 #   selfCheck    run `ilnp-docker-check` at boot, then power off
 #
 # The guest still has no network device. The images come from the store,
@@ -26,6 +27,7 @@ let
     name = "ilnp-docker-check";
     runtimeInputs = [
       docker.package
+      docker.kernelCheck
       pkgs.bash
       pkgs.coreutils
       pkgs.ethtool
@@ -71,7 +73,10 @@ in
 
   '';
 
-  environment.systemPackages = [ check ];
+  environment.systemPackages = [
+    check
+    docker.kernelCheck
+  ];
 
   systemd = {
     targets.getty.enable = lib.mkForce (!docker.selfCheck);

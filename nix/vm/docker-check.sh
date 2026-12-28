@@ -4,7 +4,7 @@
 # wraps it with writeShellApplication and sets:
 #
 #   ILNP_IMAGE    the loaded test image, name:tag
-#   CHECK_CONFIG  moby's contrib/check-config.sh
+#   CHECK_CONFIG  moby's contrib/check-config.sh, read by `ilnp-docker-kernel-check`
 #
 # It checks the kernel and the daemon, then the cases DDNS-090 to DDNS-096
 # of docs/docker-ilnp-dns-design.md: connections between two containers,
@@ -35,17 +35,8 @@ environment() {
   uname -srm
   zcat /proc/config.gz | grep -x 'CONFIG_IPV6_ILNP=y'
 
-  # The kernel, as moby judges it: nothing under "Generally Necessary"
-  # may be missing. The script's exit status also counts its optional
-  # features, so read the section.
-  local necessary
-  necessary=$(bash "$CHECK_CONFIG" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' |
-    sed -n '/^Generally Necessary:/,/^$/p')
-  echo "$necessary"
-  if grep -q 'missing' <<<"$necessary"; then
-    fail "the kernel lacks something Docker needs"
-  fi
-  grep -q 'cgroup hierarchy: cgroupv2' <<<"$necessary" || fail "no cgroup v2 hierarchy"
+  # The kernel, as moby judges it: ./docker-kernel-check.sh.
+  ilnp-docker-kernel-check "$CHECK_CONFIG" || fail "the kernel is not what Docker needs"
 
   docker version --format 'daemon {{.Server.Version}}, client {{.Client.Version}}'
   docker info --format 'storage {{.Driver}}, cgroup {{.CgroupDriver}} v{{.CgroupVersion}}, kernel {{.KernelVersion}}'

@@ -19,13 +19,14 @@
 # kernel and tools. On Linux that is this scope; on macOS, the Linux of the
 # same CPU, built by a Linux builder (nix/README.md, "ILNP VM").
 #
-# Returns { packages, apps }.
+# Returns { packages, checks, apps }.
 {
   pkgs,
   lib,
   host,
   microvm,
   guest,
+  mkLoggedCheck,
 }:
 
 let
@@ -86,6 +87,31 @@ let
     ];
     meta.mainProgram = "docker";
   };
+  # The kernel as moby judges it: for the guest, and for this machine,
+  # where its table of cases runs as a check.
+  kernelCheck =
+    p:
+    p.writeShellApplication {
+      name = "ilnp-docker-kernel-check";
+      runtimeInputs = [
+        p.bash
+        p.coreutils
+        p.gnugrep
+        p.gnused
+        p.gzip
+      ];
+      text = builtins.readFile ./docker-kernel-check.sh;
+    };
+  kernelCheckTest = pkgs.writeShellApplication {
+    name = "ilnp-docker-kernel-check-test";
+    runtimeInputs = [
+      (kernelCheck pkgs)
+      pkgs.coreutils
+      pkgs.gnugrep
+      pkgs.gnused
+    ];
+    text = builtins.readFile ./docker-kernel-check-test.sh;
+  };
   # There is no registry in reach, so the image is built here and loaded
   # at boot.
   image = guest.pkgs.dockerTools.buildLayeredImage {
@@ -110,6 +136,7 @@ let
           inherit selfCheck image;
           package = dockerPackage;
           checkConfig = "${moby.src}/contrib/check-config.sh";
+          kernelCheck = kernelCheck guest.pkgs;
         };
       };
     });
@@ -178,5 +205,12 @@ lib.optionalAttrs (microvm != null && (host.isDarwin || host.isLinux)) rec {
       check = "ilnp-docker-check";
       about = "NixOS on the ILNP kernel with the patched Docker daemon";
     };
+  checks.test-docker-kernel-check = mkLoggedCheck {
+    name = "test-docker-kernel-check";
+    setup = ''
+      export HOME=$(mktemp -d)
+    '';
+    script = lib.getExe kernelCheckTest;
+  };
   apps = packages;
 }

@@ -495,7 +495,7 @@ same PASS rule (`nix/vm/default.nix`).
 
 | Part | Design |
 |---|---|
-| Kernel | A new variant of `nix/kernel/ilnp.nix` with what Docker needs (bridge, netfilter NAT, connection tracking, the cgroup controllers). The existing kernels keep their derivations. Accepted when moby's `contrib/check-config.sh` passes in the guest |
+| Kernel | A new variant of `nix/kernel/ilnp.nix` with what Docker needs (bridge, netfilter NAT, connection tracking, the cgroup controllers). The existing kernels keep their derivations. Accepted when moby's `contrib/check-config.sh`, run in the guest, has no bad line under "Generally Necessary": the [kernel check](#kernel-check) |
 | Daemon | `virtualisation.docker` with `moby-patched` |
 | Images | Built by `dockerTools` and loaded at boot: the guest has no network |
 | Client | Needs a probe that reads `/etc/resolv.conf`. `ilnp-lookup` does. `ilnp-probe` had its server and name fixed, and no fallback, so it takes all three as [flags](#probe-flags) |
@@ -534,6 +534,43 @@ the [catalogue](#test-case-catalogue).
 | PROBE-060 to 062 | `TestILNPNetLookup` | The `-ilnpnet` client asks the given server for the given name |
 | PROBE-070 to 078 | `TestParseFallback` | The `-fallback` flag: it needs `-ilnpnet`. 2 positive, 2 negative, 2 boundary and 3 corner rows |
 | PROBE-080 to 084 | `TestFallback` | A name with an address and no ILNP records: an ordinary connection with the fallback, `ErrNotILNP` without it |
+
+### Kernel check
+
+`ilnp-docker-kernel-check` runs moby's `contrib/check-config.sh` and
+decides from its "Generally Necessary" section. It does not decide
+from the script's exit status, which is not that section's verdict:
+
+| The script ends with | When |
+|---|---|
+| 1 | A required option is missing. Or a limit outside the section is too low (`root_maxkeys`). Or it finds no kernel configuration, and prints no section |
+| 0 | Also with a cgroup controller missing, or with cgroup v1, both inside the section |
+
+The check:
+
+- captures the output and the status apart, so that a status of 1
+  cannot end the guest's check before the section is read and printed
+- fails if there is no section, or if `Optional Features` does not
+  follow it: the script stops at its first failing command
+- accepts a line only with a verdict it knows (`enabled`,
+  `enabled (as module)`, `available`, `cgroupv2`,
+  `enabled and tools installed`), and names the lines it refuses.
+  Wording it does not know fails
+- needs the cgroup v2 line and at least one kernel option
+- with a status that is not 0 and a good section, passes, and prints
+  the status and the script's limits
+
+The cases are the rows of `nix/vm/docker-kernel-check-test.sh`, each a
+stand-in for the script: the text it prints and the status it ends
+with. `checks.test-docker-kernel-check` runs them. They are not among
+the 67 cases of the [catalogue](#test-case-catalogue).
+
+| Cases | Class | Checks |
+|---|---|---|
+| KCHK-001 to 007 | Positive | A good section passes: with status 0, with an option as a module, with status 1 for a low limit, with an optional feature missing, with apparmor, with colour codes |
+| KCHK-010 to 016 | Negative | A missing option fails and is named, with status 1 and with status 0. So do cgroup v1, a missing controller and apparmor without its tools |
+| KCHK-020 to 026, 040 | Boundary | No section, no output, a section cut short, a section without the cgroup line or without an option, one option, no argument |
+| KCHK-030 to 034 | Corner | `missing` outside the section only, an unknown verdict, a verdict that only starts well, no such script, a second section |
 
 ## Phases
 

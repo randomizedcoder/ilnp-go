@@ -331,9 +331,9 @@ kernels and their derivation paths are unchanged.
 
 `nix build path:.#ilnp-docker-kernel` is that kernel with what the
 Docker daemon needs added (`docker = true`): the memory controller, the
-bridge, netfilter with NAT and connection tracking. moby's
-`contrib/check-config.sh` finds nothing missing under "Generally
-Necessary". It is the kernel of the Docker guest.
+bridge, netfilter with NAT and connection tracking. In moby's
+`contrib/check-config.sh` every line under "Generally Necessary" is
+good. It is the kernel of the Docker guest.
 On arm64 three of those options are modules and not built in, because
 of the order in which Kconfig asks (`BRIDGE_NETFILTER`, `NFT_COMPAT`,
 the `ipvs` match). The guest loads them.
@@ -362,10 +362,13 @@ nix run path:.#ilnp-docker-vm-check   # runs `ilnp-docker-check`, powers off, ex
 | Kernel | The `vm` kernel plus what Docker needs, see [the kernel](#the-kernel) |
 | Memory | 3 GB: the images and the containers' layers are on the memory root |
 
-`ilnp-docker-check` first runs moby's `contrib/check-config.sh` in the
-guest, which must find nothing missing under "Generally Necessary", asks
-the daemon for its version, and runs a container from the loaded image.
-Then it makes two networks, one with the option and one without, and
+`ilnp-docker-check` first runs `ilnp-docker-kernel-check`, which runs
+moby's `contrib/check-config.sh` in the guest and needs every line
+under "Generally Necessary" to be good. It reads that section and not
+the script's exit status, which is also 1 for a limit outside it. Then
+the check asks the daemon for its version, and runs a container from
+the loaded image.
+After that it makes two networks, one with the option and one without, and
 for each case two new containers, `client` and `server`. The client is
 `ilnp-probe -dns system -name server`: it finds the server by its name
 in Docker's DNS.
@@ -455,6 +458,7 @@ is on the PATH here too.
 | `test-upstream-x-net` | x/net at its pin with `upstream/patches/x-net` applied: gofmt, vet, `dns/dnsmessage` tests, 5s of each fuzz target |
 | `test-upstream-go` | Patched Go toolchain: gofmt and vet of the changes, the ILNP `net` tests, `go test -short net go/build`, `-race` on the DNS tests |
 | `test-upstream-moby` | moby at its pin: `upstream/patches/moby` applies with no fuzz and no offset, then gofmt, vet, and the two test tables that need no root |
+| `test-docker-kernel-check` | The Docker guest's kernel check, `nix/vm/docker-kernel-check.sh`, against 27 stand-ins for moby's `check-config.sh`: what it prints and the status it ends with |
 | `test-go-xnet-patched` | This module's vet and tests with the patched `dns/dnsmessage` swapped into `vendor/`: the resolver works whether ILNP bodies arrive typed or raw |
 
 ## Bumping the vendor hash

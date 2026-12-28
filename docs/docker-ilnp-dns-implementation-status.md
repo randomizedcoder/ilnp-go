@@ -31,6 +31,11 @@ the fork: the push and the fork pull request,
 [M05-T02](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request),
 wait for the owner's word.
 
+A review of pull request 46 found a fault in the guest's kernel step,
+which could end the check without a word: F009, closed. The step is
+now a command with a table of its own. See the
+[review evidence](#review-evidence).
+
 The [plan](docker-ilnp-dns-implementation-plan.md) defines the tasks. The design's
 [catalogue](docker-ilnp-dns-design.md#test-case-catalogue) defines the
 cases. This record holds their state and the evidence.
@@ -156,6 +161,7 @@ answer is recorded here and in the design.
 | F006 | M08-T01 | The server of `ilnp-probe` can end with `ILNPv6 not negotiated` after a complete exchange: in 2 of 15 sessions of R051 and R052. It checks `IPV6_ILNP_INFO` once more after it has echoed the closing frame. The client closes on that echo, and the kernel reports a session only while the socket is established (`net/ipv6/ipv6_sockglue.c`, `sk_state == TCP_ESTABLISHED`), so a FIN that arrives first turns the answer to no. Between two machines the delay hides it. Between two containers on one bridge it shows | Open | The guest's check does not use the server's exit status: it reads the server's `frame=1` line, which is written after a check that cannot race. Not changed: the probe, which the handover lab runs. A fix there would check before the echo of a closing frame, and needs a lab run |
 | F007 | M08-T03 | The `docker` kernel variant did not configure for arm64, which the macOS guest needs. arm64's `defconfig` has the bridge and most of netfilter as modules. Kconfig asks about `BRIDGE_NETFILTER`, `NFT_COMPAT` and the `ipvs` match before it asks about what each depends on, so "built in" is not an answer it accepts there, and the nixpkgs configuration script stops on the repeated question | Closed | An arm64-only block sets the dependencies to built in and those three to modules. The x86_64 kernels keep their derivations. The arm64 guest then builds on a Mac's Linux builder and passes its check there: R059. moby's check reports `BRIDGE_NETFILTER` and the `ipvs` match as modules, and the daemon loads what it needs |
 | F008 | M08-T03 | In R066 the guest stalled for 21 minutes with RCU stall warnings, between the creation of the networks and the first container. The check passed all the same. The kernel thread was ready to run and got no processor, and the host's 15-minute load average was 347 on 24 processors, from other work | Closed | Put down to the host: R067, the same guest right after with the load at 40, has the same results and no warning, and so have the six guest runs before. Not ruled out by more than that: a stall on a quiet host would need a kernel finding of its own. [Acceptance](#acceptance-evidence) |
+| F009 | Review of pull request 46 | The guest's check ran `check-config.sh` in a pipeline under `errexit` and `pipefail`, so a status of 1 from the script ended the check before the "Generally Necessary" section was printed or read. At the pin that status is 1 for a required feature that is missing, for a key limit that is too low, and when the script finds no kernel configuration. So a low limit alone failed the guest, and whatever the cause, the guest stopped without a word. The test that followed, the word `missing` in the section, also passed a section without one kernel option, and any wording it did not know, such as the `nonexistent??` the script prints with status 0 for a controller file it cannot find | Closed | The step is now `ilnp-docker-kernel-check`: it keeps the script's status apart from its output and reads the section line by line. 27 `KCHK` rows, run as the flake check `test-docker-kernel-check`: 22 of them fail against the old step, R070. The guest passes with it on Linux and on a Mac. [Review](#review-evidence) |
 
 ## Execution history
 
@@ -233,6 +239,15 @@ listed too. They are marked, and no verdict rests on one.
 | R066 | 2026-12-28 | ilnp-go `12715f3`, unpacked from `git archive`: the guest with the daemon of C01's patches | `timeout 2400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0: DDNS-090 to 093 and 095 pass, DDNS-094 and 096 observed. The guest's processors were starved by the host for 21 minutes, with RCU stall warnings: F008 | [Acceptance](#acceptance-evidence) |
 | R067 | 2026-12-28 | The same as R066, with the host's load at 40 and falling | The R066 command | Pass, exit 0, with the same results. No stall warning. 255 seconds of guest time | [Acceptance](#acceptance-evidence) |
 | R068 | 2026-12-28 | Tree of increment 13, before this row was written: `12715f3` with documents changed only | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Acceptance](#acceptance-evidence) |
+| R069 | 2026-12-28 | `1630124`: the kernel step of `nix/vm/docker-check.sh`, copied out, with a stand-in for `check-config.sh` that prints a good section and a low limit and ends with 1 | `bash` on that step, with `errexit`, `nounset` and `pipefail` as `writeShellApplication` sets them | Fail, as the review says: status 1 and no output at all. F009 | [Review](#review-evidence) |
+| R070 | 2026-12-28 | The step of R069 as a command, under the table of the working tree | `ilnp-docker-kernel-check-test`, with the old step as `ilnp-docker-kernel-check` | Fail: 22 of 27 rows. F009 | [Review](#review-evidence) |
+| R071 | 2026-12-28 | Working tree of the review fix | `nix build path:.#checks.x86_64-linux.test-docker-kernel-check -L` | Pass: 27 rows, 0 failed | [Review](#review-evidence) |
+| R072 | 2026-12-28 | Working tree of the review fix | 26 changes to `docker-kernel-check.sh`, one at a time, each under the table | Void. All 26 were caught, but one, a call without an argument that goes unnoticed, left `bash` reading a script from the run's own input, and the run stood still until that one process was stopped | [Review](#review-evidence) |
+| R073 | 2026-12-28 | The same, after the table's row without an argument got an empty input | The R072 run, under `timeout 300` with its input from `/dev/null` | Pass: 26 of 26 changes caught, the file restored | [Review](#review-evidence) |
+| R074 | 2026-12-28 | Working tree of the review fix, with `contrib/check-config.sh` of the pin | `ilnp-docker-kernel-check check-config.sh <kernel configuration>`, three times | As expected. The Docker kernel passes: 34 options, script status 0. The `ilnp-vm` kernel fails with 14 options named. The kernel of this machine, 7.3.5, fails with 10 named | [Review](#review-evidence) |
+| R075 | 2026-12-28 | Working tree of the review fix: the kernel of R046, the daemon of R037, patches of C01 | `timeout 2400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0: the kernel check accepts 34 options, DDNS-090 to 093 and 095 pass, DDNS-094 and 096 observed as before. 309 seconds of guest time, no stall warning | [Review](#review-evidence) |
+| R076 | 2026-12-28 | Working tree of the review fix, synced to the Mac of R059 | `nix build path:.#checks.aarch64-darwin.test-docker-kernel-check`, then `nix run path:.#ilnp-docker-vm-check`, over `ssh` | Pass. The table's check builds on macOS. The arm64 guest exits 0 with the same results as R075, in 64 seconds | [Review](#review-evidence) |
+| R077 | 2026-12-28 | Working tree of the review fix, before this record was updated | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux, 26 checks | [Review](#review-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -1170,6 +1185,131 @@ What acceptance does not cover:
 - F006, which is open: the probe's server can report a failure after a
   complete exchange. No verdict here uses the server's exit status.
 
+### Review evidence
+
+The review of pull request 46 found that the guest's check could stop
+at its kernel step: F009. The step, as of `1630124`:
+
+```bash
+necessary=$(bash "$CHECK_CONFIG" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' |
+  sed -n '/^Generally Necessary:/,/^$/p')
+echo "$necessary"
+if grep -q 'missing' <<<"$necessary"; then
+  fail "the kernel lacks something Docker needs"
+fi
+```
+
+`writeShellApplication` sets `errexit` and `pipefail`. A status of 1
+from the script is then the status of the assignment, and the check
+ends there, before the section is printed or read. R069 shows it with
+a stand-in script that prints a good section and a low limit and ends
+with 1: status 1, and no output.
+
+What the status of `contrib/check-config.sh` means at the pin:
+
+| Status | Cause | Lines |
+|---|---|---|
+| 1 | A required option is missing, no cgroup hierarchy is mounted, or apparmor is on without its tools | `:102`, `:190`, `:209`, kept over the optional features at `:248` and `:366` |
+| 1 | `root_maxkeys` is 10000 or less: a limit, outside the section | `:424` |
+| 1 | No kernel configuration is found. No section is printed | `:153` |
+| 0 | An optional feature is missing: the count is reset | `:249` |
+| 0 | A cgroup v2 controller is missing, or the file that lists them, inside the section | `:172`, `:176`: no status set |
+
+So the review's finding holds for the limit and for a missing
+configuration. Optional features do not change the status at this pin.
+A required option that is missing did fail the old step, as it should,
+but without a line to say which.
+
+The new step is `ilnp-docker-kernel-check`, described in the design's
+[kernel check](docker-ilnp-dns-design.md#kernel-check). Its table has
+27 rows, `KCHK-001` to `KCHK-040`. They are not among the 67 cases.
+
+R070 runs the table against the old step: 22 of 27 rows fail.
+
+| Rows | How the old step fails them |
+|---|---|
+| KCHK-003, 004 | A low limit with a good section: status 1 where 0 is expected |
+| KCHK-025, 031, 032 | No kernel option, an unknown verdict, a verdict that only starts well: status 0 where 1 is expected |
+| KCHK-033, 040 | No such script, no argument: status 127 |
+| KCHK-010, 011, 013, 016, 020, 021, 023 | The right status, and nothing printed: no section, no reason |
+| KCHK-022 | The right status for another reason: `no cgroup v2 hierarchy`, for a script that printed nothing |
+| KCHK-001, 002, 005, 006, 007, 026, 030 | The right status. Fail only on the closing `ok` line, which the old step did not have |
+
+KCHK-012, 014, 015, 024 and 034 pass against the old step.
+
+R071 runs the table against the new step, as the flake check. R077,
+the whole flake check, has it on the final table:
+
+```text
+$ nix build path:.#checks.x86_64-linux.test-docker-kernel-check -L
+PASS KCHK-003 Positive: a limit is too low, so the script ends with 1, and
+nothing required is missing
+PASS KCHK-010 Negative: a required feature is missing, the script ends with 1
+PASS KCHK-012 Negative: a required feature is missing and the script still
+ends with 0
+PASS KCHK-015 Negative: a cgroup controller is missing, which the script
+does not count
+PASS KCHK-020 Boundary: the script finds no kernel configuration and prints
+no section
+PASS KCHK-023 Boundary: the script stops inside the section, every line so
+far is good
+PASS KCHK-031 Corner: a verdict this check does not know is refused
+27 rows, 0 failed
+```
+
+R073 changes the new step 26 times, one fault at a time, and runs the
+table on each: every change fails at least one row. Among them: the
+exit status ends the check as before the fix (10 rows fail), a status
+that is not 0 fails the kernel (KCHK-003, 004), a status of 0 passes
+whatever the section says (5 rows), and a section cut short is
+accepted (KCHK-023). R072 is the same run and is void: one change left
+the check waiting on the run's input. The row for a call without an
+argument now gives the check an empty input, and R073 ran under a time
+limit.
+
+R074 is the new step with moby's own script on three kernel
+configurations:
+
+```text
+== the configuration of ilnp-docker-kernel
+ilnp-docker-kernel-check: ok (34 kernel options, check-config.sh status 0)
+exit status 0
+== the configuration of ilnp-vm-kernel
+ilnp-docker-kernel-check: FAIL (the kernel lacks something Docker needs:
+- CONFIG_MEMCG: missing; - CONFIG_BRIDGE: missing; … 14 options)
+exit status 1
+== this machine's kernel, 7.3.5
+ilnp-docker-kernel-check: FAIL (the kernel lacks something Docker needs:
+- CONFIG_IP_NF_FILTER: missing; - CONFIG_IP_NF_MANGLE: missing; … 10 options)
+exit status 1
+```
+
+The 14 are the options the `docker` kernel variant adds: the
+[kernel evidence](#kernel-evidence).
+
+R075 is the guest with the new step, on x86_64 Linux, and R076 on the
+Mac of R059. The cases DDNS-090 to 096 are not changed by the fix, and
+their results are those of R066 and R067:
+
+```text
+$ nix run path:.#ilnp-docker-vm-check
+ilnp-docker-kernel-check: ok (34 kernel options, check-config.sh status 0)
+DDNS-090: PASS …
+DDNS-091: PASS …
+DDNS-092: PASS …
+DDNS-093: PASS …
+DDNS-095: PASS …
+DDNS-094: observed, tx off at 'none': status 1 …
+DDNS-096: observed, nf_conntrack_checksum=1 …: status 0 … established connection on the bridge: 0
+DDNS-096: observed, nf_conntrack_checksum=0 …: status 0 … established connection on the bridge: 11
+ilnp-docker-check: PASS (DDNS-090 to 093 and 095 asserted, DDNS-094 and 096
+observed)
+exit status 0
+```
+
+R075 took 309 seconds of guest time with no stall warning, R076 64
+seconds.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -1189,6 +1329,7 @@ What acceptance does not cover:
 | 2026-12-28 | M07-T03 | Guest `ilnp-docker-vm` and its check: the patched daemon under NixOS's Docker module, an image from `dockerTools`. The kernel is accepted in the guest, which completes M07-T02 | R049, R050 |
 | 2026-12-28 | M08-T01, M08-T02 | The guest's check runs DDNS-090 to 096. `ilnp-probe` gains `-fallback` for DDNS-095. R3 and R4 are written into the design. An arm64-only block in the kernel variant, F007 | R051 to R058 |
 | 2026-12-28 | M08-T03 | Acceptance: every target of the matrix run again on C01 and ilnp-go `12715f3`, all 67 cases reconciled. Docker in the root README, limits in `upstream/README.md`. The macOS observation is R059 | R060 to R068 |
+| 2026-12-28 | M07-T03 | Review of pull request 46, F009: the guest's kernel step becomes `ilnp-docker-kernel-check`, which reads the verdicts of `check-config.sh` and not its exit status. Its table of 27 rows is the flake check `test-docker-kernel-check` | R069 to R077 |
 
 ## Registers
 
@@ -1352,7 +1493,7 @@ what the specification's rows about `POST /networks/create` rest on.
 |---|---|---|---|---|---|
 | M07-T01 | Let `ilnp-probe` take its DNS server and name | Complete | Increment 9 of pull request 46 | R043, R044, R045 | Flags `-dns` and `-name`. `-dns system` reads `/etc/resolv.conf`. 46 `PROBE` rows, 14 mutations caught |
 | M07-T02 | Add a Docker-capable kernel | Complete | Increment 10 of pull request 46 | R046, R047, R048, R049 | Accepted by `check-config.sh` from its configuration file and in the guest. The other kernels keep their derivations |
-| M07-T03 | Add the guest | Complete | Increment 11 of pull request 46 | R049, R050 | Packages `ilnp-docker-vm` and `ilnp-docker-vm-check`. No network device. The existing guests evaluate to the same paths |
+| M07-T03 | Add the guest | Complete | Increment 11 of pull request 46 | R049, R050, R075 | Packages `ilnp-docker-vm` and `ilnp-docker-vm-check`. No network device. The existing guests evaluate to the same paths. The kernel step is `ilnp-docker-kernel-check` since F009 |
 
 The `PROBE-NNN` rows are written in M07-T01 and added here then.
 They are not part of the 67.

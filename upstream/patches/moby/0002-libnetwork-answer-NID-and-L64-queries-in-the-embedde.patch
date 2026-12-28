@@ -1,0 +1,1378 @@
+From 1d0e746829aec088c8e132b9b3330a227893905a Mon Sep 17 00:00:00 2001
+From: Dave Seddon <dave.seddon.ca@gmail.com>
+Date: Sun, 27 Dec 2026 23:16:21 -0800
+Subject: [PATCH 2/4] libnetwork: answer NID and L64 queries in the embedded
+ DNS
+
+The embedded DNS server forwarded every query for an ILNP record type
+(RFC 6742), also for the name of a container. An ILNP client asks for
+NID first, to learn whether a name speaks ILNP, so it got NXDOMAIN or
+SERVFAIL for a name that the server knows.
+
+Answer NID and L64 for the names of a network that has the
+com.docker.network.ilnp option. The records are derived from the IPv6
+addresses of the name: the Node Identifier (RFC 6740) is the low 64
+bits and the Locator the high 64 bits. An address gives no record when
+it is not IPv6, is IPv4-mapped or link-local, or has a zero Node
+Identifier. An NID reply carries the L64 records in its additional
+section, and an L64 reply the NID records, so that one query gives a
+client all it needs. The additional records are left out, all of them,
+if the reply would not fit the client's size limit with them.
+
+A query for a container name is never forwarded. The reply is empty for
+a name whose network does not have the option, for a name without an
+IPv6 address, and for L32 and LP, which the server never has. A name
+that is not a container's is forwarded as before.
+
+The DNS backend gains ResolveILNP. The sandbox searches its networks as
+it does for ResolveName, so both answer from the same network: the
+first that has the name decides, also when it has no ILNP records.
+
+The tests are three tables: the values derived from an address, the
+replies of the resolver with a fake backend, and ResolveILNP on a
+sandbox with several networks, since that is where the network that
+answers is chosen.
+
+Signed-off-by: Dave Seddon <dave.seddon.ca@gmail.com>
+---
+ daemon/libnetwork/network_windows.go         |   7 +
+ daemon/libnetwork/resolver.go                |  46 +-
+ daemon/libnetwork/resolver_ilnp.go           | 135 ++++
+ daemon/libnetwork/resolver_ilnp_test.go      | 729 +++++++++++++++++++
+ daemon/libnetwork/resolver_test.go           |   5 +
+ daemon/libnetwork/sandbox.go                 |  43 +-
+ daemon/libnetwork/sandbox_ilnp_linux_test.go | 245 +++++++
+ 7 files changed, 1188 insertions(+), 22 deletions(-)
+ create mode 100644 daemon/libnetwork/resolver_ilnp.go
+ create mode 100644 daemon/libnetwork/resolver_ilnp_test.go
+ create mode 100644 daemon/libnetwork/sandbox_ilnp_linux_test.go
+
+diff --git a/daemon/libnetwork/network_windows.go b/daemon/libnetwork/network_windows.go
+index d67c36e226..adc18b8b36 100644
+--- a/daemon/libnetwork/network_windows.go
++++ b/daemon/libnetwork/network_windows.go
+@@ -304,3 +304,10 @@ func (n *Network) validatedILNP() (bool, error) {
+ 	}
+ 	return false, nil
+ }
++
++// ResolveILNP reports whether name exists on the network. It returns no
++// addresses: the ILNP option is not supported on Windows.
++func (n *Network) ResolveILNP(ctx context.Context, name string) ([]netip.Addr, bool) {
++	_, ok := n.ResolveName(ctx, name, types.IPv6)
++	return nil, ok
++}
+diff --git a/daemon/libnetwork/resolver.go b/daemon/libnetwork/resolver.go
+index addc97d239..0a82832ab6 100644
+--- a/daemon/libnetwork/resolver.go
++++ b/daemon/libnetwork/resolver.go
+@@ -34,6 +34,11 @@ type DNSBackend interface {
+ 	// true if the name exists in docker domain, even if there are no addresses of
+ 	// the required type. Such queries shouldn't be forwarded to external nameservers.
+ 	ResolveName(ctx context.Context, name string, ipType types.IPFamily) ([]net.IP, bool)
++	// ResolveILNP returns the IPv6 addresses to derive ILNP records from. The
++	// second return value is true if the name exists in docker domain. The
++	// addresses are empty if the first network that has the name does not
++	// publish ILNP records, or has no IPv6 address for it.
++	ResolveILNP(ctx context.Context, name string) ([]netip.Addr, bool)
+ 	// ResolveIP returns the service name for the passed in IP. IP is in reverse dotted
+ 	// notation; the format used for DNS PTR records
+ 	ResolveIP(ctx context.Context, name string) string
+@@ -269,6 +274,29 @@ func (r *Resolver) filterExtServers(extDNS []extDNSEntry) []extDNSEntry {
+ 	return result
+ }
+ 
++// replySizeLimit returns the size limit, in bytes, of a reply to query on w:
++// the one the client negotiated.
++func replySizeLimit(w dns.ResponseWriter, query *dns.Msg) int {
++	if w.LocalAddr().Network() == "tcp" {
++		return dns.MaxMsgSize
++	}
++	maxSize := dns.MinMsgSize
++	if optRR := query.IsEdns0(); optRR != nil {
++		if udpsize := int(optRR.UDPSize()); udpsize > maxSize {
++			maxSize = udpsize
++		}
++	}
++	return maxSize
++}
++
++// shuffle puts the records of a reply in a random order, so that clients
++// that use the first one spread their load.
++func shuffle[E any](s []E) {
++	rand.Shuffle(len(s), func(i, j int) { // #nosec G404 -- use of math/rand/v2 is fine for this purpose.
++		s[i], s[j] = s[j], s[i]
++	})
++}
++
+ func createRespMsg(query *dns.Msg) *dns.Msg {
+ 	resp := &dns.Msg{}
+ 	resp.SetReply(query)
+@@ -304,9 +332,7 @@ func (r *Resolver) handleIPQuery(ctx context.Context, query *dns.Msg, ipType typ
+ 	r.log(ctx).Debugf("[resolver] lookup for %s: IP %v", name, addr)
+ 
+ 	resp := createRespMsg(query)
+-	rand.Shuffle(len(addr), func(i, j int) { // #nosec G404 -- use of math/rand/v2 is fine for this purpose.
+-		addr[i], addr[j] = addr[j], addr[i]
+-	})
++	shuffle(addr)
+ 	if ipType == types.IPv4 {
+ 		for _, ip := range addr {
+ 			resp.Answer = append(resp.Answer, &dns.A{
+@@ -410,6 +436,8 @@ func (r *Resolver) serveDNS(w dns.ResponseWriter, query *dns.Msg) {
+ 		resp, err = r.handlePTRQuery(ctx, query)
+ 	case dns.TypeSRV:
+ 		resp, err = r.handleSRVQuery(ctx, query)
++	case dns.TypeNID, dns.TypeL64, dns.TypeL32, dns.TypeLP:
++		resp, err = r.handleILNPQuery(ctx, query, replySizeLimit(w, query))
+ 	default:
+ 		r.log(ctx).Debugf("[resolver] query type %s is not supported by the embedded DNS and will be forwarded to external DNS", dns.TypeToString[queryType])
+ 	}
+@@ -441,17 +469,7 @@ func (r *Resolver) serveDNS(w dns.ResponseWriter, query *dns.Msg) {
+ 		// We are the authoritative DNS server for this request so it's
+ 		// on us to truncate the response message to the size limit
+ 		// negotiated by the client.
+-		maxSize := dns.MinMsgSize
+-		if w.LocalAddr().Network() == "tcp" {
+-			maxSize = dns.MaxMsgSize
+-		} else {
+-			if optRR := query.IsEdns0(); optRR != nil {
+-				if udpsize := int(optRR.UDPSize()); udpsize > maxSize {
+-					maxSize = udpsize
+-				}
+-			}
+-		}
+-		resp.Truncate(maxSize)
++		resp.Truncate(replySizeLimit(w, query))
+ 		span.AddEvent("found local record", trace.WithAttributes(
+ 			attribute.String("libnet.resolver.resp", resp.String()),
+ 		))
+diff --git a/daemon/libnetwork/resolver_ilnp.go b/daemon/libnetwork/resolver_ilnp.go
+new file mode 100644
+index 0000000000..2baef080d8
+--- /dev/null
++++ b/daemon/libnetwork/resolver_ilnp.go
+@@ -0,0 +1,135 @@
++package libnetwork
++
++import (
++	"context"
++	"encoding/binary"
++	"net/netip"
++
++	"github.com/miekg/dns"
++)
++
++// ilnpPreference is the preference of every NID and L64 record: the
++// embedded DNS server makes no claim about their order.
++const ilnpPreference = 10
++
++// ilnpValues is the Locator and the Node Identifier (RFC 6740) that an
++// IPv6 address carries: its high and its low 64 bits.
++type ilnpValues struct {
++	l64 uint64
++	nid uint64
++}
++
++// ilnpFromAddr splits addr into its Locator and Node Identifier. It
++// reports false for an address that gives no ILNP records: one that is
++// not IPv6, is IPv4-mapped or link-local, or has a zero Node Identifier.
++// A zone is ignored.
++func ilnpFromAddr(addr netip.Addr) (ilnpValues, bool) {
++	if !addr.Is6() || addr.Is4In6() || addr.IsLinkLocalUnicast() {
++		return ilnpValues{}, false
++	}
++	b := addr.As16()
++	v := ilnpValues{
++		l64: binary.BigEndian.Uint64(b[:8]),
++		nid: binary.BigEndian.Uint64(b[8:]),
++	}
++	if v.nid == 0 {
++		return ilnpValues{}, false
++	}
++	return v, true
++}
++
++// ilnpValueSets returns the distinct Node Identifiers and the distinct
++// Locators of addrs, each in the order first seen. Addresses that give no
++// ILNP records are skipped.
++func ilnpValueSets(addrs []netip.Addr) (nids, l64s []uint64) {
++	seenNID := make(map[uint64]struct{}, len(addrs))
++	seenL64 := make(map[uint64]struct{}, len(addrs))
++	for _, addr := range addrs {
++		v, ok := ilnpFromAddr(addr)
++		if !ok {
++			continue
++		}
++		if _, dup := seenNID[v.nid]; !dup {
++			seenNID[v.nid] = struct{}{}
++			nids = append(nids, v.nid)
++		}
++		if _, dup := seenL64[v.l64]; !dup {
++			seenL64[v.l64] = struct{}{}
++			l64s = append(l64s, v.l64)
++		}
++	}
++	return nids, l64s
++}
++
++// ilnpNIDRecords returns an NID record (RFC 6742, section 2.1) owned by
++// name for each of nids, in a random order.
++func ilnpNIDRecords(name string, nids []uint64) []dns.RR {
++	rrs := make([]dns.RR, 0, len(nids))
++	for _, nid := range nids {
++		rrs = append(rrs, &dns.NID{
++			Hdr:        dns.RR_Header{Name: name, Rrtype: dns.TypeNID, Class: dns.ClassINET, Ttl: respTTL},
++			Preference: ilnpPreference,
++			NodeID:     nid,
++		})
++	}
++	shuffle(rrs)
++	return rrs
++}
++
++// ilnpL64Records returns an L64 record (RFC 6742, section 2.3) owned by
++// name for each of l64s, in a random order.
++func ilnpL64Records(name string, l64s []uint64) []dns.RR {
++	rrs := make([]dns.RR, 0, len(l64s))
++	for _, l64 := range l64s {
++		rrs = append(rrs, &dns.L64{
++			Hdr:        dns.RR_Header{Name: name, Rrtype: dns.TypeL64, Class: dns.ClassINET, Ttl: respTTL},
++			Preference: ilnpPreference,
++			Locator64:  l64,
++		})
++	}
++	shuffle(rrs)
++	return rrs
++}
++
++// handleILNPQuery answers a query for one of the ILNP record types, NID,
++// L64, L32 and LP (RFC 6742). It returns a nil reply for a name that is
++// not in docker domain, and the query is then forwarded.
++//
++// An NID reply carries the name's L64 records in its additional section,
++// and an L64 reply its NID records (RFC 6742, sections 2.1.4 and 2.3.4),
++// so that one query gives a client all it needs. The additional records
++// are left out, all of them, if the reply would not fit in maxSize bytes
++// with them: they must not be the reason a reply is truncated.
++//
++// The reply is empty if the name's network does not publish ILNP records,
++// and for L32 and LP, which the embedded DNS server never has.
++func (r *Resolver) handleILNPQuery(ctx context.Context, query *dns.Msg, maxSize int) (*dns.Msg, error) {
++	name := query.Question[0].Name
++	addrs, ok := r.backend.ResolveILNP(ctx, name)
++	if !ok {
++		return nil, nil
++	}
++
++	r.log(ctx).Debugf("[resolver] ILNP lookup for %s: IP %v", name, addrs)
++
++	resp := createRespMsg(query)
++	nids, l64s := ilnpValueSets(addrs)
++	switch query.Question[0].Qtype {
++	case dns.TypeNID:
++		resp.Answer = ilnpNIDRecords(name, nids)
++		resp.Extra = ilnpL64Records(name, l64s)
++	case dns.TypeL64:
++		resp.Answer = ilnpL64Records(name, l64s)
++		resp.Extra = ilnpNIDRecords(name, nids)
++	}
++
++	if len(resp.Extra) > 0 {
++		// Truncate decides what fits: it may compress the reply first.
++		fitted := resp.Copy()
++		fitted.Truncate(maxSize)
++		if len(fitted.Extra) < len(resp.Extra) {
++			resp.Extra = nil
++		}
++	}
++	return resp, nil
++}
+diff --git a/daemon/libnetwork/resolver_ilnp_test.go b/daemon/libnetwork/resolver_ilnp_test.go
+new file mode 100644
+index 0000000000..39b0ac9bae
+--- /dev/null
++++ b/daemon/libnetwork/resolver_ilnp_test.go
+@@ -0,0 +1,729 @@
++package libnetwork
++
++import (
++	"context"
++	"encoding/binary"
++	"fmt"
++	"net"
++	"net/netip"
++	"slices"
++	"strings"
++	"sync/atomic"
++	"testing"
++
++	"github.com/google/go-cmp/cmp"
++	"github.com/miekg/dns"
++	"github.com/moby/moby/v2/daemon/libnetwork/types"
++	"gotest.tools/v3/assert"
++	is "gotest.tools/v3/assert/cmp"
++)
++
++// ilnpTestName is the addresses one network has for a name.
++type ilnpTestName struct {
++	ipv4 []netip.Addr
++	ipv6 []netip.Addr
++}
++
++// ilnpTestNet is one network the client is attached to. Names are keyed in
++// lower case with a trailing dot.
++type ilnpTestNet struct {
++	ilnp  bool // the network has the ILNP option
++	names map[string]ilnpTestName
++}
++
++// ilnpTestBackend is a DNSBackend with a fixed list of networks. As a
++// Sandbox does, it answers from the first network that has the name.
++type ilnpTestBackend struct {
++	noopDNSBackend
++	networks []ilnpTestNet
++	ndots    bool
++}
++
++func (b ilnpTestBackend) lookup(name string) (ilnpTestNet, ilnpTestName, bool) {
++	for _, nw := range b.networks {
++		if n, ok := nw.names[strings.ToLower(name)]; ok {
++			return nw, n, true
++		}
++	}
++	return ilnpTestNet{}, ilnpTestName{}, false
++}
++
++func (b ilnpTestBackend) ResolveName(_ context.Context, name string, ipType types.IPFamily) ([]net.IP, bool) {
++	_, n, ok := b.lookup(name)
++	if !ok {
++		return nil, false
++	}
++	addrs := n.ipv4
++	if ipType == types.IPv6 {
++		addrs = n.ipv6
++	}
++	ips := make([]net.IP, 0, len(addrs))
++	for _, a := range addrs {
++		ips = append(ips, a.AsSlice())
++	}
++	return ips, true
++}
++
++func (b ilnpTestBackend) ResolveILNP(_ context.Context, name string) ([]netip.Addr, bool) {
++	nw, n, ok := b.lookup(name)
++	if !ok {
++		return nil, false
++	}
++	if !nw.ilnp {
++		return nil, true
++	}
++	return slices.Clone(n.ipv6), true
++}
++
++func (b ilnpTestBackend) NdotsSet() bool { return b.ndots }
++
++// ilnpTestUpstream is what stands behind the resolver as its external DNS
++// server.
++type ilnpTestUpstream int
++
++const (
++	// ilnpTestUpstreamNXDOMAIN answers every query with NXDOMAIN. It is
++	// the default, so a row that expects no query to be forwarded fails
++	// twice over if one is.
++	ilnpTestUpstreamNXDOMAIN ilnpTestUpstream = iota
++	// ilnpTestUpstreamILNP answers every query with an NID record in the
++	// answer section and an L64 record in the additional section. Their
++	// TTL and preference differ from the ones the resolver uses.
++	ilnpTestUpstreamILNP
++	// ilnpTestUpstreamNone configures no external DNS server, and turns
++	// forwarding from the host's network namespace off.
++	ilnpTestUpstreamNone
++)
++
++// ilnpTestStartUpstream starts the external DNS server of a test, points
++// rsv at it, and returns the count of the queries the server receives.
++func ilnpTestStartUpstream(t *testing.T, rsv *Resolver, kind ilnpTestUpstream) *atomic.Int32 {
++	t.Helper()
++	received := new(atomic.Int32)
++	if kind == ilnpTestUpstreamNone {
++		return received
++	}
++
++	started := make(chan struct{})
++	srv := &dns.Server{
++		Net:  "udp",
++		Addr: "127.0.0.1:0",
++		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
++			received.Add(1)
++			msg := new(dns.Msg).SetRcode(q, dns.RcodeNameError)
++			if kind == ilnpTestUpstreamILNP {
++				name := q.Question[0].Name
++				msg = new(dns.Msg).SetReply(q)
++				msg.Answer = append(msg.Answer, &dns.NID{
++					Hdr:        dns.RR_Header{Name: name, Rrtype: dns.TypeNID, Class: dns.ClassINET, Ttl: 3600},
++					Preference: 20,
++					NodeID:     0x020000fffe000001,
++				})
++				msg.Extra = append(msg.Extra, &dns.L64{
++					Hdr:        dns.RR_Header{Name: name, Rrtype: dns.TypeL64, Class: dns.ClassINET, Ttl: 3600},
++					Preference: 20,
++					Locator64:  0x20010db8ffff0001,
++				})
++			}
++			if err := w.WriteMsg(msg); err != nil {
++				t.Log(err)
++			}
++		}),
++		NotifyStartedFunc: func() { close(started) },
++	}
++	done := make(chan error, 1)
++	go func() {
++		defer close(done)
++		done <- srv.ListenAndServe()
++	}()
++	select {
++	case err := <-done:
++		t.Fatal(err)
++	case <-started:
++	}
++	t.Cleanup(func() {
++		if err := srv.Shutdown(); err != nil {
++			t.Error(err)
++		}
++		<-done
++	})
++
++	addr := srv.PacketConn.LocalAddr().(*net.UDPAddr)
++	rsv.SetExtServers([]extDNSEntry{
++		{IPStr: addr.IP.String(), port: uint16(addr.Port), HostLoopback: true},
++	})
++	return received
++}
++
++// ilnpTestQuery is one query as a container would send it.
++type ilnpTestQuery struct {
++	name      string
++	qtype     uint16
++	transport string // "udp" or "tcp"
++	ednsSize  uint16 // 0 sends no OPT record
++}
++
++func (q ilnpTestQuery) msg() *dns.Msg {
++	m := new(dns.Msg).SetQuestion(q.name, q.qtype)
++	if q.ednsSize != 0 {
++		m.SetEdns0(q.ednsSize, false)
++	}
++	return m
++}
++
++// ilnpTestReply is the part of a reply the tests compare.
++type ilnpTestReply struct {
++	rcode string
++	// answer and additional are rendered by ilnpTestRecords, or by
++	// ilnpTestCounts in a row that sets counted.
++	answer     []string
++	additional []string
++	truncated  bool
++	// length is the size of the packed reply in bytes. It is compared
++	// only in a row that sets it.
++	length int
++	// forwarded is the number of queries the external DNS server
++	// received.
++	forwarded int
++}
++
++// ilnpTestValue renders the value of a record: the preference and the 64
++// bits of an NID or L64 record, the address of an A or AAAA record.
++func ilnpTestValue(rr dns.RR) string {
++	switch v := rr.(type) {
++	case *dns.NID:
++		return fmt.Sprintf("%d %016x", v.Preference, v.NodeID)
++	case *dns.L64:
++		return fmt.Sprintf("%d %016x", v.Preference, v.Locator64)
++	case *dns.A:
++		return v.A.String()
++	case *dns.AAAA:
++		return v.AAAA.String()
++	default:
++		return rr.String()
++	}
++}
++
++// ilnpTestRecords renders records as "name TYPE ttl value", sorted: the
++// resolver shuffles them. The OPT pseudo-record is left out, it is not
++// data about the name.
++func ilnpTestRecords(rrs []dns.RR) []string {
++	out := []string{}
++	for _, rr := range rrs {
++		h := rr.Header()
++		if h.Rrtype == dns.TypeOPT {
++			continue
++		}
++		out = append(out, fmt.Sprintf("%s %s %d %s", h.Name, dns.TypeToString[h.Rrtype], h.Ttl, ilnpTestValue(rr)))
++	}
++	slices.Sort(out)
++	return out
++}
++
++// ilnpTestCounts renders records as "count TYPE ttl preference", for a
++// reply too long to list, or one that holds a random part of the records.
++// It fails the test if a record is repeated, is not owned by name, or
++// carries a value that none of addrs has.
++func ilnpTestCounts(t *testing.T, rrs []dns.RR, name string, addrs []netip.Addr) []string {
++	t.Helper()
++	nids := map[uint64]bool{}
++	l64s := map[uint64]bool{}
++	for _, a := range addrs {
++		b := a.As16()
++		l64s[binary.BigEndian.Uint64(b[:8])] = true
++		nids[binary.BigEndian.Uint64(b[8:])] = true
++	}
++
++	seen := map[string]bool{}
++	counts := map[string]int{}
++	for _, rr := range rrs {
++		h := rr.Header()
++		var (
++			preference uint16
++			known      bool
++		)
++		switch v := rr.(type) {
++		case *dns.NID:
++			preference, known = v.Preference, nids[v.NodeID]
++		case *dns.L64:
++			preference, known = v.Preference, l64s[v.Locator64]
++		case *dns.OPT:
++			continue
++		}
++		record := fmt.Sprintf("%s %s %s", h.Name, dns.TypeToString[h.Rrtype], ilnpTestValue(rr))
++		assert.Check(t, known, "record %q is not from an address of the name", record)
++		assert.Check(t, !seen[record], "record %q is repeated", record)
++		assert.Check(t, is.Equal(h.Name, name), "record %q", record)
++		seen[record] = true
++		counts[fmt.Sprintf("%s %d %d", dns.TypeToString[h.Rrtype], h.Ttl, preference)]++
++	}
++
++	out := []string{}
++	for key, count := range counts {
++		out = append(out, fmt.Sprintf("%d %s", count, key))
++	}
++	slices.Sort(out)
++	return out
++}
++
++// ilnpTestAddrs returns n addresses with the Node Identifiers 1 to n. They
++// are on one /64, or each on its own /64 if spread is set.
++func ilnpTestAddrs(n int, spread bool) []netip.Addr {
++	addrs := make([]netip.Addr, 0, n)
++	for i := 1; i <= n; i++ {
++		subnet := 0x1000
++		if spread {
++			subnet += i
++		}
++		addrs = append(addrs, netip.MustParseAddr(fmt.Sprintf("2001:db8:1140:%x::%x", subnet, i)))
++	}
++	return addrs
++}
++
++func TestILNPReplies(t *testing.T) {
++	const (
++		serverNID = "server. NID 600 10 00144fffff20ee64"
++		serverL64 = "server. L64 600 10 20010db811401000"
++	)
++	server := ilnpTestName{
++		ipv4: []netip.Addr{netip.MustParseAddr("192.0.2.2")},
++		ipv6: []netip.Addr{netip.MustParseAddr("2001:db8:1140:1000:14:4fff:ff20:ee64")},
++	}
++
++	// The network with the ILNP option, and the names a client on it can
++	// ask for.
++	ilnpNet := ilnpTestNet{ilnp: true, names: map[string]ilnpTestName{
++		"server.":         server,
++		"server.ilnpnet.": server,
++		"db.":             server, // a network alias of server
++		"v4only.":         {ipv4: []netip.Addr{netip.MustParseAddr("192.0.2.3")}},
++		// An alias that three containers on one /64 share.
++		"trio.": {ipv6: ilnpTestAddrs(3, false)},
++		// One usable address, one that is link-local, and one with a
++		// zero Node Identifier.
++		"mixed.": {ipv6: []netip.Addr{
++			netip.MustParseAddr("2001:db8:1140:1000::45"),
++			netip.MustParseAddr("fe80::45"),
++			netip.MustParseAddr("2001:db8:1140:2000::"),
++		}},
++		// 15 NID and 15 L64 records: 684 bytes with compressed names,
++		// over the 512 limit. The 15 answers alone are 444 bytes with
++		// the names written in full, so they go out uncompressed.
++		"wide15.": {ipv6: ilnpTestAddrs(15, true)},
++		// 30 NID records and one L64 record: 684 bytes of answers.
++		"many30.": {ipv6: ilnpTestAddrs(30, false)},
++		// 21 NID records and one L64 record. A compressed record is 22
++		// bytes, and the header and the question are 18 bytes and the
++		// name: 512 bytes for a name of 10 letters, 513 for one of 11.
++		"exactly512.":  {ipv6: ilnpTestAddrs(21, false)},
++		"onebyteover.": {ipv6: ilnpTestAddrs(21, false)},
++	}}
++	// A network without the option. It has server too, at another
++	// address.
++	plainNet := ilnpTestNet{ilnp: false, names: map[string]ilnpTestName{
++		"server.": {
++			ipv4: []netip.Addr{netip.MustParseAddr("198.51.100.2")},
++			ipv6: []netip.Addr{netip.MustParseAddr("2001:db8:1140:2000::5")},
++		},
++	}}
++
++	onILNP := ilnpTestBackend{networks: []ilnpTestNet{ilnpNet}}
++	onPlain := ilnpTestBackend{networks: []ilnpTestNet{plainNet}}
++
++	// A reply with no records that is not an error: the name exists and
++	// has no data of the type asked for.
++	empty := ilnpTestReply{rcode: "NOERROR", answer: []string{}, additional: []string{}}
++
++	tests := []struct {
++		description string
++		query       ilnpTestQuery
++		backend     ilnpTestBackend
++		upstream    ilnpTestUpstream
++		counted     bool // render the records with ilnpTestCounts
++		expected    ilnpTestReply
++	}{
++		// Positive.
++		{
++			description: "DDNS-020 NID query",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
++		},
++		{
++			description: "DDNS-021 L64 query",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeL64, transport: "udp"},
++			backend:     onILNP,
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverL64}, additional: []string{serverNID}},
++		},
++		{
++			description: "DDNS-022 NID query over TCP",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "tcp"},
++			backend:     onILNP,
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
++		},
++		{
++			description: "DDNS-023 NID query for <name>.<network>",
++			query:       ilnpTestQuery{name: "server.ilnpnet.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"server.ilnpnet. NID 600 10 00144fffff20ee64"},
++				additional: []string{"server.ilnpnet. L64 600 10 20010db811401000"},
++			},
++		},
++		{
++			description: "DDNS-024 NID query for a network alias",
++			query:       ilnpTestQuery{name: "db.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"db. NID 600 10 00144fffff20ee64"},
++				additional: []string{"db. L64 600 10 20010db811401000"},
++			},
++		},
++		{
++			description: "DDNS-025 NID query, name not Docker's, upstream answers NID with L64 additional",
++			query:       ilnpTestQuery{name: "outside.example.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			upstream:    ilnpTestUpstreamILNP,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"outside.example. NID 3600 20 020000fffe000001"},
++				additional: []string{"outside.example. L64 3600 20 20010db8ffff0001"},
++				forwarded:  1,
++			},
++		},
++
++		// Negative.
++		{
++			description: "DDNS-026 NID query, Docker name on a network without the option",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onPlain,
++			expected:    empty,
++		},
++		{
++			description: "DDNS-027 L32 query",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeL32, transport: "udp"},
++			backend:     onILNP,
++			expected:    empty,
++		},
++		{
++			description: "DDNS-028 LP query",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeLP, transport: "udp"},
++			backend:     onILNP,
++			expected:    empty,
++		},
++		{
++			description: "DDNS-029 NID query, the name has an IPv4 address only",
++			query:       ilnpTestQuery{name: "v4only.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			expected:    empty,
++		},
++		{
++			description: "DDNS-030 NID query, name not Docker's, upstream answers NXDOMAIN",
++			query:       ilnpTestQuery{name: "outside.example.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			upstream:    ilnpTestUpstreamNXDOMAIN,
++			expected:    ilnpTestReply{rcode: "NXDOMAIN", answer: []string{}, additional: []string{}, forwarded: 1},
++		},
++		{
++			description: "DDNS-031 AAAA query",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeAAAA, transport: "udp"},
++			backend:     onILNP,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"server. AAAA 600 2001:db8:1140:1000:14:4fff:ff20:ee64"},
++				additional: []string{},
++			},
++		},
++		{
++			description: "DDNS-032 A query",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeA, transport: "udp"},
++			backend:     onILNP,
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"server. A 600 192.0.2.2"}, additional: []string{}},
++		},
++
++		// Boundary.
++		{
++			description: "DDNS-033 NID query, the answers fit in 512 bytes and the additional records do not",
++			query:       ilnpTestQuery{name: "wide15.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			counted:     true,
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"15 NID 600 10"}, additional: []string{}, length: 444},
++		},
++		{
++			description: "DDNS-034 NID query, the answers alone exceed 512 bytes",
++			query:       ilnpTestQuery{name: "many30.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			counted:     true,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"22 NID 600 10"},
++				additional: []string{},
++				truncated:  true,
++				length:     508,
++			},
++		},
++		{
++			description: "DDNS-035 as DDNS-034 with an EDNS buffer of 1232",
++			query:       ilnpTestQuery{name: "many30.", qtype: dns.TypeNID, transport: "udp", ednsSize: 1232},
++			backend:     onILNP,
++			counted:     true,
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"30 NID 600 10"}, additional: []string{"1 L64 600 10"}},
++		},
++		{
++			description: "DDNS-036 as DDNS-034 over TCP",
++			query:       ilnpTestQuery{name: "many30.", qtype: dns.TypeNID, transport: "tcp"},
++			backend:     onILNP,
++			counted:     true,
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"30 NID 600 10"}, additional: []string{"1 L64 600 10"}},
++		},
++		{
++			description: "DDNS-037 a reply that is exactly 512 bytes",
++			query:       ilnpTestQuery{name: "exactly512.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			counted:     true,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"21 NID 600 10"},
++				additional: []string{"1 L64 600 10"},
++				length:     512,
++			},
++		},
++		{
++			description: "DDNS-037 a reply that would be one byte longer than 512 bytes",
++			query:       ilnpTestQuery{name: "onebyteover.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			counted:     true,
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"21 NID 600 10"}, additional: []string{}, length: 491},
++		},
++		{
++			// The limit of 512 bytes is also the least one: this row has the
++			// same boundary at a limit that a client chose.
++			description: "DDNS-037 a reply that is exactly an EDNS buffer of 513 bytes",
++			query:       ilnpTestQuery{name: "onebyteover.", qtype: dns.TypeNID, transport: "udp", ednsSize: 513},
++			backend:     onILNP,
++			counted:     true,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"21 NID 600 10"},
++				additional: []string{"1 L64 600 10"},
++				length:     513,
++			},
++		},
++
++		// Corner.
++		{
++			description: "DDNS-038 NID query, an alias shared by three containers on one /64",
++			query:       ilnpTestQuery{name: "trio.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			expected: ilnpTestReply{
++				rcode: "NOERROR",
++				answer: []string{
++					"trio. NID 600 10 0000000000000001",
++					"trio. NID 600 10 0000000000000002",
++					"trio. NID 600 10 0000000000000003",
++				},
++				additional: []string{"trio. L64 600 10 20010db811401000"},
++			},
++		},
++		{
++			description: "DDNS-039 L64 query for the same alias",
++			query:       ilnpTestQuery{name: "trio.", qtype: dns.TypeL64, transport: "udp"},
++			backend:     onILNP,
++			expected: ilnpTestReply{
++				rcode:  "NOERROR",
++				answer: []string{"trio. L64 600 10 20010db811401000"},
++				additional: []string{
++					"trio. NID 600 10 0000000000000001",
++					"trio. NID 600 10 0000000000000002",
++					"trio. NID 600 10 0000000000000003",
++				},
++			},
++		},
++		{
++			description: "DDNS-040 name on two of the client's networks, the first with the option",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     ilnpTestBackend{networks: []ilnpTestNet{ilnpNet, plainNet}},
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
++		},
++		{
++			description: "DDNS-041 as DDNS-040, the first network without the option",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     ilnpTestBackend{networks: []ilnpTestNet{plainNet, ilnpNet}},
++			expected:    empty,
++		},
++		{
++			description: "DDNS-042 NID query for a Docker name, no upstream configured and forwarding off",
++			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			upstream:    ilnpTestUpstreamNone,
++			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
++		},
++		{
++			description: "DDNS-043 NID query, the name in mixed case: the records of DDNS-020, owned by the name as asked",
++			query:       ilnpTestQuery{name: "SeRvEr.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"SeRvEr. NID 600 10 00144fffff20ee64"},
++				additional: []string{"SeRvEr. L64 600 10 20010db811401000"},
++			},
++		},
++		{
++			description: "DDNS-044 NID query for a single-label name not Docker's, ndots set",
++			query:       ilnpTestQuery{name: "printer.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     ilnpTestBackend{networks: []ilnpTestNet{ilnpNet}, ndots: true},
++			upstream:    ilnpTestUpstreamILNP,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"printer. NID 3600 20 020000fffe000001"},
++				additional: []string{"printer. L64 3600 20 20010db8ffff0001"},
++				forwarded:  1,
++			},
++		},
++		{
++			description: "DDNS-045 the backend returns a good address and two that fail derivation",
++			query:       ilnpTestQuery{name: "mixed.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			expected: ilnpTestReply{
++				rcode:      "NOERROR",
++				answer:     []string{"mixed. NID 600 10 0000000000000045"},
++				additional: []string{"mixed. L64 600 10 20010db811401000"},
++			},
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.description, func(t *testing.T) {
++			rsv := NewResolver("", tc.upstream != ilnpTestUpstreamNone, tc.backend)
++			rsv.logger = testLogger(t)
++			forwarded := ilnpTestStartUpstream(t, rsv, tc.upstream)
++
++			w := &tstwriter{network: tc.query.transport}
++			rsv.serveDNS(w, tc.query.msg())
++			resp := w.GetResponse()
++			checkNonNullResponse(t, resp)
++			t.Log("Response:\n" + resp.String())
++
++			actual := ilnpTestReply{
++				rcode:     dns.RcodeToString[resp.Rcode],
++				truncated: resp.Truncated,
++				forwarded: int(forwarded.Load()),
++			}
++			if tc.counted {
++				_, name, _ := tc.backend.lookup(tc.query.name)
++				actual.answer = ilnpTestCounts(t, resp.Answer, tc.query.name, name.ipv6)
++				actual.additional = ilnpTestCounts(t, resp.Extra, tc.query.name, name.ipv6)
++			} else {
++				actual.answer = ilnpTestRecords(resp.Answer)
++				actual.additional = ilnpTestRecords(resp.Extra)
++			}
++			if tc.expected.length != 0 {
++				packed, err := resp.Pack()
++				assert.NilError(t, err)
++				actual.length = len(packed)
++			}
++			assert.DeepEqual(t, actual, tc.expected, cmpILNPTestReply)
++		})
++	}
++}
++
++// cmpILNPTestReply lets assert.DeepEqual compare the unexported fields.
++var cmpILNPTestReply = cmp.AllowUnexported(ilnpTestReply{})
++
++// ilnpTestDerived is what one address gives. The values are written as
++// DNS presents them, in four groups of four hex digits. Both are empty
++// when the address gives no record.
++type ilnpTestDerived struct {
++	l64 string
++	nid string
++}
++
++// ilnpTestHex renders a 64-bit value in the presentation format of the
++// NID and L64 records (RFC 6742, sections 2.1.2 and 2.3.2).
++func ilnpTestHex(v uint64) string {
++	h := fmt.Sprintf("%016x", v)
++	return h[0:4] + ":" + h[4:8] + ":" + h[8:12] + ":" + h[12:16]
++}
++
++func TestILNPRecords(t *testing.T) {
++	noRecord := ilnpTestDerived{}
++
++	tests := []struct {
++		description string
++		addr        netip.Addr
++		expected    ilnpTestDerived
++	}{
++		{
++			description: "DDNS-001 a global unicast address",
++			addr:        netip.MustParseAddr("2001:db8:1140:1000:14:4fff:ff20:ee64"),
++			expected:    ilnpTestDerived{l64: "2001:0db8:1140:1000", nid: "0014:4fff:ff20:ee64"},
++		},
++		{
++			description: "DDNS-002 a ULA address from Docker's default pool",
++			addr:        netip.MustParseAddr("fdb0:5fd0:5e1c:1::2"),
++			expected:    ilnpTestDerived{l64: "fdb0:5fd0:5e1c:0001", nid: "0000:0000:0000:0002"},
++		},
++		{
++			description: "DDNS-003 an IPv4 address",
++			addr:        netip.MustParseAddr("192.0.2.1"),
++			expected:    noRecord,
++		},
++		{
++			description: "DDNS-004 an IPv4-mapped IPv6 address",
++			addr:        netip.MustParseAddr("::ffff:192.0.2.1"),
++			expected:    noRecord,
++		},
++		{
++			description: "DDNS-005 the zero netip.Addr",
++			addr:        netip.Addr{},
++			expected:    noRecord,
++		},
++		{
++			description: "DDNS-006 low 64 bits all ones",
++			addr:        netip.MustParseAddr("2001:db8:1140:1000:ffff:ffff:ffff:ffff"),
++			expected:    ilnpTestDerived{l64: "2001:0db8:1140:1000", nid: "ffff:ffff:ffff:ffff"},
++		},
++		{
++			description: "DDNS-007 low 64 bits one, the smallest Node Identifier",
++			addr:        netip.MustParseAddr("2001:db8:1140:1000::1"),
++			expected:    ilnpTestDerived{l64: "2001:0db8:1140:1000", nid: "0000:0000:0000:0001"},
++		},
++		{
++			description: "DDNS-008 low 64 bits zero, the subnet-router anycast address",
++			addr:        netip.MustParseAddr("2001:db8:1140:1000::"),
++			expected:    noRecord,
++		},
++		{
++			description: "DDNS-009 a link-local address",
++			addr:        netip.MustParseAddr("fe80::14:4fff:ff20:ee64"),
++			expected:    noRecord,
++		},
++		{
++			description: "DDNS-010 an address with a zone",
++			addr:        netip.MustParseAddr("2001:db8:1140:1000:14:4fff:ff20:ee64%eth0"),
++			expected:    ilnpTestDerived{l64: "2001:0db8:1140:1000", nid: "0014:4fff:ff20:ee64"},
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.description, func(t *testing.T) {
++			var actual ilnpTestDerived
++			if v, ok := ilnpFromAddr(tc.addr); ok {
++				actual = ilnpTestDerived{l64: ilnpTestHex(v.l64), nid: ilnpTestHex(v.nid)}
++			}
++			assert.DeepEqual(t, actual, tc.expected, cmp.AllowUnexported(ilnpTestDerived{}))
++
++			// The same address twice gives each value once, or none.
++			nids, l64s := ilnpValueSets([]netip.Addr{tc.addr, tc.addr})
++			var set ilnpTestDerived
++			if len(nids) == 1 && len(l64s) == 1 {
++				set = ilnpTestDerived{l64: ilnpTestHex(l64s[0]), nid: ilnpTestHex(nids[0])}
++			} else {
++				assert.Check(t, len(nids) == 0 && len(l64s) == 0, "value sets: %d NIDs and %d L64s", len(nids), len(l64s))
++			}
++			assert.DeepEqual(t, set, tc.expected, cmp.AllowUnexported(ilnpTestDerived{}))
++		})
++	}
++}
+diff --git a/daemon/libnetwork/resolver_test.go b/daemon/libnetwork/resolver_test.go
+index ecf92063c5..5799142379 100644
+--- a/daemon/libnetwork/resolver_test.go
++++ b/daemon/libnetwork/resolver_test.go
+@@ -5,6 +5,7 @@
+ 	"encoding/hex"
+ 	"errors"
+ 	"net"
++	"net/netip"
+ 	"sync/atomic"
+ 	"testing"
+ 
+@@ -221,6 +222,10 @@ func (noopDNSBackend) ResolveName(_ context.Context, name string, ipType types.I
+ 	return nil, false
+ }
+ 
++func (noopDNSBackend) ResolveILNP(_ context.Context, name string) ([]netip.Addr, bool) {
++	return nil, false
++}
++
+ func (noopDNSBackend) ExecFunc(f func()) error { f(); return nil }
+ 
+ func (noopDNSBackend) NdotsSet() bool { return false }
+diff --git a/daemon/libnetwork/sandbox.go b/daemon/libnetwork/sandbox.go
+index 986a0ecdf4..313b601915 100644
+--- a/daemon/libnetwork/sandbox.go
++++ b/daemon/libnetwork/sandbox.go
+@@ -442,6 +442,33 @@ func (sb *Sandbox) ResolveService(ctx context.Context, name string) ([]*net.SRV,
+ }
+ 
+ func (sb *Sandbox) ResolveName(ctx context.Context, name string, ipType types.IPFamily) ([]net.IP, bool) {
++	ips, _, ok := sb.lookupName(ctx, name, ipType)
++	return ips, ok
++}
++
++// ResolveILNP returns the IPv6 addresses of name on the first network that
++// has the name, if that network publishes ILNP records. The search is the
++// one ResolveName makes, so both give answers from the same network.
++func (sb *Sandbox) ResolveILNP(ctx context.Context, name string) ([]netip.Addr, bool) {
++	ips, nw, ok := sb.lookupName(ctx, name, types.IPv6)
++	if !ok {
++		return nil, false
++	}
++	if !nw.ilnpEnabled() {
++		return nil, true
++	}
++	addrs := make([]netip.Addr, 0, len(ips))
++	for _, ip := range ips {
++		if addr, ok := netip.AddrFromSlice(ip); ok {
++			addrs = append(addrs, addr)
++		}
++	}
++	return addrs, true
++}
++
++// lookupName resolves name as ResolveName describes, and also returns the
++// network that had the name.
++func (sb *Sandbox) lookupName(ctx context.Context, name string, ipType types.IPFamily) ([]net.IP, *Network, bool) {
+ 	// Embedded server owns the docker network domain. Resolution should work
+ 	// for both container_name and container_name.network_name
+ 	// We allow '.' in service name and network name. For a name a.b.c.d the
+@@ -487,18 +514,18 @@ func (sb *Sandbox) ResolveName(ctx context.Context, name string, ipType types.IP
+ 
+ 	for i := 0; i < len(reqName); i++ {
+ 		// First check for local container alias
+-		if ip, ok := sb.resolveName(ctx, reqName[i], networkName[i], epList, true, ipType); ok {
+-			return ip, true
++		if ip, nw, ok := sb.resolveName(ctx, reqName[i], networkName[i], epList, true, ipType); ok {
++			return ip, nw, true
+ 		}
+ 		// Resolve the actual container name
+-		if ip, ok := sb.resolveName(ctx, reqName[i], networkName[i], epList, false, ipType); ok {
+-			return ip, true
++		if ip, nw, ok := sb.resolveName(ctx, reqName[i], networkName[i], epList, false, ipType); ok {
++			return ip, nw, true
+ 		}
+ 	}
+-	return nil, false
++	return nil, nil, false
+ }
+ 
+-func (sb *Sandbox) resolveName(ctx context.Context, nameOrAlias string, networkName string, epList []*Endpoint, lookupAlias bool, ipType types.IPFamily) ([]net.IP, bool) {
++func (sb *Sandbox) resolveName(ctx context.Context, nameOrAlias string, networkName string, epList []*Endpoint, lookupAlias bool, ipType types.IPFamily) ([]net.IP, *Network, bool) {
+ 	ctx, span := otel.Tracer("").Start(ctx, "Sandbox.resolveName", trace.WithAttributes(
+ 		attribute.String("libnet.resolver.name-or-alias", nameOrAlias),
+ 		attribute.String("libnet.network.name", networkName),
+@@ -538,10 +565,10 @@ func (sb *Sandbox) resolveName(ctx context.Context, nameOrAlias string, networkN
+ 
+ 		ip, ok := nw.ResolveName(ctx, name, ipType)
+ 		if ok {
+-			return ip, true
++			return ip, nw, true
+ 		}
+ 	}
+-	return nil, false
++	return nil, nil, false
+ }
+ 
+ // hasExternalAccess returns true if any of sb's Endpoints appear to have external
+diff --git a/daemon/libnetwork/sandbox_ilnp_linux_test.go b/daemon/libnetwork/sandbox_ilnp_linux_test.go
+new file mode 100644
+index 0000000000..d0e7ed214b
+--- /dev/null
++++ b/daemon/libnetwork/sandbox_ilnp_linux_test.go
+@@ -0,0 +1,245 @@
++package libnetwork
++
++import (
++	"net"
++	"slices"
++	"strconv"
++	"testing"
++
++	"github.com/google/go-cmp/cmp"
++	"github.com/moby/moby/v2/daemon/libnetwork/ipams/defaultipam"
++	"github.com/moby/moby/v2/daemon/libnetwork/netlabel"
++	"github.com/moby/moby/v2/internal/testutil/libnetworkutils"
++	"github.com/moby/moby/v2/internal/testutil/netnsutils"
++	"gotest.tools/v3/assert"
++)
++
++// ilnpTestJoin is one network that the client's sandbox joins. The
++// sandbox searches its networks from the highest priority down.
++type ilnpTestJoin struct {
++	network  string
++	priority int
++}
++
++// ilnpTestResolved is the outcome of one Sandbox.ResolveILNP call.
++type ilnpTestResolved struct {
++	// exists is true if the name is in the docker domain.
++	exists bool
++	// addrs are the addresses to derive records from, sorted.
++	addrs []string
++}
++
++// TestILNPSandboxResolve runs the cases of the reply table that depend on
++// which network answers, against a real Sandbox: that rule lives in the
++// backend, and the reply table uses a fake one.
++func TestILNPSandboxResolve(t *testing.T) {
++	defer netnsutils.SetupTestOSContext(t)()
++	ctx := t.Context()
++
++	c, err := New(ctx, libnetworkutils.OptionTempNetnsDir(t))
++	assert.NilError(t, err)
++
++	// The networks, in the order they are created.
++	networkConfigs := []struct {
++		name string
++		ilnp bool
++		ipv4 string
++		ipv6 string // IPv6 is off if empty
++	}{
++		{name: "ilnpa", ilnp: true, ipv4: "10.240.1.0/24", ipv6: "2001:db8:1140:a::/64"},
++		{name: "ilnpb", ilnp: true, ipv4: "10.240.2.0/24", ipv6: "2001:db8:1140:b::/64"},
++		{name: "plain", ipv4: "10.240.3.0/24", ipv6: "2001:db8:1140:c::/64"},
++		{name: "v4only", ipv4: "10.240.4.0/24"},
++	}
++	networks := map[string]*Network{}
++	for _, nc := range networkConfigs {
++		driverOpts := map[string]string{}
++		if nc.ilnp {
++			driverOpts[netlabel.ILNP] = "true"
++		}
++		ipv6Conf := []*IpamConf{}
++		if nc.ipv6 != "" {
++			ipv6Conf = append(ipv6Conf, &IpamConf{PreferredPool: nc.ipv6})
++		}
++		nw, err := c.NewNetwork(ctx, "bridge", nc.name, "",
++			NetworkOptionDriverOpts(driverOpts),
++			NetworkOptionEnableIPv4(true),
++			NetworkOptionEnableIPv6(nc.ipv6 != ""),
++			NetworkOptionIpam(defaultipam.DriverName, "", []*IpamConf{{PreferredPool: nc.ipv4}}, ipv6Conf, nil),
++		)
++		assert.NilError(t, err)
++		assert.Equal(t, nw.ilnpEnabled(), nc.ilnp)
++		networks[nc.name] = nw
++	}
++
++	// The containers that the client looks up. Each is one endpoint in a
++	// sandbox of its own.
++	servers := []struct {
++		network string
++		names   []string // the endpoint's name, then its aliases
++		ipv6    string   // the network chooses the address if empty
++	}{
++		{network: "ilnpa", names: []string{"server", "web"}, ipv6: "2001:db8:1140:a::10"},
++		{network: "ilnpa", names: []string{"shared"}, ipv6: "2001:db8:1140:a::40"},
++		{network: "ilnpb", names: []string{"shared"}, ipv6: "2001:db8:1140:b::40"},
++		{network: "plain", names: []string{"shared"}, ipv6: "2001:db8:1140:c::40"},
++		{network: "plain", names: []string{"onplain"}, ipv6: "2001:db8:1140:c::26"},
++		{network: "v4only", names: []string{"onv4"}},
++		{network: "ilnpa", names: []string{"trio-1", "trio"}, ipv6: "2001:db8:1140:a::31"},
++		{network: "ilnpa", names: []string{"trio-2", "trio"}, ipv6: "2001:db8:1140:a::32"},
++		{network: "ilnpa", names: []string{"trio-3", "trio"}, ipv6: "2001:db8:1140:a::33"},
++	}
++	for i, srv := range servers {
++		opts := []EndpointOption{CreateOptionDNSNames(srv.names)}
++		if srv.ipv6 != "" {
++			opts = append(opts, CreateOptionIPAM(nil, net.ParseIP(srv.ipv6), nil))
++		}
++		ep, err := networks[srv.network].CreateEndpoint(ctx, srv.names[0], opts...)
++		assert.NilError(t, err)
++		sb, err := c.NewSandbox(ctx, "server-"+strconv.Itoa(i))
++		assert.NilError(t, err)
++		assert.NilError(t, ep.Join(ctx, sb))
++	}
++
++	onA := []ilnpTestJoin{{network: "ilnpa"}}
++	found := func(addrs ...string) ilnpTestResolved {
++		return ilnpTestResolved{exists: true, addrs: addrs}
++	}
++	// The name exists and its network publishes no ILNP record for it.
++	noRecords := ilnpTestResolved{exists: true, addrs: []string{}}
++	// The name is not in the docker domain: the resolver forwards it.
++	notFound := ilnpTestResolved{addrs: []string{}}
++
++	tests := []struct {
++		description string
++		joins       []ilnpTestJoin
++		name        string
++		expected    ilnpTestResolved
++	}{
++		// Positive.
++		{
++			description: "DDNS-020 name on a network with the option",
++			joins:       onA,
++			name:        "server.",
++			expected:    found("2001:db8:1140:a::10"),
++		},
++		{
++			description: "DDNS-023 <name>.<network>",
++			joins:       onA,
++			name:        "server.ilnpa.",
++			expected:    found("2001:db8:1140:a::10"),
++		},
++		{
++			description: "DDNS-023 <name>.<network>, the network is not the client's first",
++			joins:       []ilnpTestJoin{{network: "plain", priority: 2}, {network: "ilnpa", priority: 1}},
++			name:        "server.ilnpa.",
++			expected:    found("2001:db8:1140:a::10"),
++		},
++		{
++			description: "DDNS-024 network alias",
++			joins:       onA,
++			name:        "web.",
++			expected:    found("2001:db8:1140:a::10"),
++		},
++
++		// Negative.
++		{
++			description: "DDNS-026 name on a network without the option",
++			joins:       []ilnpTestJoin{{network: "plain"}},
++			name:        "onplain.",
++			expected:    noRecords,
++		},
++		{
++			description: "DDNS-026 <name>.<network>, the network without the option",
++			joins:       []ilnpTestJoin{{network: "ilnpa", priority: 2}, {network: "plain", priority: 1}},
++			name:        "onplain.plain.",
++			expected:    noRecords,
++		},
++		{
++			description: "DDNS-029 the name has an IPv4 address only",
++			joins:       []ilnpTestJoin{{network: "ilnpa", priority: 2}, {network: "v4only", priority: 1}},
++			name:        "onv4.",
++			expected:    noRecords,
++		},
++		{
++			description: "DDNS-030 name that no network of the client has",
++			joins:       onA,
++			name:        "nosuch.",
++			expected:    notFound,
++		},
++		{
++			description: "DDNS-030 name on a network that the client is not on",
++			joins:       []ilnpTestJoin{{network: "ilnpb"}},
++			name:        "server.",
++			expected:    notFound,
++		},
++		{
++			description: "DDNS-030 <name>.<network>, a network that the client is not on",
++			joins:       []ilnpTestJoin{{network: "ilnpb"}},
++			name:        "server.ilnpa.",
++			expected:    notFound,
++		},
++
++		// Corner.
++		{
++			description: "DDNS-038 an alias shared by three containers on one /64",
++			joins:       onA,
++			name:        "trio.",
++			expected:    found("2001:db8:1140:a::31", "2001:db8:1140:a::32", "2001:db8:1140:a::33"),
++		},
++		{
++			description: "DDNS-040 name on two of the client's networks, the first with the option",
++			joins:       []ilnpTestJoin{{network: "ilnpa", priority: 2}, {network: "plain", priority: 1}},
++			name:        "shared.",
++			expected:    found("2001:db8:1140:a::40"),
++		},
++		{
++			description: "DDNS-040 both networks with the option",
++			joins:       []ilnpTestJoin{{network: "ilnpa", priority: 2}, {network: "ilnpb", priority: 1}},
++			name:        "shared.",
++			expected:    found("2001:db8:1140:a::40"),
++		},
++		{
++			description: "DDNS-040 both networks with the option, the priorities swapped",
++			joins:       []ilnpTestJoin{{network: "ilnpa", priority: 1}, {network: "ilnpb", priority: 2}},
++			name:        "shared.",
++			expected:    found("2001:db8:1140:b::40"),
++		},
++		{
++			description: "DDNS-041 as DDNS-040, the first network without the option",
++			joins:       []ilnpTestJoin{{network: "plain", priority: 2}, {network: "ilnpa", priority: 1}},
++			name:        "shared.",
++			expected:    noRecords,
++		},
++		{
++			description: "DDNS-043 the name in mixed case",
++			joins:       onA,
++			name:        "SeRvEr.",
++			expected:    found("2001:db8:1140:a::10"),
++		},
++	}
++
++	for i, tc := range tests {
++		t.Run(tc.description, func(t *testing.T) {
++			sb, err := c.NewSandbox(ctx, "client-"+strconv.Itoa(i))
++			assert.NilError(t, err)
++			defer func() { assert.Check(t, sb.Delete(ctx)) }()
++
++			// The client's endpoints have no names: a name it looks up is
++			// never its own.
++			for _, join := range tc.joins {
++				ep, err := networks[join.network].CreateEndpoint(ctx, "client-"+strconv.Itoa(i))
++				assert.NilError(t, err)
++				assert.NilError(t, ep.Join(ctx, sb, JoinOptionPriority(join.priority)))
++			}
++
++			addrs, exists := sb.ResolveILNP(ctx, tc.name)
++			actual := ilnpTestResolved{exists: exists, addrs: []string{}}
++			for _, addr := range addrs {
++				actual.addrs = append(actual.addrs, addr.String())
++			}
++			slices.Sort(actual.addrs)
++			assert.DeepEqual(t, actual, tc.expected, cmp.AllowUnexported(ilnpTestResolved{}))
++		})
++	}
++}
+-- 
+2.56.1
+

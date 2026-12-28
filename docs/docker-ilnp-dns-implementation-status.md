@@ -1,15 +1,16 @@
 # Docker ILNP DNS implementation status
 
-**14 of 23 tasks complete · 5 of 9 phases complete · 60 of 67 cases verified**
+**16 of 23 tasks complete · 6 of 9 phases complete · 60 of 67 cases verified**
 
-M00 to M04 are complete. The six decisions are taken. The resolver
+M00 to M04 and M06 are complete. The six decisions are taken. The resolver
 answers NID and L64 queries for the names of a network that has the
 option, and gives an empty reply, never SERVFAIL, for the other names
 Docker owns. The 55 unit cases pass on a clean checkout, with the
 untouched tests of the baseline. The five integration cases pass
 with real containers on a daemon built from the branch, moby's
 specification has the new rows, and `make validate` passes. What is
-left in moby is the push, on the owner's word.
+left in moby is the push, on the owner's word. The series is also
+here as patch files, and Nix builds the patched daemon from them.
 
 The moby work is the local branch `libnet-ilnp-dns`: four signed-off
 commits on the pin, candidate C01. Each builds and passes its tests on
@@ -26,7 +27,7 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 14 of 23 |
+| Tasks complete | 16 of 23 |
 | Cases asserted / observed only | 65 / 2 |
 | Cases observed | 0 of 2 |
 | Cases implemented / passed / failed / inconclusive | 60 / 60 / 0 / 0 |
@@ -57,7 +58,7 @@ counted as planned and can never count as passed.
 | [M03 Backend and replies](docker-ilnp-dns-implementation-plan.md#m03-backend-and-replies) | [3/3](#m03-register) | 26/26 | Complete |
 | [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [2/2](#m04-register) | 5/5 | Complete |
 | [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [1/2](#m05-register) | — | In progress |
-| [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [1/3](#m06-register) | — | In progress |
+| [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [3/3](#m06-register) | — | Complete |
 | [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [0/3](#m07-register) | — | Not started |
 | [M08 End to end and acceptance](docker-ilnp-dns-implementation-plan.md#m08-end-to-end-and-acceptance) | [0/3](#m08-register) | 0/7 | Not started |
 
@@ -98,7 +99,7 @@ counted as planned and can never count as passed.
 | W04 | `457f86eb77`, a work commit on `libnet-ilnp-dns` | None | — | The same | W03 plus the backend, the handler and both tables. Superseded by W05, which adds a row to DDNS-037. Local only |
 | W05 | `156feb753d`, a work commit on `libnet-ilnp-dns`. Its parent `8db762c96e` has the code and the reply table | None | — | The same | W04 with a third row for DDNS-037. Local only |
 | W06 | `36088b5718`, a work commit on `libnet-ilnp-dns`. Its parent `d35745801f` has the specification rows | None | — | The same | W05 plus two specification files and the integration test. No daemon code differs from W05. Local only |
-| C01 | `a9ce03cfc6`, the tip of `libnet-ilnp-dns`: four commits, `b25e659c05`, `1d0e746829`, `11ff0fa091`, `a9ce03cfc6` | None | — | The same | The series as shaped for the fork pull request. The same tree as W06. Local only. The work commits W01 to W06 stay on the local branch `libnet-ilnp-dns-work` |
+| C01 | `a9ce03cfc6`, the tip of `libnet-ilnp-dns`: four commits, `b25e659c05`, `1d0e746829`, `11ff0fa091`, `a9ce03cfc6` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R039 | Increment 8 of pull request 46 | The same | The series as shaped for the fork pull request. The same tree as W06. Local only. The work commits W01 to W06 stay on the local branch `libnet-ilnp-dns-work` |
 
 ## Decisions
 
@@ -182,9 +183,15 @@ listed too. They are marked, and no verdict rests on one.
 | R031 | 2026-12-28 | W06 | `BIND_GIT=1 VALIDATE_ORIGIN_BRANCH=02a6a8329638 make DOCKER_IMAGE=docker-dev-ilnp validate` | Pass: golangci-lint finds 0 issues in each of 5 modules. The import, shell format and vendoring checks pass | [Integration](#integration-evidence) |
 | R032 | 2026-12-28 | W06, one mutation at a time | The R030 command after each of 4 changes to the daemon | 3 mutations fail at least one row. The 4th, "every network publishes", did not compile, and the script counted it as caught: the same fault as F004, in a new script | [Integration](#integration-evidence) |
 | R033 | 2026-12-28 | W06, one mutation | The R030 command after the 4th change, restated so that it compiles | The mutation fails 3 rows. The script now counts a mutation as caught only if a row fails | [Integration](#integration-evidence) |
+| R035 | 2026-12-28 | Working tree of increment 8 | `nix build path:.#checks.x86_64-linux.test-upstream-moby -L` | Fail: the check named the patch files by their path in the flake's source, which the sandbox does not have. The pin's source fetched with the hash expected. The check now copies each patch into the store | — |
+| R036 | 2026-12-28 | Working tree of increment 8, patches of C01 | The R035 command | Pass: four patches apply exactly, 38 rows pass | [Nix build](#nix-build-evidence) |
+| R037 | 2026-12-28 | Working tree of increment 8, patches of C01 | `nix build path:.#moby-patched --no-link --print-out-paths -L` | Pass. `dockerd --version` prints `29.10.1-ilnp-02a6a8329638` | [Nix build](#nix-build-evidence) |
+| R038 | 2026-12-28 | Tree of increment 8, before this record was updated | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux. Repeated on the tree as committed, R042 | [Nix build](#nix-build-evidence) |
+| R039 | 2026-12-28 | C01 | `git format-patch 02a6a8329638..libnet-ilnp-dns` into an empty directory, then `diff -r` with `upstream/patches/moby` | No difference in the four files | [Nix build](#nix-build-evidence) |
 | R034 | 2026-12-28 | C01, each of its four commits in turn | For each commit that changes code: `go vet` for Linux and Windows, `gofmt -l`, `make dynbinary`, and the R023 command. At the tip: the R022, R030 and R031 commands | Every step passes. First commit: 210 tests. Tip: 15 integration tests, `validate` clean. Two of the three unit suites came from Go's test cache: see R040, R041 | [Series](#series-evidence) |
 | R040 | 2026-12-28 | `1d0e746829`, the second commit of C01 | The R023 command with `TESTFLAGS='-count=1'` | Pass: 267 tests, 0 failures, none skipped | [Series](#series-evidence) |
 | R041 | 2026-12-28 | C01 | The R023 command with `TESTFLAGS='-count=1'` | Pass: 267 tests, 0 failures, none skipped. DDNS-001 to 010, 020 to 045 and 060 to 078 | [Series](#series-evidence) |
+| R042 | 2026-12-28 | Tree of increment 8 as committed | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Nix build](#nix-build-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -656,6 +663,54 @@ a9ce03cfc6: DONE 267 tests in 49.668s
   R033, are not repeated: they ask whether the tests can fail, and the
   tests and the code are the same bytes as when they ran.
 
+### Nix build evidence
+
+R037, the patched daemon, built in the Nix sandbox from the pin and the
+four patch files:
+
+```text
+$ nix build path:.#moby-patched --no-link --print-out-paths -L
+moby-ilnp> applying patch 0001-libnetwork-add-the-com.docker.network.ilnp-network-o.patch
+moby-ilnp> applying patch 0002-libnetwork-answer-NID-and-L64-queries-in-the-embedde.patch
+moby-ilnp> applying patch 0003-libnetwork-specify-ILNP-records-in-the-embedded-DNS.patch
+moby-ilnp> applying patch 0004-integration-networking-test-ILNP-records-in-the-embe.patch
+/nix/store/x83bmjly0jjlw7lq5ya26k0v5za71xzh-moby-ilnp-29.10.1-ilnp-02a6a8329638
+$ result/bin/dockerd --version
+Docker version 29.10.1-ilnp-02a6a8329638, build 02a6a8329638
+```
+
+The binary holds the option's name and its error texts. The source is
+fetched with `fetchgit` at the pin's `rev`: the hash of the build spike,
+which used the GitHub tarball, is the same tree.
+
+R036, `checks.test-upstream-moby`. It applies each patch with
+`patch -p1 --fuzz=0` and fails on the word `offset` or `fuzz` in the
+output, then runs gofmt, vet and the two tables that need no root:
+
+```text
+=== 0001-libnetwork-add-the-com.docker.network.ilnp-network-o.patch
+=== 0002-libnetwork-answer-NID-and-L64-queries-in-the-embedde.patch
+=== 0003-libnetwork-specify-ILNP-records-in-the-embedded-DNS.patch
+=== 0004-integration-networking-test-ILNP-records-in-the-embe.patch
+--- PASS: TestILNPReplies (0.03s)
+--- PASS: TestILNPRecords (0.00s)
+ok  	github.com/moby/moby/v2/daemon/libnetwork	0.054s
+rows passed: 38, failed: 0
+```
+
+R039 compares the patch files with a fresh
+`git format-patch 02a6a8329638..libnet-ilnp-dns` at C01: `diff -r`
+finds no difference in the four files.
+
+R042 is `nix flake check path:. -L` on the tree of this increment, on
+x86_64-linux: `all checks passed!`. It builds the new check with the
+others.
+
+Not checked in the sandbox: the tests that need a network namespace or
+a daemon. Those are R041 and R034, in moby's development container.
+`moby-patched` and the check are Linux outputs. They were built on
+x86_64 only.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -669,6 +724,7 @@ a9ce03cfc6: DONE 267 tests in 49.668s
 | 2026-12-28 | M03-T01, M03-T02, M03-T03 | `ResolveILNP` on the backends, `handleILNPQuery`, the reply table and the sandbox table. The three tasks are two work commits: the interface, the handler and the reply table do not build apart | R023, R024, R025, R026, F004 |
 | 2026-12-28 | M04-T01, M04-T02 | Rows in `container-dns.md` and `network-common.md`. `TestILNPDNS` with containers, and `TestILNPNetworkCreate` through the API | R030, R031, R032, R033, F005 |
 | 2026-12-28 | M05-T01 | The series shaped into four signed-off commits. Each checked on its own. Every moby case run again on the tip, C01 | R034, R040, R041 |
+| 2026-12-28 | M06-T02, M06-T03 | Pin `moby` in `upstream/pins.json`, the four patch files, `nix/upstream/moby.nix`, package `moby-patched`, check `test-upstream-moby`, and the Docker section of `upstream/README.md` | R036, R037, R038, R039 |
 
 ## Registers
 
@@ -821,8 +877,8 @@ what the specification's rows about `POST /networks/create` rest on.
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
 | M06-T01 | Find the build | Complete | — | R005 | The nixpkgs `docker_29.moby` recipe with the source replaced. The plain `buildGoModule` fallback is not needed |
-| M06-T02 | Pin and copy | Not started | — | — | — |
-| M06-T03 | Add `checks.test-upstream-moby` | Not started | — | — | — |
+| M06-T02 | Pin and copy | Complete | Increment 8 of pull request 46 | R037, R039 | The source is fetched with `fetchgit`. The version names the pin |
+| M06-T03 | Add `checks.test-upstream-moby` | Complete | Increment 8 of pull request 46 | R036, R038 | No fuzz and no offset. The byte comparison with `git format-patch` is a run, R039: the sandbox has no clone of the fork |
 
 ### M07 register
 

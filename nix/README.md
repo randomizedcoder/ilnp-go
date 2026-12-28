@@ -154,11 +154,12 @@ system is absent there, so `nix flake check path:.` passes on each.
 |---|:-:|:-:|:-:|
 | Dev shell, `ilnp-lookup`, `ilnp-trace`, `fuzz-all`, `dns-test-server`, `upstream-checkout` | ✓ | ✓ | ✓ |
 | `x-net-patched`, `go-patched`, `vendoredSource` | ✓ | ✓ | ✓ |
-| Every [check](#checks) except `test-pdns-ilnp` and the emulated tests | ✓ | ✓ | ✓ |
+| Every [check](#checks) except `test-pdns-ilnp`, `test-upstream-moby` and the emulated tests | ✓ | ✓ | ✓ |
 | [Cross targets](#cross-targets): `ilnp-go-<target>`, `cross-vet-<target>` | ✓ | ✓ | ✓ |
 | Emulated tests `test-go-unit-<target>` | ✓ | ✓ | — |
 | `ilnp-probe` | ✓ | ✓ | — |
 | `pdns-patched`, `pdns-test-server`, `test-pdns-ilnp` | ✓ | ✓ | — |
+| `moby-patched`, `test-upstream-moby` | ✓ | not tried | — |
 | `handover-baselines` | ✓ | ✓ | — |
 | [ILNP VM](#ilnp-vm): `ilnp-vm`, `ilnp-vm-check` | ✓ | built, not booted | ✓ |
 | `ilnp-vm-kernel` | ✓ | ✓ | — |
@@ -352,6 +353,7 @@ on that architecture.
 | `nix build path:.#x-net-patched` | x/net source with the patch series applied |
 | `nix build path:.#ilnp-go-<target>` | Binaries for another OS or architecture; see [cross targets](#cross-targets) |
 | `nix build path:.#go-patched` | Go toolchain with `upstream/patches/go` applied (`./result/bin/go`) |
+| `nix build path:.#moby-patched` | Docker daemon with `upstream/patches/moby` applied (`./result/bin/dockerd`), see [Docker](../upstream/README.md#docker) |
 | `nixfmt $(git ls-files '*.nix')` | Format, from the dev shell. `nix fmt` reads the flake as `.`, which fails on this repository's SHA-256 objects |
 
 ### Checks
@@ -371,6 +373,7 @@ on that architecture.
 | `test-pdns-ilnp` | Patched and stock PowerDNS on sandbox loopback; the `resolver` integration tests check the additional section of each reply against RFC 6742 |
 | `test-upstream-x-net` | x/net at its pin with `upstream/patches/x-net` applied: gofmt, vet, `dns/dnsmessage` tests, 5s of each fuzz target |
 | `test-upstream-go` | Patched Go toolchain: gofmt and vet of the changes, the ILNP `net` tests, `go test -short net go/build`, `-race` on the DNS tests |
+| `test-upstream-moby` | moby at its pin: `upstream/patches/moby` applies with no fuzz and no offset, then gofmt, vet, and the two test tables that need no root |
 | `test-go-xnet-patched` | This module's vet and tests with the patched `dns/dnsmessage` swapped into `vendor/`: the resolver works whether ILNP bodies arrive typed or raw |
 
 ## Bumping the vendor hash

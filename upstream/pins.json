@@ -41,5 +41,11 @@
     "version": "2.24",
     "url": "https://ftp.gnu.org/gnu/glibc/glibc-2.24.tar.xz",
     "hash": "sha256-mdSj6O/RRNcUiOR49iWHV4wPTh+gtO7UfuPUl16+tdM="
+  },
+  "moby": {
+    "url": "https://github.com/randomizedcoder/moby",
+    "rev": "02a6a8329638181e54b7e3d9afbcd70a99bba381",
+    "branch": "libnet-ilnp-dns",
+    "hash": "sha256-FKWEe0MdorWZwfFxUZ9XelEMjtAa/kf1+PBfBPi6sj8="
   }
 }

@@ -131,19 +131,51 @@ networks:
   bridge, macvlan and ipvlan alike. It follows
   `com.docker.network.advertise_addr_nmsgs`: a constant in
   `netlabel/labels.go:50`, read from `n.DriverOptions()`
-  (`network_unix.go:31-45`), validated from `validateConfiguration`
-  (`network.go:394-405`).
+  (`network_unix.go:31-45`).
 - Driver options are a free-form map, so there is no Engine API or CLI
   change. `docker network inspect` shows the option.
 - Creating the network fails, with an error that names the option, when:
 
-  | Condition | Why |
-  |---|---|
-  | The value is not a Go bool | As for `enable_ipv6` (`daemon/network.go:324-328`) |
-  | IPv6 is off | There is no address to derive records from |
-  | Any IPv6 subnet is not a /64 | The kernel only uses /64 addresses (`upstream/patches/linux/0006.patch:300`), and L64 is 64 bits. Docker accepts any length today (`drivers/bridge/bridge_linux.go:267-279`) |
-  | The network is Swarm-scoped | Out of scope |
-  | The daemon runs on Windows | No ILNP kernel |
+  | Condition | Why | Stage |
+  |---|---|---|
+  | The value is not a Go bool | As for `enable_ipv6` (`daemon/network.go:324-328`) | 1 |
+  | The daemon runs on Windows | No ILNP kernel | 1 |
+  | IPv6 is off | There is no address to derive records from | 2 |
+  | The network is not local-scope: the driver's data scope is global, or the scope asked for is Swarm | Out of scope | 2 |
+  | An IPv6 subnet in the request is not a /64 | The kernel only uses /64 addresses (`upstream/patches/linux/0006.patch:300`), and L64 is 64 bits. Docker accepts any length today (`drivers/bridge/bridge_linux.go:267-279`) | 2 |
+  | An IPv6 pool that IPAM allocated is not a /64 | The same. A network created with no subnet gets its prefix from the default address pools, and the operator can set those to any size | 3 |
+
+- No single point of `Controller.NewNetwork` has all these facts, so the
+  checks run at three:
+
+  | Stage | Where | What is known there |
+  |---|---|---|
+  | 1 | In `validateConfiguration` (`controller.go:562`, `network.go:394-405`), beside `validateAdvertiseAddrConfig` | The request's own options, nothing else |
+  | 2 | After the `--config-from` settings are applied (`controller.go:597-605`), before the Swarm redirect (`:608-618`) | The effective settings and the driver's data scope (`:583`). Nothing is allocated yet |
+  | 3 | After `ipamAllocate` and the `defer` that releases its pools (`:636-643`), before `addNetwork` (`:669`) | The pools IPAM allocated, in `n.ipamV6Info` |
+
+  - Stage 1 alone is not enough. It runs before IPAM picks a subnet
+    (`:562` against `:636`), so it cannot see the prefix of a network
+    created with no subnet.
+  - Stage 2 is after `--config-from` because such a network gets its
+    options, IPv6 setting and subnets from the config-only network
+    (`network.go:449-492`). It may carry no driver options of its own
+    (`network.go:408-444`), so stage 1 has nothing to check on it.
+  - Stage 2 is before the Swarm redirect because Swarm validates a
+    network with this same call and stops at the redirect
+    (`daemon/server/router/network/network_routes.go:264-273`). A later
+    check would never run for it.
+  - A failure at stage 3 returns an error after the `defer` is in place,
+    so the existing rollback releases the IPv4 and IPv6 pools
+    (`controller.go:639-643`). The driver network does not exist yet and
+    nothing is stored, so there is nothing else to undo.
+  - Stages 2 and 3 use one function for the prefix rule.
+  - A config-only network is checked at stage 1 only: it goes straight
+    to the store (`controller.go:577-581`). The other conditions are
+    checked when a network is created from it.
+  - A daemon restart does not run the checks. An existing network
+    reserves the pool it already had (`controller.go:765-780`,
+    `network.go:1534-1538`), so a restart never drops a network.
 
 - The daemon does not probe the kernel for ILNP. The option numbers are
   private to the experiment, and DNS records do no harm on their own.
@@ -282,7 +314,7 @@ tests := []struct {
 |---|---|---|
 | Unit: derivation | New test beside the function in `daemon/libnetwork/` | `make test-unit TESTDIRS=./daemon/libnetwork`, and the Nix check |
 | Unit: replies | `resolver_test.go`, with `tstwriter` (`:35`), a fake backend and a counting upstream as in `TestProxyNXDOMAIN` (`:270`) | Same |
-| Unit: option validation | Beside `validateConfiguration` | Same |
+| Unit: option validation | Through `Controller.NewNetwork` on a test controller, as `newController` builds one (`libnetwork_linux_test.go:46-58`), so all three [stages](#d1-the-network-option) run. Rows on default pools give the controller its own `OptionDefaultAddressPoolConfig` | Same |
 | Integration | `integration/networking/`, a real daemon and containers | `make test-integration TEST_FILTER=…` |
 | End to end | Nix guest on the ILNP kernel | `nix run path:.#…`, see [below](#end-to-end-check) |
 
@@ -345,28 +377,34 @@ over UDP with no EDNS, and the name has one address on one ILNP network.
 
 ### Option validation
 
-Network create.
+Network create. A failing row names the [stage](#d1-the-network-option) that
+must reject it, and the test checks the error names the option.
 
 | ID | Class | Description and input | Expected outcome |
 |---|---|---|---|
 | DDNS-060 | Positive | Option `true`, IPv6 on, one /64 subnet | Created, records published |
 | DDNS-061 | Positive | Option `1` | As DDNS-060 |
-| DDNS-062 | Negative | Option `true`, IPv6 off | Create fails, the error names the option |
-| DDNS-063 | Negative | Option `yes`, not a Go bool | Create fails |
-| DDNS-064 | Negative | Option `true`, Swarm-scoped network | Create fails |
+| DDNS-062 | Negative | Option `true`, IPv6 off | Create fails at stage 2 |
+| DDNS-063 | Negative | Option `yes`, not a Go bool | Create fails at stage 1 |
+| DDNS-064 | Negative | Option `true`, bridge driver, scope Swarm | Create fails at stage 2, before the Swarm redirect and the "swarm is not active" error |
 | DDNS-065 | Boundary | IPv6 subnet /64 | Created |
-| DDNS-066 | Boundary | IPv6 subnet /63 | Create fails |
-| DDNS-067 | Boundary | IPv6 subnet /65 | Create fails |
-| DDNS-068 | Boundary | Two IPv6 subnets, a /64 and an /80 | Create fails |
+| DDNS-066 | Boundary | IPv6 subnet /63 | Create fails at stage 2 |
+| DDNS-067 | Boundary | IPv6 subnet /65 | Create fails at stage 2 |
+| DDNS-068 | Boundary | Two IPv6 subnets, a /64 and an /80 | Create fails at stage 2 |
 | DDNS-069 | Corner | Option `false`, a /80 subnet | Created, no records |
 | DDNS-070 | Corner | Option absent | Created, no records, replies as DDNS-026 |
 | DDNS-071 | Corner | Option `true`, IPv4 off | Created, records published |
-| DDNS-072 | Corner | Option `true`, no subnet given, default pool of /64s (`daemon/daemon.go:1825-1834`) | Created, records published |
-| DDNS-073 | Corner | Option `true`, no subnet given, a configured default pool of /80s | Create fails |
+| DDNS-072 | Corner | Option `true`, no subnet given, default pool of /64s (`daemon/daemon.go:1825-1834`) | Created: stage 3 passes. Records published |
+| DDNS-073 | Corner | Option `true`, no subnet given, the only default IPv6 pool is one /80 | Stages 1 and 2 pass. Create fails at stage 3 |
+| DDNS-074 | Corner | After DDNS-073 fails, a create on the same controller without the option | Created with that /80. The failed create released its IPv4 and IPv6 pools |
+| DDNS-075 | Positive | A `--config-from` network. Its config-only network has option `true`, IPv6 on and a /64 | Both created, records published |
+| DDNS-076 | Negative | A config-only network with option `yes` | Create of the config-only network fails at stage 1 |
+| DDNS-077 | Negative | A `--config-from` network. Its config-only network has option `true` and an /80 | The config-only network is created. The network made from it fails at stage 2 |
+| DDNS-078 | Negative | Option `true`, overlay driver, whose data scope is global | Create fails at stage 2 |
 
 ### Integration and end to end
 
-Real containers. DDNS-080 to 083 run in moby's integration suite on any
+Real containers. DDNS-080 to 084 run in moby's integration suite on any
 kernel. DDNS-090 onward need the ILNP kernel and run in the
 [Nix guest](#end-to-end-check).
 
@@ -376,6 +414,7 @@ kernel. DDNS-090 onward need the ILNP kernel and run in the
 | DDNS-081 | Negative | The same on a network without the option | Empty NOERROR for NID, AAAA still answers |
 | DDNS-082 | Boundary | An `--internal`, IPv6-only ILNP network | Records as DDNS-080, no SERVFAIL |
 | DDNS-083 | Corner | The named container is stopped, then started with a new address | No records while stopped, then the new address |
+| DDNS-084 | Corner | An ILNP network with no subnet given, then the daemon is restarted | The network is still there with the same subnet, records as DDNS-080 |
 | DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed |
 | DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 |
 | DDNS-092 | Negative | The same client on a network without the option, no fallback | `ErrNotILNP`, no SYN with a Nonce option |

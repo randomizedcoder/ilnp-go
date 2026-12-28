@@ -151,6 +151,20 @@ let
           IP6_NF_RAW = yes;
           IP6_NF_TARGET_MASQUERADE = yes;
         }
+        // lib.optionalAttrs (docker && pkgs.stdenv.hostPlatform.isAarch64) {
+          # arm64's defconfig has these as modules, which would hold what
+          # depends on them to a module too.
+          NF_CONNTRACK = yes;
+          NF_NAT = yes;
+          NETFILTER_XTABLES = yes;
+          IP_NF_IPTABLES = yes;
+          IP6_NF_IPTABLES = yes;
+          # Kconfig asks about these three before it asks about what they
+          # depend on, which is still a module then. The guest loads them.
+          BRIDGE_NETFILTER = module;
+          NFT_COMPAT = module;
+          NETFILTER_XT_MATCH_IPVS = module;
+        }
       );
   };
 in

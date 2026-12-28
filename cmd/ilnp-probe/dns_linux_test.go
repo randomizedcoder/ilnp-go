@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -194,6 +196,8 @@ func testZone(t *testing.T) dnstest.Handler {
 		node("elsewhere.", 10, "2001:db8:1140:2000"),
 		node("second.", 20, testLocator),
 		[]dnsmessage.Resource{ilnpRR(t, "nolocator.", dnsrr.NIDResource{Preference: 10, NodeID: nid})},
+		// An ordinary IPv6 host: an address and no ILNP records.
+		[]dnsmessage.Resource{dnstest.RR("plain.", 600, &dnsmessage.AAAAResource{AAAA: netip.IPv6Loopback().As16()})},
 	))
 }
 
@@ -280,6 +284,136 @@ func TestILNPNetLookup(t *testing.T) {
 			}
 			if errors.Is(err, ilnpnet.ErrNotILNP) != tc.notILNP {
 				t.Fatalf("error %v; expected ErrNotILNP: %t", err, tc.notILNP)
+			}
+		})
+	}
+}
+
+// TestParseFallback checks the -fallback flag.
+func TestParseFallback(t *testing.T) {
+	client := func(ilnpnet, fallback bool) config {
+		return config{role: "client", addr: testILV, port: "9002", size: 4, ilnpnet: ilnpnet, fallback: fallback, dns: defaultDNS, name: defaultName}
+	}
+	for _, tc := range []struct {
+		description string
+		args        []string
+		expected    config
+		message     string
+	}{
+		// Positive.
+		{description: "PROBE-070 -ilnpnet -fallback", args: []string{"-ilnpnet", "-fallback", "client", testILV, "4", "9002"},
+			expected: client(true, true)},
+		{description: "PROBE-071 with Docker's server and a name", args: []string{"-ilnpnet", "-fallback", "-dns", "system", "-name", "server", "client", testILV, "4", "9002"},
+			expected: config{role: "client", addr: testILV, port: "9002", size: 4, ilnpnet: true, fallback: true, dns: "system", name: "server"}},
+
+		// Negative.
+		{description: "PROBE-072 -fallback without -ilnpnet: the raw client has no dialer to fall back from", args: []string{"-fallback", "client", testILV, "4", "9002"},
+			message: "-fallback needs -ilnpnet"},
+		{description: "PROBE-073 -fallback with -ilnpnet=false", args: []string{"-fallback", "-ilnpnet=false", "client", testILV, "4", "9002"},
+			message: "-fallback needs -ilnpnet"},
+
+		// Boundary.
+		{description: "PROBE-074 -ilnpnet alone: no fallback", args: []string{"-ilnpnet", "client", testILV, "4", "9002"},
+			expected: client(true, false)},
+		{description: "PROBE-075 -fallback=false without -ilnpnet is no fallback", args: []string{"-fallback=false", "client", testILV, "4", "9002"},
+			expected: client(false, false)},
+
+		// Corner.
+		{description: "PROBE-076 -fallback first, -ilnpnet after", args: []string{"-fallback", "-ilnpnet", "client", testILV, "4", "9002"},
+			expected: client(true, true)},
+		{description: "PROBE-077 a server takes the flag and does not use it", args: []string{"-ilnpnet", "-fallback", "server", testILV, "4", "9002"},
+			expected: config{role: "server", addr: testILV, port: "9002", size: 4, ilnpnet: true, fallback: true, dns: defaultDNS, name: defaultName}},
+		{description: "PROBE-078 a wrong role is reported before the missing -ilnpnet", args: []string{"-fallback", "router", testILV, "4", "9002"},
+			message: "invalid role"},
+	} {
+		t.Run(tc.description, func(t *testing.T) {
+			got, err := parse(tc.args)
+			if tc.message != "" {
+				if err == nil || !strings.HasPrefix(err.Error(), tc.message) || got != (config{}) {
+					t.Fatalf("parse = %+v, %v; expected error %q", got, err, tc.message)
+				}
+				return
+			}
+			if err != nil || got != tc.expected {
+				t.Fatalf("parse = %+v, %v; expected %+v", got, err, tc.expected)
+			}
+		})
+	}
+}
+
+// TestFallback checks what the -ilnpnet client does with a name that has an
+// address and no ILNP records. The address is the loopback, where the test
+// listens, and only the test's DNS server knows the name.
+func TestFallback(t *testing.T) {
+	for _, tc := range []struct {
+		description string
+		name        string
+		fallback    bool
+		closed      bool
+		expected    string
+	}{
+		// Positive.
+		{description: "PROBE-080 fallback: an ordinary connection, to the address the same DNS server gave", name: "plain", fallback: true,
+			expected: "ordinary <listener>"},
+
+		// Negative.
+		{description: "PROBE-081 no fallback: no ILNP host, and no connection", name: "plain",
+			expected: "error: not an ILNPv6 host"},
+		{description: "PROBE-082 fallback, and the name has no address either", name: "absent", fallback: true,
+			expected: "error: no such host"},
+
+		// Boundary.
+		{description: "PROBE-083 fallback, and nothing listens at the address", name: "plain", fallback: true, closed: true,
+			expected: "error: connection refused"},
+
+		// Corner.
+		{description: "PROBE-084 fallback, and the name has ILNP records but no address: never an ordinary connection", name: "server", fallback: true,
+			expected: "error: "},
+	} {
+		t.Run(tc.description, func(t *testing.T) {
+			l, err := net.Listen("tcp6", "[::1]:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			go func() {
+				for {
+					c, err := l.Accept()
+					if err != nil {
+						return
+					}
+					_ = c.Close()
+				}
+			}()
+			_, port, err := net.SplitHostPort(l.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.closed {
+				_ = l.Close()
+			}
+			s := dnstest.NewServer(t, testZone(t))
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			c, err := openILNPNet(ctx, config{role: "client", addr: testILV, port: port, size: 4, ilnpnet: true, fallback: tc.fallback, dns: s.Addr, name: tc.name})
+			var got string
+			switch {
+			case err != nil:
+				got = "error: " + err.Error()
+			case isOrdinary(c):
+				got = "ordinary " + strings.Replace(c.RemoteAddr().String(), l.Addr().String(), "<listener>", 1)
+			default:
+				got = "ILNP " + c.RemoteAddr().String()
+			}
+			if c != nil {
+				_ = c.Close()
+			}
+			if want, isErr := strings.CutPrefix(tc.expected, "error: "); isErr {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("client: %s; expected an error with %q", got, want)
+				}
+			} else if got != tc.expected {
+				t.Fatalf("client: %s; expected %s", got, tc.expected)
 			}
 		})
 	}

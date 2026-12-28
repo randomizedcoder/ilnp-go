@@ -8,6 +8,10 @@
 // The client looks a name up and dials what it finds. -dns names the
 // server, as address:port, or "system" for /etc/resolv.conf. -name is
 // the name. The defaults are the handover lab's. A server ignores both.
+//
+// With -fallback the -ilnpnet client dials ordinary IPv6 when the name has
+// no ILNP records. It then prints "ordinary" and the address it reached,
+// and closes: whatever listens there is no probe.
 package main
 
 import (
@@ -39,10 +43,12 @@ type config struct {
 	// dns is the client's DNS server, "address:port" or systemDNS.
 	// name is what the client looks up.
 	dns, name string
+	// fallback lets the ilnpnet client use ordinary IP.
+	fallback bool
 }
 
 const (
-	usage = "usage: ilnp-probe [-ilnpnet] [-dns address:port|system] [-name host] client|server address nonce-size port"
+	usage = "usage: ilnp-probe [-ilnpnet [-fallback]] [-dns address:port|system] [-name host] client|server address nonce-size port"
 	// The handover lab's server and name.
 	defaultDNS  = "127.0.0.1:5353"
 	defaultName = "node.ilnp.test."
@@ -58,6 +64,7 @@ func parse(args []string) (config, error) {
 	fs.BoolVar(&cfg.ilnpnet, "ilnpnet", false, "use the ilnpnet package")
 	fs.StringVar(&cfg.dns, "dns", defaultDNS, "the client's DNS server: address:port, or system")
 	fs.StringVar(&cfg.name, "name", defaultName, "the name the client looks up")
+	fs.BoolVar(&cfg.fallback, "fallback", false, "with -ilnpnet: dial ordinary IPv6 when the name has no ILNP records")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 4 {
 		return config{}, errors.New(usage)
 	}
@@ -85,6 +92,9 @@ func parse(args []string) (config, error) {
 	}
 	if cfg.name == "" {
 		return config{}, errors.New("invalid name")
+	}
+	if cfg.fallback && !cfg.ilnpnet {
+		return config{}, errors.New("-fallback needs -ilnpnet")
 	}
 	return cfg, nil
 }
@@ -234,6 +244,25 @@ func (cfg config) lookups() *resolver.Resolver {
 	return &resolver.Resolver{Config: &resolver.Config{Servers: []string{cfg.dns}, Attempts: 1, Timeout: 2 * time.Second}}
 }
 
+// ordinary returns the dialer the -fallback client falls back to. It looks
+// names up through the same DNS server as the ILNP lookup.
+func (cfg config) ordinary() *net.Dialer {
+	d := &net.Dialer{}
+	if cfg.dns != systemDNS {
+		d.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, cfg.dns)
+		}}
+	}
+	return d
+}
+
+// isOrdinary reports a connection that is no ILNP session: the dialer took
+// its fallback.
+func isOrdinary(c net.Conn) bool {
+	_, err := ilnpnet.ConnInfo(c)
+	return errors.Is(err, ilnpnet.ErrNotNegotiated) || errors.Is(err, ilnpnet.ErrUnsupported)
+}
+
 // target looks cfg.name up and returns the address the client dials.
 func target(ctx context.Context, cfg config) (netip.Addr, error) {
 	records, err := cfg.lookups().LookupILNP(ctx, cfg.name)
@@ -281,10 +310,16 @@ func openILNPNet(ctx context.Context, cfg config) (net.Conn, error) {
 		return nil, err
 	}
 	d := ilnpnet.Dialer{Resolver: cfg.lookups(), NonceSize: size, PeerNonceSize: size}
+	if cfg.fallback {
+		d.Fallback = cfg.ordinary()
+	}
 	log.Print("dial")
 	c, err := d.DialContext(ctx, "tcp6", net.JoinHostPort(cfg.name, port))
 	if err != nil {
 		return nil, err
+	}
+	if cfg.fallback && isOrdinary(c) {
+		return c, nil
 	}
 	i, err := ilnpnet.ConnInfo(c)
 	if err == nil && i.Peer != want {
@@ -342,6 +377,10 @@ func run(cfg config) error {
 		return err
 	}
 	defer conn.Close()
+	if cfg.fallback && role == "client" && isOrdinary(conn) {
+		fmt.Printf("ordinary %v\n", conn.RemoteAddr())
+		return nil
+	}
 	c, ok := conn.(*net.TCPConn)
 	if !ok {
 		return fmt.Errorf("expected TCP")

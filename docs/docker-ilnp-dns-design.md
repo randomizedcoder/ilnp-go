@@ -60,7 +60,7 @@ Paths in this repository are relative to its root, at `77df0a8`.
 
 ## What works today
 
-### Sockets: probably, untested
+### Sockets: yes, with checksum offload off
 
 - The Linux port keeps its ILNP state per network namespace, and the
   repository already makes ILNP connections between namespaces over veth
@@ -68,8 +68,11 @@ Paths in this repository are relative to its root, at `77df0a8`.
 - An application opts in per socket with `IPV6_ILNP_STRICT`
   ([socket contract](../upstream/patches/linux/README.md#socket-contract)).
   A container needs no extra privilege for that.
-- Nothing here has been run under Docker. [R3 to R5](#limits-and-risks)
-  list what may get in the way.
+- It works under Docker: two containers on one network hold a strict
+  ILNP session, [DDNS-090](#integration-and-end-to-end). Each must first turn
+  transmit checksum offload off on `eth0`, see
+  [R3](#limits-and-risks). When this design was written that was a
+  guess.
 
 ### DNS for container names: no
 
@@ -297,9 +300,9 @@ A new `handleILNPQuery` takes the four types in the `serveDNS` switch.
 |---|---|---|---|
 | R1 | A name with several addresses gets every NID and every L64, and DNS cannot pair them | On one /64 every pair is valid. On a network with two IPv6 subnets a client may try pairs that do not exist | Document. One subnet per ILNP network in the tests |
 | R2 | A container on two networks has a different NID on each: IPAM picks the low bits (`endpoint.go:1218-1296`) | The kernel needs the same NID on every locator, so moving between Docker networks keeps no connection | Out of scope. `--ip6` with matching low bits works by hand. [Later phase](#phases) |
-| R3 | veth needs `ethtool -K <dev> tx off`, or an ILNP connection times out (`nix/README.md:315-318`) | A container needs `NET_ADMIN` and `ethtool` to turn it off on `eth0` | The Nix test does it and records whether the host end needs it too. Kernel follow-up: turn checksum offload off at opt-in, as patch 0015 does for GSO |
-| R4 | An ILNP checksum leaves the locators out. Connection tracking validates checksums, and every container namespace has NAT rules for 127.0.0.11 (`resolver_unix.go:21-34`) | Packets may be marked invalid, and dropped where a rule drops invalid packets | Measure in the Nix test, with `nf_conntrack_checksum` on and off |
-| R5 | Docker needs bridge, netfilter NAT and more in the kernel. The `ilnp-vm` kernel is a `defconfig` with modules off (`nix/kernel/ilnp.nix:39-41`) | The current guest cannot run Docker | A Docker-capable kernel variant, see [Nix](#end-to-end-check) |
+| R3 | veth needs `ethtool -K <dev> tx off`, or an ILNP connection times out (`nix/README.md:315-318`) | A container needs `NET_ADMIN` and `ethtool` to turn it off on `eth0` | Measured, DDNS-094: confirmed. Both containers must turn it off on `eth0`. With it on at either end the SYN segments reach the server and no session forms. The host ends of the veth pairs need no change: DDNS-090 leaves them alone. Kernel follow-up: turn checksum offload off at opt-in, as patch 0015 does for GSO |
+| R4 | An ILNP checksum leaves the locators out. Connection tracking validates checksums, and every container namespace has NAT rules for 127.0.0.11 (`resolver_unix.go:21-34`) | Packets may be marked invalid, and dropped where a rule drops invalid packets | Measured, DDNS-096: connection tracking does not follow an ILNP session. With `nf_conntrack_checksum` at its default of 1 the session works and none of its packets matches Docker's rule for established connections on the bridge. With 0, 11 match. Two containers on one network are not affected: Docker accepts what comes from the network's bridge without asking for the state. Whatever needs the state is: a published port, traffic between networks, a rule that drops invalid packets. None of that is tested. With ILNP in mind, set `net.netfilter.nf_conntrack_checksum=0` |
+| R5 | Docker needs bridge, netfilter NAT and more in the kernel. The `ilnp-vm` kernel is a `defconfig` with modules off (`nix/kernel/ilnp.nix:39-41`) | The current guest cannot run Docker | Done: the kernel variant `docker`, package `ilnp-docker-kernel`, see [Nix](#end-to-end-check). The `vm` kernel lacks 14 of the 34 options moby's check requires |
 | R6 | The fork's `libnet-resolver-metrics` branch is not merged and changes 110 lines of `resolver.go` | Conflict when both land | Base on `master`. See [decided questions](#decided-questions) |
 | R7 | The option is accepted on a kernel without ILNP | Records are published that no socket can use. Strict clients fail, clients with a fallback use AAAA | Document |
 
@@ -435,13 +438,13 @@ status rest on a daemon: DDNS-060, 062, 063, 064, 067, 069, 073 and
 | DDNS-082 | Boundary | An `--internal`, IPv6-only ILNP network | Records as DDNS-080, no SERVFAIL |
 | DDNS-083 | Corner | The named container is stopped, then started with a new address | No records while stopped, then the new address |
 | DDNS-084 | Corner | An ILNP network with no subnet given, then the daemon is restarted | The network is still there with the same subnet, records as DDNS-080 |
-| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed |
+| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce. `tx off` on `eth0` of both containers. Once through `ilnpnet`, once through the socket options | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed, the SYN carries a destination option |
 | DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 |
-| DDNS-092 | Negative | The same client on a network without the option, no fallback | `ErrNotILNP`, no SYN with a Nonce option |
-| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails. This is the cost recorded under D1 |
-| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0` | Observed, not asserted: settles R3 |
-| DDNS-095 | Corner | DDNS-092 with a fallback dialer | Ordinary IPv6 connection by AAAA |
-| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off | Observed, not asserted: settles R4 |
+| DDNS-092 | Negative | The same client on a network without the option, no fallback. The server listens as in DDNS-090 | `ErrNotILNP`, and no SYN reaches the server |
+| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails, and an ordinary client reaches the same listener. This is the cost recorded under D1 |
+| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0`: on neither container, on the client only, on the server only | Observed, not asserted: settles R3 |
+| DDNS-095 | Corner | DDNS-092 with a fallback dialer, to a plain listener | Ordinary IPv6 connection to the address in the AAAA record |
+| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off, in the guest and in both containers | Observed, not asserted: settles R4 |
 
 ## Repository layout and Nix
 
@@ -495,14 +498,17 @@ same PASS rule (`nix/vm/default.nix`).
 | Kernel | A new variant of `nix/kernel/ilnp.nix` with what Docker needs (bridge, netfilter NAT, connection tracking, the cgroup controllers). The existing kernels keep their derivations. Accepted when moby's `contrib/check-config.sh` passes in the guest |
 | Daemon | `virtualisation.docker` with `moby-patched` |
 | Images | Built by `dockerTools` and loaded at boot: the guest has no network |
-| Client | Needs a probe that reads `/etc/resolv.conf`. `ilnp-lookup` does. `ilnp-probe` had its server and name fixed, so it takes both as [flags](#probe-flags) |
+| Client | Needs a probe that reads `/etc/resolv.conf`. `ilnp-lookup` does. `ilnp-probe` had its server and name fixed, and no fallback, so it takes all three as [flags](#probe-flags) |
+| Offload | The check turns `tx off` on `eth0` from the guest, in the container's network namespace. That stands for a container with `NET_ADMIN` and `ethtool` |
+| Verdict | From the probes: the client prints `connected` only after `IPV6_ILNP_INFO` reports a negotiated session, and each end logs a frame only after that check. The server's exit status is not used: it checks once more after the echo of the closing frame, when the client's FIN may have arrived, and the kernel reports a session only while the socket is established |
 | Cases | DDNS-090 to 096 |
 | Hosts | x86_64 Linux first. The guest is Linux on macOS too, so the same module should serve there |
 
 ### Probe flags
 
 The client of `ilnp-probe` looks a name up and dials the address it
-finds. Two flags say where and what. Their defaults are the handover
+finds. Two flags say where and what, and a third what to do without ILNP
+records. Their defaults are the handover
 lab's, so the lab's command lines do not change. A server takes the
 flags and does not use them.
 
@@ -510,6 +516,7 @@ flags and does not use them.
 |---|---|---|
 | `-dns` | The DNS server, as `address:port`. Or `system`: the servers, search list and timeouts of `/etc/resolv.conf`, which in a container is what Docker wrote | `127.0.0.1:5353` |
 | `-name` | The name to look up | `node.ilnp.test.` |
+| `-fallback` | With `-ilnpnet` only: give the dialer a fallback. When the name has no ILNP records the client connects with ordinary IPv6, prints `ordinary` and the address it reached, and closes. The address comes from the same DNS server | Off: no fallback |
 
 The rule of the lab stays: the client dials only if the first
 candidate has Locator preference 10 and is the address on the command
@@ -525,6 +532,8 @@ the [catalogue](#test-case-catalogue).
 | PROBE-040 to 043 | `TestLookups` | The resolver built from `-dns`: one attempt and two seconds for a named server, `resolv.conf` for `system` |
 | PROBE-050 to 059 | `TestTarget` | The raw client asks the given server for the given name, and refuses any address but the expected one |
 | PROBE-060 to 062 | `TestILNPNetLookup` | The `-ilnpnet` client asks the given server for the given name |
+| PROBE-070 to 078 | `TestParseFallback` | The `-fallback` flag: it needs `-ilnpnet`. 2 positive, 2 negative, 2 boundary and 3 corner rows |
+| PROBE-080 to 084 | `TestFallback` | A name with an address and no ILNP records: an ordinary connection with the fallback, `ErrNotILNP` without it |
 
 ## Phases
 

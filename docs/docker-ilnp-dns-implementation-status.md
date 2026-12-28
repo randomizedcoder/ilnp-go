@@ -1,6 +1,6 @@
 # Docker ILNP DNS implementation status
 
-**19 of 23 tasks complete · 7 of 9 phases complete · 60 of 67 cases verified**
+**21 of 23 tasks complete · 7 of 9 phases complete · 67 of 67 cases verified**
 
 M00 to M04, M06 and M07 are complete. The six decisions are taken. The resolver
 answers NID and L64 queries for the names of a network that has the
@@ -12,8 +12,11 @@ specification has the new rows, and `make validate` passes. What is
 left in moby is the push, on the owner's word. The series is also
 here as patch files, and Nix builds the patched daemon from them.
 
-A NixOS guest on the ILNP kernel runs that daemon: `ilnp-docker-vm`.
-What is left is M08, the connections between containers by name.
+A NixOS guest on the ILNP kernel runs that daemon: `ilnp-docker-vm`. In
+it two containers hold a strict ILNP session, the client finding the
+server by its name in Docker's DNS. All 67 cases have a verdict: 65
+pass, and the two that are only observed are recorded. What is left is
+M08-T03, the acceptance.
 
 The moby work is the local branch `libnet-ilnp-dns`: four signed-off
 commits on the pin, candidate C01. Each builds and passes its tests on
@@ -30,23 +33,23 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 19 of 23 |
+| Tasks complete | 21 of 23 |
 | Cases asserted / observed only | 65 / 2 |
-| Cases observed | 0 of 2 |
-| Cases implemented / passed / failed / inconclusive | 60 / 60 / 0 / 0 |
-| Cases not run | 7 |
+| Cases observed | 2 of 2 |
+| Cases implemented / passed / failed / inconclusive | 67 / 65 / 0 / 0 |
+| Cases not run | 0 |
 | Open decisions | 0 |
-| Open findings | 0 |
+| Open findings | 1 |
 
 ### Coverage by test class
 
 | Class | Planned | Implemented | Passed | Failed |
 |---|---:|---:|---:|---:|
-| Positive | 14 | 12 | 12 | 0 |
-| Negative | 19 | 17 | 17 | 0 |
-| Boundary | 14 | 13 | 13 | 0 |
-| Corner | 20 | 18 | 18 | 0 |
-| Total | 67 | 60 | 60 | 0 |
+| Positive | 14 | 14 | 14 | 0 |
+| Negative | 19 | 19 | 19 | 0 |
+| Boundary | 14 | 14 | 13 | 0 |
+| Corner | 20 | 20 | 19 | 0 |
+| Total | 67 | 67 | 65 | 0 |
 
 The two observed cases, DDNS-094 (Boundary) and DDNS-096 (Corner), are
 counted as planned and can never count as passed.
@@ -63,7 +66,7 @@ counted as planned and can never count as passed.
 | [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [1/2](#m05-register) | — | In progress |
 | [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [3/3](#m06-register) | — | Complete |
 | [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [3/3](#m07-register) | — | Complete |
-| [M08 End to end and acceptance](docker-ilnp-dns-implementation-plan.md#m08-end-to-end-and-acceptance) | [0/3](#m08-register) | 0/7 | Not started |
+| [M08 End to end and acceptance](docker-ilnp-dns-implementation-plan.md#m08-end-to-end-and-acceptance) | [2/3](#m08-register) | 5/7 | In progress |
 
 ## Updating this record
 
@@ -129,11 +132,11 @@ answer is recorded here and in the design.
 |---|---|---|---|
 | Which resolver tests run without root | [Tests](docker-ilnp-dns-design.md#tests) | M00-T02 | The five tests of `resolver_test.go` do. The two of `resolver_unix_test.go` need root: `TestDNSIPQuery` fails entering a network namespace, and `TestDNSProxyServFail` then waits on a lock it never gets, until the 10 minute timeout. Runs R001, R002 |
 | Whether the nixpkgs Docker recipe builds the fork's `master` | [Nix build and checks](docker-ilnp-dns-design.md#nix-build-and-checks) | M06-T01 | It does, unpatched, in 58 seconds. Run R005, [build spike](#build-spike-evidence) |
-| Which kernel options Docker needs beyond the `ilnp-vm` kernel | R5 | M07-T02 | — |
-| Whether a container must turn `tx off` on `eth0`, and whether the host end matters | R3 | M08-T02 | — |
-| Whether connection tracking drops ILNP packets | R4 | M08-T02 | — |
+| Which kernel options Docker needs beyond the `ilnp-vm` kernel | R5 | M07-T02 | The memory controller, the bridge with netfilter, and most of netfilter's NAT and matches: 14 of the 34 options moby's check requires. Runs R047 and R049, [kernel](#kernel-evidence) |
+| Whether a container must turn `tx off` on `eth0`, and whether the host end matters | R3 | M08-T02 | Both containers must. The host end does not matter. Run R057, DDNS-094, [end to end](#end-to-end-evidence) |
+| Whether connection tracking drops ILNP packets | R4 | M08-T02 | It does not follow them, and on one network nothing drops them. With `nf_conntrack_checksum` at 1 no packet of the session counts as established. With 0, 11 do. Run R057, DDNS-096, [end to end](#end-to-end-evidence) |
 | Whether an outside name's NID reply is relayed unchanged | [What works today](docker-ilnp-dns-design.md#dns-for-outside-names-yes) | M03-T03, DDNS-025 | It is: the answer and the additional L64 record come back with the upstream's TTL and preference. Run R023, [reply](#reply-evidence) |
-| Whether ILNP sockets work in a container at all | [What works today](docker-ilnp-dns-design.md#sockets-probably-untested) | M08-T01, DDNS-090 | — |
+| Whether ILNP sockets work in a container at all | [What works today](docker-ilnp-dns-design.md#sockets-yes-with-checksum-offload-off) | M08-T01, DDNS-090 | They do, with 4-byte and 12-byte nonces, through `ilnpnet` and through the socket options. Run R057, [end to end](#end-to-end-evidence) |
 
 ## Findings
 
@@ -144,6 +147,8 @@ answer is recorded here and in the design.
 | F003 | M00-T02 | The first baseline, R003, ran in the working tree while files were being added to it. The development container mounts that directory, so the run tested a tree that matched no commit | Closed | R003 is void. R007 repeats it on a clean checkout of the pin. Recorded runs now use a clean checkout: rule 6 above, and the plan's rules |
 | F004 | M03-T03 | The first mutation run, R021, showed two faults. In the script: two mutations did not compile, and counted as caught, and one changed another line than its label said. In the table: no row could catch a size limit one byte too small, because the DNS library treats a limit under 512 as 512, so at 512 that mutation changes nothing | Closed | DDNS-037 has a third row, at an EDNS buffer of 513, in the design and in the table. The script now refuses a text that is not there exactly once and reports a change that does not compile as invalid. R024 and R025 repeat the run: 23 mutations, each fails a row |
 | F005 | M04-T01 | The design said to document the option "beside the other `com.docker.network.*` options". moby has no such list: those options are described in its specifications and in `netlabel/labels.go`, and for users in other repositories | Closed | The option's rows for network create are in `network-common.md` §1, and D6 of the design says so. Design commit of increment 6 |
+| F006 | M08-T01 | The server of `ilnp-probe` can end with `ILNPv6 not negotiated` after a complete exchange: in 2 of 15 sessions of R051 and R052. It checks `IPV6_ILNP_INFO` once more after it has echoed the closing frame. The client closes on that echo, and the kernel reports a session only while the socket is established (`net/ipv6/ipv6_sockglue.c`, `sk_state == TCP_ESTABLISHED`), so a FIN that arrives first turns the answer to no. Between two machines the delay hides it. Between two containers on one bridge it shows | Open | The guest's check does not use the server's exit status: it reads the server's `frame=1` line, which is written after a check that cannot race. Not changed: the probe, which the handover lab runs. A fix there would check before the echo of a closing frame, and needs a lab run |
+| F007 | M08-T03 | The `docker` kernel variant did not configure for arm64, which the macOS guest needs. arm64's `defconfig` has the bridge and most of netfilter as modules. Kconfig asks about `BRIDGE_NETFILTER`, `NFT_COMPAT` and the `ipvs` match before it asks about what each depends on, so "built in" is not an answer it accepts there, and the nixpkgs configuration script stops on the repeated question | Closed | An arm64-only block sets the dependencies to built in and those three to modules. The x86_64 kernels keep their derivations. The arm64 guest then builds on a Mac's Linux builder and passes its check there: R059. moby's check reports `BRIDGE_NETFILTER` and the `ipvs` match as modules, and the daemon loads what it needs |
 
 ## Execution history
 
@@ -203,6 +208,15 @@ listed too. They are marked, and no verdict rests on one.
 | R048 | 2026-12-28 | Working tree of increment 10, and the tree of increment 9 | `nix eval --raw path:<tree>#<kernel>.outPath` for `ilnp-vm-kernel`, `handover-enabled`, `handover-stock`, `handover-kunit` | The same paths in both trees. `ilnp-vm-kernel` is also the path it had on `main` | [Kernel](#kernel-evidence) |
 | R049 | 2026-12-28 | Working tree of increment 11: the kernel of R046, the daemon of R037 | `nix run path:.#ilnp-docker-vm-check` | Pass, exit 0: `check-config.sh` in the guest finds nothing missing, the daemon reports `29.10.1-ilnp-02a6a8329638`, a container from the loaded image runs | [Guest](#guest-evidence) |
 | R050 | 2026-12-28 | Working tree of increment 11 | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Guest](#guest-evidence) |
+| R051 | 2026-12-28 | Working tree of increment 12, a script that only prints | `nix run path:.#ilnp-docker-vm-check` | A strict session by name forms with `tx off` in both containers, and times out without. One server of four ended with `ILNPv6 not negotiated` after a complete exchange. The packet counts of this run are void: the capture filter missed segments behind a destination option | [End to end](#end-to-end-evidence) |
+| R052 | 2026-12-28 | The same, repeating the connection | `timeout 570 nix run path:.#ilnp-docker-vm-check` | Cut off by the time limit after 11 sessions. All 11 clients succeeded. One server ended with `ILNPv6 not negotiated`: F006 | [End to end](#end-to-end-evidence) |
+| R053 | 2026-12-28 | The same, with the server's wait bounded | `timeout 400 nix run path:.#ilnp-docker-vm-check` | Cut off by the time limit before the first case: the guest needed 310 seconds to reach the check, on a host loaded by other work. No verdict | [End to end](#end-to-end-evidence) |
+| R054 | 2026-12-28 | Working tree of increment 12 | 8 changes to the fallback code of `cmd/ilnp-probe/main_linux.go`, one at a time, each followed by `go test -count=1 -v ./cmd/ilnp-probe` | 7 caught by a `PROBE` row. 1 did not compile: see R055 | [End to end](#end-to-end-evidence) |
+| R055 | 2026-12-28 | Working tree of increment 12 | The change of R054 that did not compile, restated | Caught by PROBE-080 | [End to end](#end-to-end-evidence) |
+| R056 | 2026-12-28 | Working tree of increment 12 | `go test -count=1 -v ./cmd/ilnp-probe` | Pass: 60 `PROBE` rows, and the package's other tests | [End to end](#end-to-end-evidence) |
+| R057 | 2026-12-28 | Working tree of increment 12: the kernel of R046, the daemon of R037, patches of C01 | `timeout 2400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0. DDNS-090, 091, 092, 093 and 095 pass. DDNS-094 and 096 observed | [End to end](#end-to-end-evidence) |
+| R058 | 2026-12-28 | Tree of increment 12, before this record was updated | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [End to end](#end-to-end-evidence) |
+| R059 | 2026-12-28 | Working tree of increment 12, synced to an Apple silicon Mac, macOS 27.3.1 | `nix run path:.#ilnp-docker-vm-check`, over `ssh` | Pass, exit 0, on an arm64 guest under vfkit: the same five cases pass and the two observations agree with R057. 64 seconds of guest time | [End to end](#end-to-end-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -860,6 +874,168 @@ guest in the tree: `all checks passed!`.
 Not checked: the guest on macOS and on arm64 Linux. The one macOS run
 is in M08-T03.
 
+### End-to-end evidence
+
+R057 boots `ilnp-docker-vm` and runs `ilnp-docker-check`: the kernel and
+daemon checks of [R049](#guest-evidence), then DDNS-090 to DDNS-096 with
+two containers, `client` and `server`, made new for each connection.
+The client is `ilnp-probe -dns system -name server`: it asks the
+server that Docker wrote into `/etc/resolv.conf`. The lines are folded
+to fit, and three long log lines are cut at `…`:
+
+```text
+$ nix run path:.#ilnp-docker-vm-check
+daemon 29.10.1-ilnp-02a6a8329638, client 29.10.1
+network ilnpa: 2001:db8:1140:a000::/64 172.18.0.0/16 options
+map[com.docker.network.ilnp:true]
+network plain: 2001:db8:1140:b000::/64 172.19.0.0/16 options map[]
+DNS, as a container on ilnpa sees it (nameserver 127.0.0.11):
+  server. 600 NID 10 0014:4fff:ff20:ee64
+  server. 600 L64 10 2001:0db8:1140:a000
+
+  ;; ILNPv6 candidates for server.
+  2001:db8:1140:a000:14:4fff:ff20:ee64	; L64 10, NID 10
+DDNS-090: PASS (4-byte nonce: negotiated on both ends, marker echoed, with
+ilnpnet and with the socket options)
+DDNS-091: PASS (12-byte nonce: negotiated on both ends, marker echoed, with
+ilnpnet and with the socket options)
+DDNS-092: PASS (no records on a network without the option: 'not an ILNPv6
+host', and no SYN sent)
+DDNS-093: PASS (strict client refused by an ordinary listener: status 1,
+said '', last log line 'dial tcp6 …: i/o timeout'. 7 of 7 SYN segments
+carried a destination option. An ordinary client connects)
+DDNS-095: PASS (with a fallback dialer: an ordinary IPv6 connection to the
+address in the AAAA record)
+DDNS-094: observed, tx off at 'none': status 1, said '', last log line
+'dial tcp6 …: i/o timeout'. SYN segments at the server: 7
+DDNS-094: observed, tx off at 'client': status 1, said '', last log line
+'dial tcp6 …: i/o timeout'. SYN segments at the server: 7
+DDNS-094: observed, tx off at 'server': status 1, said '', last log line
+'dial tcp6 …: i/o timeout'. SYN segments at the server: 7
+DDNS-096: observed, nf_conntrack_checksum=1 in the guest and both
+containers: status 0, said 'connected 11112222333344445555666677778888
+closed 2', last log line 'frame=2 … api=ilnpnet'. Packets matched as an
+established connection on the bridge: 0
+DDNS-096: observed, nf_conntrack_checksum=0 in the guest and both
+containers: status 0, said 'connected 11112222333344445555666677778888
+closed 2', last log line 'frame=2 … api=ilnpnet'. Packets matched as an
+established connection on the bridge: 11
+ilnp-docker-check: PASS (DDNS-090 to 093 and 095 asserted, DDNS-094 and 096
+observed)
+exit status 0
+```
+
+What the asserted cases require:
+
+| DDNS case | Required |
+|---|---|
+| 090, 091 | Client status 0 and exactly `connected`, the marker, `closed 2`. A `frame=0` line of the client with the nonce size and the server's address as peer. A `frame=1` line of the server with the nonce size. A SYN behind a destination option at the server's `eth0`. All of it twice: with `-ilnpnet`, and with the socket options |
+| 092 | Client status not 0, the text `not an ILNPv6 host`, and no SYN at all at the server, which listens as in DDNS-090 |
+| 093 | Client status not 0 and no `connected`. Then an ordinary client must reach the same listener |
+| 095 | Client status 0 and exactly `ordinary [2001:db8:1140:b000:14:4fff:ff20:ee64]:9002` |
+
+DDNS-092 is also the control for DDNS-090: the same client, the same
+server and the same addresses fail when only the network's option is
+missing. DDNS-092 and DDNS-095 rest on decision Q4 as well: Docker
+answers the NID query for a container on a plain network with an empty
+reply. A forwarded query that failed would not be `ErrNotILNP`, and the
+dialer does not fall back on a failed lookup.
+
+What the observed cases show:
+
+- **DDNS-094, R3.** With transmit checksum offload left on at either
+  end, the SYN segments reach the server, seven of them before the
+  client gives up after eight seconds, and no session forms. Both
+  containers must turn it off on
+  `eth0`. The host ends of the veth pairs and the bridge need no
+  change: DDNS-090 leaves them alone.
+- **DDNS-096, R4.** The session works with `nf_conntrack_checksum` at 1
+  and at 0. At 1, the default, none of its packets matches Docker's
+  rule for established connections on the bridge. At 0, 11 match. So
+  connection tracking does not follow an ILNP session unless it stops
+  validating checksums. Two containers on one network work all the
+  same, because Docker accepts what comes from the network's own
+  bridge whatever its state. A published port, a connection between
+  networks, and a rule that drops invalid packets were not tried.
+- **DDNS-093.** The strict client's SYN segments, each behind a
+  destination option, reach the plain listener's container. No reply
+  comes, and the client gives up at its deadline.
+
+R051 to R053 are the runs that came first, with a script that only
+printed what it saw:
+
+- R051 tried the connection with offload off nowhere, in the
+  containers, and at the host ends as well. Its packet counts are void:
+  its capture filter, `tcp port`, does not match a segment behind a
+  destination option. The check filters on `ip6 and not icmp6`.
+- R052 repeated the connection. In 1 of 11 sessions the server ended
+  with `ILNPv6 not negotiated` after a complete exchange, and R051 has
+  one more: finding F006. R052 was cut off by its time limit of 570
+  seconds, as was R053 before its first case: in R053 the guest took 310
+  seconds to reach the check, on a host with a load of 40 from other
+  work. R057 had 2400 seconds and needed 718 of guest time.
+
+The `-fallback` flag of DDNS-095 is new in `ilnp-probe`. R056:
+
+```text
+$ go test -count=1 -v ./cmd/ilnp-probe
+TestParseDNS: 29 rows pass, 0 fail
+TestLookups: 4 rows pass, 0 fail
+TestTarget: 10 rows pass, 0 fail
+TestILNPNetLookup: 3 rows pass, 0 fail
+TestParseFallback: 9 rows pass, 0 fail
+TestFallback: 5 rows pass, 0 fail
+ok  	github.com/randomizedcoder/ilnp-go/cmd/ilnp-probe	0.080s
+```
+
+R054 changes the fallback code eight times. One change did not
+compile, and R055 restates it:
+
+```text
+killed: the fallback is never set: PROBE-080 PROBE-083
+killed: the fallback is always set: PROBE-061 PROBE-062 PROBE-081
+killed: the fallback asks the lab server for the address: PROBE-080 PROBE-082 PROBE-083
+killed: an ordinary connection is checked as an ILNP one: PROBE-080
+killed: -fallback is accepted without -ilnpnet: PROBE-072 PROBE-073
+killed: -fallback is refused with -ilnpnet: PROBE-070 PROBE-071 PROBE-076 PROBE-077
+killed: the flag sets nothing: PROBE-070 PROBE-071 PROBE-072 PROBE-073 PROBE-076 PROBE-077
+INVALID, does not compile: no connection counts as ordinary
+killed: no connection counts as ordinary: PROBE-080
+```
+
+One row of `TestParse` changed: "unknown flag" used `-fallback`, which
+is a flag now, and uses `-strict`.
+
+R059 is the same check on an Apple silicon Mac: an arm64 Linux guest
+under vfkit, built by the Mac's Linux builder, started over `ssh`. It
+is the first run of any of this on arm64.
+
+```text
+Linux 7.4.0 aarch64
+- CONFIG_BRIDGE_NETFILTER: enabled (as module)
+- CONFIG_NETFILTER_XT_MATCH_IPVS: enabled (as module)
+daemon 29.10.1-ilnp-02a6a8329638, client 29.10.1
+DDNS-090: PASS …   DDNS-091: PASS …   DDNS-092: PASS …
+DDNS-093: PASS …   DDNS-095: PASS …
+DDNS-094: observed: status 1 with tx off at 'none', 'client' and 'server'
+DDNS-096: observed: 0 packets matched as established at 1, 11 at 0
+ilnp-docker-check: PASS (DDNS-090 to 093 and 095 asserted, DDNS-094 and 096 observed)
+```
+
+The block is a digest of the console, not a copy: the full lines are as
+in R057. The other 32 required options are built in. From power on to
+the verdict the guest took 64 seconds, of which the three timeouts of
+DDNS-094 and the one of DDNS-093 are about 40. No `vmnet` interface
+appeared on the Mac: the guest has no network device.
+
+R058 is `nix flake check path:. -L` on the tree of this increment:
+`all checks passed!`.
+
+Not checked: the guest's cases with a daemon that lacks the patches.
+The moby mutation runs R032 and R033 cover that side. And nothing here
+moves a container between networks: that is R2 of the design, out of
+scope.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -877,6 +1053,7 @@ is in M08-T03.
 | 2026-12-28 | M07-T01 | `ilnp-probe` flags `-dns` and `-name`, with the lab's values as defaults. Four tables, 46 rows | R043, R044, R045 |
 | 2026-12-28 | M07-T02 | Kernel variant `docker` and package `ilnp-docker-kernel`. The other kernels keep their derivations | R046, R047, R048 |
 | 2026-12-28 | M07-T03 | Guest `ilnp-docker-vm` and its check: the patched daemon under NixOS's Docker module, an image from `dockerTools`. The kernel is accepted in the guest, which completes M07-T02 | R049, R050 |
+| 2026-12-28 | M08-T01, M08-T02 | The guest's check runs DDNS-090 to 096. `ilnp-probe` gains `-fallback` for DDNS-095. R3 and R4 are written into the design. An arm64-only block in the kernel variant, F007 | R051 to R058 |
 
 ## Registers
 
@@ -1051,16 +1228,16 @@ They are not part of the 67.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| M08-T01 | Assert the connections | Not started | — | — | — |
-| M08-T02 | Record the two observations | Not started | — | — | — |
+| M08-T01 | Assert the connections | Complete | Increment 12 of pull request 46 | R057 | DDNS-090 to 093 and 095 pass in the guest. `-fallback` added to the probe: R054 to R056 |
+| M08-T02 | Record the two observations | Complete | Increment 12 of pull request 46 | R057 | DDNS-094 and 096 observed. R3 and R4 of the design carry the results |
 | M08-T03 | Accept | Not started | — | — | — |
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed | M08-T01 | Not started | Not run | — |
-| DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 | M08-T01 | Not started | Not run | — |
-| DDNS-092 | Negative | The same client on a network without the option, no fallback | `ErrNotILNP`, no SYN with a Nonce option | M08-T01 | Not started | Not run | — |
-| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails. This is the cost recorded under D1 | M08-T01 | Not started | Not run | — |
-| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0` | Observed, not asserted: settles R3 | M08-T02 | Not started | Not run | — |
-| DDNS-095 | Corner | DDNS-092 with a fallback dialer | Ordinary IPv6 connection by AAAA | M08-T01 | Not started | Not run | — |
-| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off | Observed, not asserted: settles R4 | M08-T02 | Not started | Not run | — |
+| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
+| DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
+| DDNS-092 | Negative | The same client on a network without the option, no fallback | `ErrNotILNP`, no SYN with a Nonce option | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
+| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails. This is the cost recorded under D1 | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
+| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0` | Observed, not asserted: settles R3 | M08-T02 | Complete | Observed R057 | [End to end](#end-to-end-evidence) |
+| DDNS-095 | Corner | DDNS-092 with a fallback dialer | Ordinary IPv6 connection by AAAA | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
+| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off | Observed, not asserted: settles R4 | M08-T02 | Complete | Observed R057 | [End to end](#end-to-end-evidence) |

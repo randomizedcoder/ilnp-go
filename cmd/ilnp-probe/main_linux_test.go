@@ -315,7 +315,7 @@ func TestParse(t *testing.T) {
 		{description: "highest port", args: []string{"client", ilv, "4", "65535"},
 			expected: config{role: "client", addr: ilv, port: "65535", size: 4}},
 		{description: "flag after the role is an argument", args: []string{"client", "-ilnpnet", ilv, "4", "9002"}, message: usage},
-		{description: "unknown flag", args: []string{"-fallback", "client", ilv, "4", "9002"}, message: usage},
+		{description: "unknown flag", args: []string{"-strict", "client", ilv, "4", "9002"}, message: usage},
 		{description: "no arguments", args: nil, message: usage},
 		{description: "three arguments", args: []string{"client", ilv, "4"}, message: usage},
 		{description: "five arguments", args: []string{"client", ilv, "4", "9002", "x"}, message: usage},

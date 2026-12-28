@@ -160,11 +160,11 @@ system is absent there, so `nix flake check path:.` passes on each.
 | Emulated tests `test-go-unit-<target>` | ✓ | ✓ | — |
 | `ilnp-probe` | ✓ | ✓ | — |
 | `pdns-patched`, `pdns-test-server`, `test-pdns-ilnp` | ✓ | ✓ | — |
-| `moby-patched`, `test-upstream-moby` | ✓ | not tried | — |
+| `moby-patched`, `test-upstream-moby` | ✓ | `moby-patched` built, the check not tried | — |
 | `handover-baselines` | ✓ | ✓ | — |
 | [ILNP VM](#ilnp-vm): `ilnp-vm`, `ilnp-vm-check` | ✓ | built, not booted | ✓ |
-| [Docker guest](#with-docker): `ilnp-docker-vm`, `ilnp-docker-vm-check` | ✓ | not tried | not tried |
-| `ilnp-vm-kernel`, `ilnp-docker-kernel` | ✓ | not tried for the second | — |
+| [Docker guest](#with-docker): `ilnp-docker-vm`, `ilnp-docker-vm-check` | ✓ | built, not booted | ✓ |
+| `ilnp-vm-kernel`, `ilnp-docker-kernel` | ✓ | ✓ | — |
 | Kernels and the [handover lab](#linux-handover-lab) (`handover-*`, `test-handover-*`, `test-ilnp-*`) | ✓ | — | — |
 
 - **`ilnp-probe`** drives the Linux ILNP socket options; its sources are
@@ -287,7 +287,7 @@ QEMU has not run it there.
 | `ilnp-check` | The checks above |
 | `ilnp_tcp` | The C probe from the patched tree: `ilnp_tcp server\|client <address> 4\|12`, and `ilnp_tcp abi` lists the socket cases |
 | `ilnp-lookup`, `ilnp-trace` | As on the host |
-| `ilnp-probe` | The Go probe. Its client looks a name up and dials it: by default the lab's name, through a server on 127.0.0.1:5353. `-dns` and `-name` give another server and name. With an address alone, use `ilnp_tcp` |
+| `ilnp-probe` | The Go probe. Its client looks a name up and dials it: by default the lab's name, through a server on 127.0.0.1:5353. `-dns` and `-name` give another server and name, and `-fallback` lets the `-ilnpnet` client use ordinary IPv6 when the name has no ILNP records. With an address alone, use `ilnp_tcp` |
 | `ip`, `ethtool`, `tcpdump` | For the namespaces below |
 | `zcat /proc/config.gz` | The kernel's configuration |
 
@@ -334,6 +334,9 @@ Docker daemon needs added (`docker = true`): the memory controller, the
 bridge, netfilter with NAT and connection tracking. moby's
 `contrib/check-config.sh` finds nothing missing under "Generally
 Necessary". It is the kernel of the Docker guest.
+On arm64 three of those options are modules and not built in, because
+of the order in which Kconfig asks (`BRIDGE_NETFILTER`, `NFT_COMPAT`,
+the `ipvs` match). The guest loads them.
 
 On macOS this is the series built for arm64, which the lab never does.
 `ilnp-check` passing there is the only arm64 result: no handover has run
@@ -359,15 +362,49 @@ nix run path:.#ilnp-docker-vm-check   # runs `ilnp-docker-check`, powers off, ex
 | Kernel | The `vm` kernel plus what Docker needs, see [the kernel](#the-kernel) |
 | Memory | 3 GB: the images and the containers' layers are on the memory root |
 
-`ilnp-docker-check` runs moby's `contrib/check-config.sh` in the guest and
-fails if anything under "Generally Necessary" is missing. It then asks
+`ilnp-docker-check` first runs moby's `contrib/check-config.sh` in the
+guest, which must find nothing missing under "Generally Necessary", asks
 the daemon for its version, and runs a container from the loaded image.
+Then it makes two networks, one with the option and one without, and
+for each case two new containers, `client` and `server`. The client is
+`ilnp-probe -dns system -name server`: it finds the server by its name
+in Docker's DNS.
+
+| Case | What runs | Required |
+|---|---|---|
+| DDNS-090, 091 | A strict connection by name, with a 4-byte and a 12-byte nonce, through `ilnpnet` and through the socket options | Negotiated on both ends, a marker echoed, the SYN behind a destination option |
+| DDNS-092 | The same on the network without the option | `not an ILNPv6 host`, and no SYN sent |
+| DDNS-093 | A strict client to a listener that has not opted in | No connection. An ordinary client reaches the listener |
+| DDNS-095 | DDNS-092 with `-fallback` | An ordinary IPv6 connection to the address in the AAAA record |
+| DDNS-094 | DDNS-090 with checksum offload left on | Printed, not required |
+| DDNS-096 | DDNS-090 with `nf_conntrack_checksum` at 1 and at 0 | Printed, not required |
+
 Its last line is the verdict, which `ilnp-docker-vm-check` reads from
 the console:
 
 ```text
-ilnp-docker-check: PASS (kernel accepted by check-config.sh, daemon 29.10.1-ilnp-02a6a8329638, a container ran)
+ilnp-docker-check: PASS (DDNS-090 to 093 and 095 asserted, DDNS-094 and 096 observed)
 ```
+
+Two things to know before trying ILNP between containers by hand:
+
+- Each container must turn transmit checksum offload off on `eth0`:
+  `ethtool -K eth0 tx off`, which needs `NET_ADMIN`, or from the guest
+  with `nsenter --target <pid> --net`. With it on at either end the
+  connection times out. The host ends of the veth pairs need nothing.
+- Connection tracking does not follow an ILNP session while
+  `net.netfilter.nf_conntrack_checksum` is 1, the default. Two
+  containers on one network connect all the same. A published port or
+  a rule that needs the connection's state was not tried.
+
+The cases take about a minute in the guest on an idle host, and several
+times that on a loaded one. The
+[status record](../docs/docker-ilnp-dns-implementation-status.md#end-to-end-evidence)
+has a run.
+
+On macOS the guest is arm64, as with `ilnp-vm`, and its kernel, the
+daemon and the client are built by the Linux builder. The check passes
+there with the same results.
 
 The guest still has no network device. Containers reach each other over
 Docker's bridges inside the guest, and nothing outside it. `ilnp-check`

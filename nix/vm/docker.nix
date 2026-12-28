@@ -28,41 +28,23 @@ let
       docker.package
       pkgs.bash
       pkgs.coreutils
+      pkgs.ethtool
+      pkgs.gawk
       pkgs.gnugrep
       pkgs.gnused
       pkgs.gzip
+      pkgs.iproute2
+      pkgs.iptables
       pkgs.kmod
+      pkgs.procps
+      pkgs.tcpdump
+      pkgs.util-linux
     ];
-    text = ''
-      fail() {
-        echo "ilnp-docker-check: FAIL ($*)" >&2
-        exit 1
-      }
-      uname -srm
-      zcat /proc/config.gz | grep -x 'CONFIG_IPV6_ILNP=y'
-
-      # The kernel, as moby judges it: nothing under "Generally Necessary"
-      # may be missing. The script's exit status also counts its optional
-      # features, so read the section.
-      necessary=$(bash ${docker.checkConfig} 2>&1 | sed 's/\x1b\[[0-9;]*m//g' \
-        | sed -n '/^Generally Necessary:/,/^$/p')
-      echo "$necessary"
-      if grep -q 'missing' <<<"$necessary"; then
-        fail "the kernel lacks something Docker needs"
-      fi
-      grep -q 'cgroup hierarchy: cgroupv2' <<<"$necessary" || fail "no cgroup v2 hierarchy"
-
-      docker version --format 'daemon {{.Server.Version}}, client {{.Client.Version}}'
-      docker info --format 'storage {{.Driver}}, cgroup {{.CgroupDriver}} v{{.CgroupVersion}}, kernel {{.KernelVersion}}'
-      docker image inspect --format 'image {{index .RepoTags 0}}' ${image}
-
-      # A container from the loaded image, on the guest's kernel.
-      inside=$(docker run --rm --network none ${image} uname -r)
-      [[ $inside == "$(uname -r)" ]] || fail "the container reports kernel '$inside'"
-      echo "container: kernel $inside"
-
-      echo "ilnp-docker-check: PASS (kernel accepted by check-config.sh, daemon $(docker version --format '{{.Server.Version}}'), a container ran)"
-    '';
+    runtimeEnv = {
+      ILNP_IMAGE = image;
+      CHECK_CONFIG = docker.checkConfig;
+    };
+    text = builtins.readFile ./docker-check.sh;
   };
 in
 {

@@ -336,8 +336,10 @@ func TestParse(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got != tc.expected {
-				t.Fatalf("parse = %+v, %v; expected %+v", got, err, tc.expected)
+			expected := tc.expected
+			expected.dns, expected.name = defaultDNS, defaultName
+			if err != nil || got != expected {
+				t.Fatalf("parse = %+v, %v; expected %+v", got, err, expected)
 			}
 		})
 	}

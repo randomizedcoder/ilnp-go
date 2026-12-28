@@ -495,9 +495,36 @@ same PASS rule (`nix/vm/default.nix`).
 | Kernel | A new variant of `nix/kernel/ilnp.nix` with what Docker needs (bridge, netfilter NAT, connection tracking, the cgroup controllers). The existing kernels keep their derivations. Accepted when moby's `contrib/check-config.sh` passes in the guest |
 | Daemon | `virtualisation.docker` with `moby-patched` |
 | Images | Built by `dockerTools` and loaded at boot: the guest has no network |
-| Client | Needs a probe that reads `/etc/resolv.conf`. `ilnp-lookup` does. `ilnp-probe` has its server and name fixed (`cmd/ilnp-probe/main_linux.go:236-239`), so it gains a way to take both. That change gets table-driven tests of its own |
+| Client | Needs a probe that reads `/etc/resolv.conf`. `ilnp-lookup` does. `ilnp-probe` had its server and name fixed, so it takes both as [flags](#probe-flags) |
 | Cases | DDNS-090 to 096 |
 | Hosts | x86_64 Linux first. The guest is Linux on macOS too, so the same module should serve there |
+
+### Probe flags
+
+The client of `ilnp-probe` looks a name up and dials the address it
+finds. Two flags say where and what. Their defaults are the handover
+lab's, so the lab's command lines do not change. A server takes the
+flags and does not use them.
+
+| Flag | Value | Default |
+|---|---|---|
+| `-dns` | The DNS server, as `address:port`. Or `system`: the servers, search list and timeouts of `/etc/resolv.conf`, which in a container is what Docker wrote | `127.0.0.1:5353` |
+| `-name` | The name to look up | `node.ilnp.test.` |
+
+The rule of the lab stays: the client dials only if the first
+candidate has Locator preference 10 and is the address on the command
+line. A container's records have preference 10.
+
+The cases are rows of table-driven tests in
+`cmd/ilnp-probe/dns_linux_test.go`. They are not among the 67 cases of
+the [catalogue](#test-case-catalogue).
+
+| Cases | Test | Checks |
+|---|---|---|
+| PROBE-001 to 029 | `TestParseDNS` | The flags on the command line: 9 positive, 6 boundary, 6 negative and 8 corner rows |
+| PROBE-040 to 043 | `TestLookups` | The resolver built from `-dns`: one attempt and two seconds for a named server, `resolv.conf` for `system` |
+| PROBE-050 to 059 | `TestTarget` | The raw client asks the given server for the given name, and refuses any address but the expected one |
+| PROBE-060 to 062 | `TestILNPNetLookup` | The `-ilnpnet` client asks the given server for the given name |
 
 ## Phases
 

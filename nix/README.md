@@ -285,7 +285,7 @@ QEMU has not run it there.
 | `ilnp-check` | The checks above |
 | `ilnp_tcp` | The C probe from the patched tree: `ilnp_tcp server\|client <address> 4\|12`, and `ilnp_tcp abi` lists the socket cases |
 | `ilnp-lookup`, `ilnp-trace` | As on the host |
-| `ilnp-probe` | The Go probe. Its client dials the lab's DNS name through a server on 127.0.0.1:5353, so by hand use `ilnp_tcp` |
+| `ilnp-probe` | The Go probe. Its client looks a name up and dials it: by default the lab's name, through a server on 127.0.0.1:5353. `-dns` and `-name` give another server and name. With an address alone, use `ilnp_tcp` |
 | `ip`, `ethtool`, `tcpdump` | For the namespaces below |
 | `zcat /proc/config.gz` | The kernel's configuration |
 

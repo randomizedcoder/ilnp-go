@@ -1,6 +1,6 @@
 # Docker ILNP DNS implementation status
 
-**16 of 23 tasks complete · 6 of 9 phases complete · 60 of 67 cases verified**
+**17 of 23 tasks complete · 6 of 9 phases complete · 60 of 67 cases verified**
 
 M00 to M04 and M06 are complete. The six decisions are taken. The resolver
 answers NID and L64 queries for the names of a network that has the
@@ -27,7 +27,7 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 16 of 23 |
+| Tasks complete | 17 of 23 |
 | Cases asserted / observed only | 65 / 2 |
 | Cases observed | 0 of 2 |
 | Cases implemented / passed / failed / inconclusive | 60 / 60 / 0 / 0 |
@@ -59,7 +59,7 @@ counted as planned and can never count as passed.
 | [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [2/2](#m04-register) | 5/5 | Complete |
 | [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [1/2](#m05-register) | — | In progress |
 | [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [3/3](#m06-register) | — | Complete |
-| [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [0/3](#m07-register) | — | Not started |
+| [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [1/3](#m07-register) | — | In progress |
 | [M08 End to end and acceptance](docker-ilnp-dns-implementation-plan.md#m08-end-to-end-and-acceptance) | [0/3](#m08-register) | 0/7 | Not started |
 
 ## Updating this record
@@ -192,6 +192,9 @@ listed too. They are marked, and no verdict rests on one.
 | R040 | 2026-12-28 | `1d0e746829`, the second commit of C01 | The R023 command with `TESTFLAGS='-count=1'` | Pass: 267 tests, 0 failures, none skipped | [Series](#series-evidence) |
 | R041 | 2026-12-28 | C01 | The R023 command with `TESTFLAGS='-count=1'` | Pass: 267 tests, 0 failures, none skipped. DDNS-001 to 010, 020 to 045 and 060 to 078 | [Series](#series-evidence) |
 | R042 | 2026-12-28 | Tree of increment 8 as committed | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Nix build](#nix-build-evidence) |
+| R043 | 2026-12-28 | Working tree of increment 9 | 14 changes to `cmd/ilnp-probe/main_linux.go`, one at a time, each followed by `go test -count=1 -v ./cmd/ilnp-probe` | All 14 caught by a `PROBE` row | [Probe](#probe-evidence) |
+| R044 | 2026-12-28 | Working tree of increment 9 | `go test -count=1 -v ./cmd/ilnp-probe` | Pass: 46 `PROBE` rows, and the package's other tests | [Probe](#probe-evidence) |
+| R045 | 2026-12-28 | Tree of increment 9, before this record was updated | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Probe](#probe-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -711,6 +714,55 @@ a daemon. Those are R041 and R034, in moby's development container.
 `moby-patched` and the check are Linux outputs. They were built on
 x86_64 only.
 
+### Probe evidence
+
+`ilnp-probe` takes `-dns` and `-name`. The design has the
+[flags and the cases](docker-ilnp-dns-design.md#probe-flags). R044, on
+the tree of increment 9:
+
+```text
+$ go test -count=1 -v ./cmd/ilnp-probe
+TestParseDNS: 29 rows pass, 0 fail
+TestLookups: 4 rows pass, 0 fail
+TestTarget: 10 rows pass, 0 fail
+TestILNPNetLookup: 3 rows pass, 0 fail
+all tests of the package: 139 rows pass, 0 fail
+ok  	github.com/randomizedcoder/ilnp-go/cmd/ilnp-probe	0.082s
+```
+
+The 20 rows of `TestParse`, which were there before, pass unchanged but
+for the default server and name that each now expects. The lab's
+command lines are the same: the probe is called with no new flag.
+
+R043 changes the code 14 times, one change at a time, and runs the
+package. A change counts as caught only if it compiles and a `PROBE`
+row fails:
+
+```text
+killed: the raw client looks the lab name up: PROBE-051 PROBE-052 PROBE-053 PROBE-054 PROBE-055 PROBE-056 PROBE-057 PROBE-058 PROBE-059
+killed: the ilnpnet client dials the lab name: PROBE-061 PROBE-062
+killed: the resolver keeps the lab server: PROBE-041 PROBE-042 PROBE-050 PROBE-051 PROBE-052 PROBE-053 PROBE-054 PROBE-056 PROBE-057 PROBE-059 PROBE-060 PROBE-061 PROBE-062
+killed: system is treated as a named server: PROBE-043
+killed: every server is taken from resolv.conf: PROBE-040 PROBE-041 PROBE-042 PROBE-050 PROBE-051 PROBE-052 PROBE-053 PROBE-054 PROBE-056 PROBE-057 PROBE-059 PROBE-060 PROBE-061 PROBE-062
+killed: two attempts: PROBE-040 PROBE-041 PROBE-042
+killed: server port 0 accepted: PROBE-012
+killed: the server is not checked: PROBE-012 PROBE-013 PROBE-016 PROBE-017 PROBE-018 PROBE-019 PROBE-020 PROBE-021 PROBE-022
+killed: the server is kept as written: PROBE-022
+killed: an empty name accepted: PROBE-015
+killed: the default server is another: PROBE-001 PROBE-006 PROBE-014 PROBE-028 PROBE-029 PROBE-040
+killed: the default name is another: PROBE-001 PROBE-003 PROBE-005 PROBE-010 PROBE-011 PROBE-022 PROBE-023 PROBE-024
+killed: the name is ignored by the flag: PROBE-001 PROBE-002 PROBE-003 PROBE-004 PROBE-005 PROBE-006 PROBE-007 PROBE-008 PROBE-009 PROBE-010 PROBE-011 PROBE-014 PROBE-022 PROBE-023 PROBE-024 PROBE-028 PROBE-029
+killed: pick is skipped: PROBE-054 PROBE-056
+file restored
+```
+
+R045 is `nix flake check path:. -L`: `all checks passed!`. The package
+runs there natively, under the race detector, and emulated on arm64,
+riscv64 and big-endian s390x.
+
+Not checked here: a lookup with `-dns system` against a real
+`/etc/resolv.conf`. That is DDNS-090, in the guest.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -725,6 +777,7 @@ x86_64 only.
 | 2026-12-28 | M04-T01, M04-T02 | Rows in `container-dns.md` and `network-common.md`. `TestILNPDNS` with containers, and `TestILNPNetworkCreate` through the API | R030, R031, R032, R033, F005 |
 | 2026-12-28 | M05-T01 | The series shaped into four signed-off commits. Each checked on its own. Every moby case run again on the tip, C01 | R034, R040, R041 |
 | 2026-12-28 | M06-T02, M06-T03 | Pin `moby` in `upstream/pins.json`, the four patch files, `nix/upstream/moby.nix`, package `moby-patched`, check `test-upstream-moby`, and the Docker section of `upstream/README.md` | R036, R037, R038, R039 |
+| 2026-12-28 | M07-T01 | `ilnp-probe` flags `-dns` and `-name`, with the lab's values as defaults. Four tables, 46 rows | R043, R044, R045 |
 
 ## Registers
 
@@ -886,7 +939,7 @@ what the specification's rows about `POST /networks/create` rest on.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| M07-T01 | Let `ilnp-probe` take its DNS server and name | Not started | — | — | — |
+| M07-T01 | Let `ilnp-probe` take its DNS server and name | Complete | Increment 9 of pull request 46 | R043, R044, R045 | Flags `-dns` and `-name`. `-dns system` reads `/etc/resolv.conf`. 46 `PROBE` rows, 14 mutations caught |
 | M07-T02 | Add a Docker-capable kernel | Not started | — | — | — |
 | M07-T03 | Add the guest | Not started | — | — | — |
 

@@ -1,11 +1,12 @@
 # Docker ILNP DNS implementation status
 
-**5 of 23 tasks complete · 2 of 9 phases complete · 10 of 67 cases verified**
+**8 of 23 tasks complete · 3 of 9 phases complete · 29 of 67 cases verified**
 
-M00 and M01 are complete. The six decisions are taken. The untouched
-resolver
-tests pass at the pin, and DDNS-042 fails there with SERVFAIL, as the
-design says it must until the resolver answers ILNP queries.
+M00, M01 and M02 are complete. The six decisions are taken. The
+untouched resolver tests pass at the pin, and DDNS-042 fails there with
+SERVFAIL, as the design says it must until the resolver answers ILNP
+queries. The record derivation and the network option are written and
+their 29 cases pass.
 
 The moby work is on the local branch `libnet-ilnp-dns`. Its commits are
 work commits until
@@ -21,11 +22,11 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 5 of 23 |
+| Tasks complete | 8 of 23 |
 | Cases asserted / observed only | 65 / 2 |
 | Cases observed | 0 of 2 |
-| Cases implemented / passed / failed / inconclusive | 11 / 10 / 1 / 0 |
-| Cases not run | 56 |
+| Cases implemented / passed / failed / inconclusive | 30 / 29 / 1 / 0 |
+| Cases not run | 37 |
 | Open decisions | 0 |
 | Open findings | 0 |
 
@@ -33,11 +34,11 @@ cases. This record holds their state and the evidence.
 
 | Class | Planned | Implemented | Passed | Failed |
 |---|---:|---:|---:|---:|
-| Positive | 14 | 2 | 2 | 0 |
-| Negative | 19 | 3 | 3 | 0 |
-| Boundary | 14 | 3 | 3 | 0 |
-| Corner | 20 | 3 | 2 | 1 |
-| Total | 67 | 11 | 10 | 1 |
+| Positive | 14 | 5 | 5 | 0 |
+| Negative | 19 | 9 | 9 | 0 |
+| Boundary | 14 | 7 | 7 | 0 |
+| Corner | 20 | 9 | 8 | 1 |
+| Total | 67 | 30 | 29 | 1 |
 
 The two observed cases, DDNS-094 (Boundary) and DDNS-096 (Corner), are
 counted as planned and can never count as passed.
@@ -48,7 +49,7 @@ counted as planned and can never count as passed.
 |---|---|---|---|
 | [M00 Baseline and decisions](docker-ilnp-dns-implementation-plan.md#m00-baseline-and-decisions) | [3/3](#m00-register) | — | Complete |
 | [M01 Record derivation](docker-ilnp-dns-implementation-plan.md#m01-record-derivation) | [1/1](#m01-register) | 10/10 | Complete |
-| [M02 Option and validation](docker-ilnp-dns-implementation-plan.md#m02-option-and-validation) | [0/3](#m02-register) | 0/19 | Not started |
+| [M02 Option and validation](docker-ilnp-dns-implementation-plan.md#m02-option-and-validation) | [3/3](#m02-register) | 19/19 | Complete |
 | [M03 Backend and replies](docker-ilnp-dns-implementation-plan.md#m03-backend-and-replies) | [0/3](#m03-register) | 0/26 | Not started |
 | [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [0/2](#m04-register) | 0/5 | Not started |
 | [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [0/2](#m05-register) | — | Not started |
@@ -89,6 +90,7 @@ counted as planned and can never count as passed.
 | C00 | `02a6a8329638181e54b7e3d9afbcd70a99bba381` (`master`) | None | `77df0a8` | Go 1.27.4 on the host. Go 1.27.5 in moby's development container (`Dockerfile:3`) | The unpatched pin the design was written against |
 | W01 | `de75c22c48`, a work commit on `libnet-ilnp-dns` | None | — | The same | The pin plus the DDNS-042 test. Local only |
 | W02 | `637a21e4e7`, a work commit on `libnet-ilnp-dns` | None | — | The same | W01 plus the derivation and its table. Local only |
+| W03 | `009c638379`, a work commit on `libnet-ilnp-dns` | None | — | The same | W02 plus the option, its three validation stages and their table. Local only |
 
 ## Decisions
 
@@ -144,9 +146,14 @@ listed too. They are marked, and no verdict rests on one.
 | R005 | 2026-12-28 | C00 | `nix build --impure -f moby-spike.nix`: the `docker_29.moby` recipe of the flake's nixpkgs with `src` set to the pin | Pass: built in 58 seconds | [Build spike](#build-spike-evidence) |
 | R006 | 2026-12-28 | Working tree at W02 | `go test -count=1 -v -run TestILNPRecords ./daemon/libnetwork`, no root | Pass. Repeated on a clean checkout as R013 | — |
 | R007 | 2026-12-28 | C00 | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | Pass: 190 tests, 0 failures | [Baseline](#baseline-evidence) |
+| R008 | 2026-12-28 | Working tree at W03 | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork TESTFLAGS='-test.run TestILNPNetworkOption'` | Pass, 19 rows. Repeated on a clean checkout as R011 | — |
+| R009 | 2026-12-28 | Working tree at W03, one mutation at a time | The R008 command after each of four changes | Every mutation fails at least one row. Repeated on a clean checkout, with more mutations, as R015 | — |
+| R010 | 2026-12-28 | W03 | `go test -count=1 -v -run TestILNPRecords ./daemon/libnetwork`, no root | Pass: DDNS-001 to 010 still pass | — |
+| R011 | 2026-12-28 | W03 | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | 223 tests, 2 failures: DDNS-042 and its parent test, wanted until M03-T02. DDNS-060 to 078 pass. The 190 baseline tests pass | [Option validation](#option-validation-evidence) |
 | R012 | 2026-12-28 | W01 | `go test -count=1 -v -run TestILNPReplies ./daemon/libnetwork`, no root | Fail, SERVFAIL: the failure M00-T03 wants | [Baseline](#baseline-evidence) |
 | R013 | 2026-12-28 | W02 | `go test -count=1 -v -run TestILNPRecords ./daemon/libnetwork`, no root | Pass: DDNS-001 to 010 | [Derivation](#derivation-evidence) |
 | R014 | 2026-12-28 | W02, one mutation at a time | The R013 command after each of eight changes to `resolver_ilnp.go` | Every mutation fails at least one row | [Derivation](#derivation-evidence) |
+| R015 | 2026-12-28 | W03, one mutation at a time | The R008 command after each of ten changes to the validation | Every mutation fails at least one row | [Option validation](#option-validation-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped. The IDs missing from this table belong to tasks
@@ -279,6 +286,77 @@ No single mutation fails DDNS-005. The zero `netip.Addr` is refused
 twice, as not IPv6 and as a zero Node Identifier, so one check can go
 and the row still passes.
 
+### Option validation evidence
+
+R011, the whole `./daemon/libnetwork` unit suite at `009c638379`, in
+moby's development container, on a clean checkout:
+
+```text
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-060_option_true,_IPv6_on,_one_/64_subnet (0.02s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-061_option_1 (0.01s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-062_option_true,_IPv6_off (0.00s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-063_option_yes,_not_a_Go_bool (0.00s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-064_option_true,_bridge_driver,_scope_Swarm,_on_a_node_that_is_not_in_a_Swarm (0.02s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-065_IPv6_subnet_/64 (0.01s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-066_IPv6_subnet_/63 (0.00s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-067_IPv6_subnet_/65 (0.00s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-068_two_IPv6_subnets,_a_/64_and_an_/80 (0.00s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-069_option_false,_an_/80_subnet (0.05s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-070_option_absent (0.05s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-071_option_true,_IPv4_off (0.04s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-072_option_true,_no_subnet_given,_default_pool_of_/64s (0.02s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-073_option_true,_no_subnet_given,_the_only_default_IPv6_pool_is_one_/80 (0.02s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-074_after_DDNS-073_fails,_a_create_on_the_same_controller_without_the_option (0.02s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-075_a_network_from_a_configuration_network_that_has_option_true,_IPv6_on_and_a_/64 (0.21s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-076_a_configuration_network_with_option_yes (0.03s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-077_a_network_from_a_configuration_network_that_has_option_true_and_an_/80 (0.01s)
+PASS daemon/libnetwork.TestILNPNetworkOption/DDNS-078_option_true,_overlay_driver,_whose_data_scope_is_global (0.05s)
+FAIL daemon/libnetwork.TestILNPReplies/DDNS-042_NID_query_for_a_Docker_name,_no_upstream_configured_and_forwarding_off (0.00s)
+FAIL daemon/libnetwork.TestILNPReplies (0.00s)
+DONE 223 tests, 2 failures in 39.659s
+```
+
+223 is the baseline's 190, the 20 of `TestILNPNetworkOption`, the 11 of
+`TestILNPRecords` and the 2 of `TestILNPReplies`. The two failures are
+the DDNS-042 row and its parent, which stay red until M03-T02.
+
+How each row is checked:
+
+- Every row goes through `Controller.NewNetwork` on its own controller,
+  in its own network namespace.
+- A row that must fail compares the stage with the one the catalogue
+  names. The stage is read from the error text, and the error must be
+  an invalid-parameter error that names the option.
+- "Records published" is checked here as the network's own answer,
+  `ilnpEnabled()`. The records themselves are checked in M03 on a real
+  sandbox and in M04 with containers.
+- DDNS-064 runs on a node that is not in a Swarm, so without stage 2 it
+  would fail with "swarm is not active" instead.
+- DDNS-074 expects the second network to get the one IPv4 /24 and the
+  one IPv6 /80 that the controller has. It can only if the failed
+  create gave them back.
+
+R015 checks that the rows can fail. Each line is one change to the
+code, and the rows that then fail:
+
+| Mutation | Rows that fail |
+|---|---|
+| Skip stage 1 | DDNS-076 |
+| Skip stage 2 | DDNS-062, 064, 066, 067, 068, 077, 078 |
+| Skip stage 3 | DDNS-073, 074 |
+| Do not release the pools when create fails | DDNS-074 |
+| Accept any option value | DDNS-063, 076 |
+| Do not require IPv6 | DDNS-062 |
+| Allow a driver with global data scope | DDNS-078 |
+| Allow a Swarm scoped network | DDNS-064 |
+| Accept a prefix shorter than /64 | DDNS-066 |
+| Accept a prefix longer than /64 | DDNS-067, 068, 073, 074, 077 |
+
+Stage 1 is pinned by DDNS-076 alone. Without stage 1, DDNS-063 is still
+rejected, by stage 2 with the same message, and the row passes. A
+config-only network never reaches stage 2, so DDNS-076 has no second
+net.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -288,6 +366,7 @@ and the row still passes.
 | 2026-12-28 | M00-T01, M00-T02, M00-T03 | Decisions recorded. Branch and worktrees made. Baseline taken. DDNS-042 written and seen to fail | R002, R007, R012, F002, F003 |
 | 2026-12-28 | M06-T01 | Build spike: the nixpkgs recipe builds the pin | R005 |
 | 2026-12-28 | M01-T01 | `ilnpFromAddr` and `ilnpValueSets`, with their table | R013, R014 |
+| 2026-12-28 | M02-T01, M02-T02, M02-T03 | The option, its three validation stages, and their table | R011, R015 |
 
 ## Registers
 
@@ -332,31 +411,31 @@ description and expected outcome are the design's words.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| M02-T01 | Add the option and stage 1 | Not started | — | — | — |
-| M02-T02 | Add stages 2 and 3 to `Controller.NewNetwork` | Not started | — | — | — |
-| M02-T03 | Test network create | Not started | — | — | — |
+| M02-T01 | Add the option and stage 1 | Complete | `009c638379` | R011, R015 | Label `netlabel.ILNP`. On Windows the option set to true is rejected |
+| M02-T02 | Add stages 2 and 3 to `Controller.NewNetwork` | Complete | `009c638379` | R011, R015 | Stage 2 before the Swarm redirect, stage 3 after the IPAM release is deferred |
+| M02-T03 | Test network create | Complete | `009c638379` | R011, R015 | Needs root: `make test-unit` only |
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-060 | Positive | Option `true`, IPv6 on, one /64 subnet | Created, records published | M02-T03 | Not started | Not run | — |
-| DDNS-061 | Positive | Option `1` | As DDNS-060 | M02-T03 | Not started | Not run | — |
-| DDNS-062 | Negative | Option `true`, IPv6 off | Create fails at stage 2 | M02-T03 | Not started | Not run | — |
-| DDNS-063 | Negative | Option `yes`, not a Go bool | Create fails at stage 1 | M02-T03 | Not started | Not run | — |
-| DDNS-064 | Negative | Option `true`, bridge driver, scope Swarm | Create fails at stage 2, before the Swarm redirect and the "swarm is not active" error | M02-T03 | Not started | Not run | — |
-| DDNS-065 | Boundary | IPv6 subnet /64 | Created | M02-T03 | Not started | Not run | — |
-| DDNS-066 | Boundary | IPv6 subnet /63 | Create fails at stage 2 | M02-T03 | Not started | Not run | — |
-| DDNS-067 | Boundary | IPv6 subnet /65 | Create fails at stage 2 | M02-T03 | Not started | Not run | — |
-| DDNS-068 | Boundary | Two IPv6 subnets, a /64 and an /80 | Create fails at stage 2 | M02-T03 | Not started | Not run | — |
-| DDNS-069 | Corner | Option `false`, a /80 subnet | Created, no records | M02-T03 | Not started | Not run | — |
-| DDNS-070 | Corner | Option absent | Created, no records, replies as DDNS-026 | M02-T03 | Not started | Not run | — |
-| DDNS-071 | Corner | Option `true`, IPv4 off | Created, records published | M02-T03 | Not started | Not run | — |
-| DDNS-072 | Corner | Option `true`, no subnet given, default pool of /64s (`daemon/daemon.go:1825-1834`) | Created: stage 3 passes. Records published | M02-T03 | Not started | Not run | — |
-| DDNS-073 | Corner | Option `true`, no subnet given, the only default IPv6 pool is one /80 | Stages 1 and 2 pass. Create fails at stage 3 | M02-T03 | Not started | Not run | — |
-| DDNS-074 | Corner | After DDNS-073 fails, a create on the same controller without the option | Created with that /80. The failed create released its IPv4 and IPv6 pools | M02-T03 | Not started | Not run | — |
-| DDNS-075 | Positive | A `--config-from` network. Its config-only network has option `true`, IPv6 on and a /64 | Both created, records published | M02-T03 | Not started | Not run | — |
-| DDNS-076 | Negative | A config-only network with option `yes` | Create of the config-only network fails at stage 1 | M02-T03 | Not started | Not run | — |
-| DDNS-077 | Negative | A `--config-from` network. Its config-only network has option `true` and an /80 | The config-only network is created. The network made from it fails at stage 2 | M02-T03 | Not started | Not run | — |
-| DDNS-078 | Negative | Option `true`, overlay driver, whose data scope is global | Create fails at stage 2 | M02-T03 | Not started | Not run | — |
+| DDNS-060 | Positive | Option `true`, IPv6 on, one /64 subnet | Created, records published | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-061 | Positive | Option `1` | As DDNS-060 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-062 | Negative | Option `true`, IPv6 off | Create fails at stage 2 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-063 | Negative | Option `yes`, not a Go bool | Create fails at stage 1 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-064 | Negative | Option `true`, bridge driver, scope Swarm | Create fails at stage 2, before the Swarm redirect and the "swarm is not active" error | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-065 | Boundary | IPv6 subnet /64 | Created | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-066 | Boundary | IPv6 subnet /63 | Create fails at stage 2 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-067 | Boundary | IPv6 subnet /65 | Create fails at stage 2 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-068 | Boundary | Two IPv6 subnets, a /64 and an /80 | Create fails at stage 2 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-069 | Corner | Option `false`, a /80 subnet | Created, no records | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-070 | Corner | Option absent | Created, no records, replies as DDNS-026 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-071 | Corner | Option `true`, IPv4 off | Created, records published | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-072 | Corner | Option `true`, no subnet given, default pool of /64s (`daemon/daemon.go:1825-1834`) | Created: stage 3 passes. Records published | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-073 | Corner | Option `true`, no subnet given, the only default IPv6 pool is one /80 | Stages 1 and 2 pass. Create fails at stage 3 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-074 | Corner | After DDNS-073 fails, a create on the same controller without the option | Created with that /80. The failed create released its IPv4 and IPv6 pools | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-075 | Positive | A `--config-from` network. Its config-only network has option `true`, IPv6 on and a /64 | Both created, records published | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-076 | Negative | A config-only network with option `yes` | Create of the config-only network fails at stage 1 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-077 | Negative | A `--config-from` network. Its config-only network has option `true` and an /80 | The config-only network is created. The network made from it fails at stage 2 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
+| DDNS-078 | Negative | Option `true`, overlay driver, whose data scope is global | Create fails at stage 2 | M02-T03 | Complete | Pass R011 | [Option validation](#option-validation-evidence) |
 
 ### M03 register
 

@@ -1,6 +1,6 @@
 # ILNP records in Docker's embedded DNS
 
-**Design, reviewed · no code written yet · Docker Engine (moby) at `02a6a8329638`**
+**Design, reviewed · implementation in progress · Docker Engine (moby) at `02a6a8329638`**
 
 Can one container reach another over ILNP by name? Not today. Containers
 share the host kernel, so on an ILNP kernel their sockets can already opt
@@ -26,7 +26,7 @@ records progress, as for the
 | Which query gets which reply | [Replies](#d4-replies) |
 | Unit test tables | [Test case catalogue](#test-case-catalogue) |
 | How the patch is pinned, built and proven | [Repository layout and Nix](#repository-layout-and-nix) |
-| What is unknown or left out | [Limits and risks](#limits-and-risks) and [open questions](#open-questions) |
+| What is unknown or left out | [Limits and risks](#limits-and-risks) and [decided questions](#decided-questions) |
 
 ## Scope
 
@@ -289,7 +289,7 @@ A new `handleILNPQuery` takes the four types in the `serveDNS` switch.
 | R3 | veth needs `ethtool -K <dev> tx off`, or an ILNP connection times out (`nix/README.md:315-318`) | A container needs `NET_ADMIN` and `ethtool` to turn it off on `eth0` | The Nix test does it and records whether the host end needs it too. Kernel follow-up: turn checksum offload off at opt-in, as patch 0015 does for GSO |
 | R4 | An ILNP checksum leaves the locators out. Connection tracking validates checksums, and every container namespace has NAT rules for 127.0.0.11 (`resolver_unix.go:21-34`) | Packets may be marked invalid, and dropped where a rule drops invalid packets | Measure in the Nix test, with `nf_conntrack_checksum` on and off |
 | R5 | Docker needs bridge, netfilter NAT and more in the kernel. The `ilnp-vm` kernel is a `defconfig` with modules off (`nix/kernel/ilnp.nix:39-41`) | The current guest cannot run Docker | A Docker-capable kernel variant, see [Nix](#end-to-end-check) |
-| R6 | The fork's `libnet-resolver-metrics` branch is not merged and changes 110 lines of `resolver.go` | Conflict when both land | Base on `master`. See [open questions](#open-questions) |
+| R6 | The fork's `libnet-resolver-metrics` branch is not merged and changes 110 lines of `resolver.go` | Conflict when both land | Base on `master`. See [decided questions](#decided-questions) |
 | R7 | The option is accepted on a kernel without ILNP | Records are published that no socket can use. Strict clients fail, clients with a fallback use AAAA | Document |
 
 ## Tests
@@ -489,14 +489,15 @@ same PASS rule (`nix/vm/default.nix`).
 | 4 | Mobility: `docker network connect` and `disconnect` as a handover, L64 TTL lowered |
 | Later | A per-container override. L32 if the Linux port gains ILNPv4 |
 
-## Open questions
+## Decided questions
 
-1. **Option name.** `com.docker.network.ilnp`, or a name that says DNS,
-   such as `com.docker.network.dns.ilnp`?
-2. **Base.** `master`, or on top of `libnet-resolver-metrics` if that
-   lands first?
-3. **L64 TTL.** 600 seconds matches AAAA. Phase 4 needs less. Lower it
-   now?
-4. **Empty replies on every network.** D4 changes behaviour for networks
-   that never set the option. Limit it to ILNP networks instead, and
-   accept SERVFAIL elsewhere?
+The owner answered these on 27 December 2026. The
+[status record](docker-ilnp-dns-implementation-status.md#decisions) holds
+the same answers.
+
+| Question | Answer |
+|---|---|
+| Option name: `com.docker.network.ilnp`, or a name that says DNS | `com.docker.network.ilnp` |
+| Base of the branch: `master`, or on top of `libnet-resolver-metrics` | `master`, at the pin |
+| L64 TTL: 600 seconds as AAAA, or lower for phase 4 | 600 seconds. Phase 4 can lower it |
+| Empty replies for Docker names on every network, or only on ILNP networks | Every network, as [D4](#d4-replies) describes |

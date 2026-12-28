@@ -37,13 +37,16 @@ lists each one with its task and verdict.
 **moby** means the fork, `randomizedcoder/moby`, in a git worktree of
 `~/Downloads/moby`. **ilnp-go** means this repository. Moby paths below
 are relative to `daemon/libnetwork/` unless they start with `daemon/`,
-`docs/`, `integration/` or `contrib/`.
+`integration/` or `contrib/`. The DNS spec is
+`daemon/libnetwork/docs/spec/container-dns.md`.
 
 ## Rules for the work
 
 | Where | Rule |
 |---|---|
 | moby | Work in a separate worktree. The main checkout has other branches, worktrees and untracked files that are not part of this work |
+| moby | A recorded run uses a second, clean checkout of the commit under test. The development container mounts the directory `make` runs in, so a run in the working tree tests whatever is on disk at that moment |
+| moby | `make` targets take `BIND_GIT=1` in a git worktree, so the shared git directory is mounted too (`Makefile:103-107`). `make validate` needs `VALIDATE_ORIGIN_BRANCH` set to the pin, or it fetches `moby/moby` |
 | moby | Every commit has a `Signed-off-by` trailer for Dave Seddon. No `Co-Authored-By` trailer for an AI. Subjects start with `libnetwork:` and are imperative. No issue or pull request numbers in commit messages |
 | moby | Commits are atomic: each one builds and passes its own tests |
 | moby | `vendor/` is not edited by hand. This change needs no vendor change |
@@ -82,7 +85,7 @@ subtest per row.
 
 | Tests | Needs | Command |
 |---|---|---|
-| Derivation, replies | Nothing: no root, no namespace | `go test` in the worktree, `make test-unit`, and `checks.test-upstream-moby` in the Nix sandbox |
+| Derivation, replies | Nothing: no root, no namespace | `go test -run` by test name in the worktree, `make test-unit`, and `checks.test-upstream-moby` in the Nix sandbox. Without root the package cannot run whole: `TestDNSIPQuery` fails and `TestDNSProxyServFail` then hangs |
 | Option validation, sandbox backend | Root: they create a network namespace | `make test-unit` (moby's development container) |
 | Integration | A daemon and containers | `make test-integration` |
 | End to end | The ILNP kernel | `nix run path:.#ilnp-docker-vm-check` |
@@ -94,7 +97,7 @@ need Docker on the development machine.
 
 **moby and ilnp-go** · Start here
 
-- [ ] **M00-T01** Close the open questions. Record an answer for each of the design's four [open questions](docker-ilnp-dns-design.md#open-questions) and for the git author of the moby commits. Until answered, work to the proposals: `com.docker.network.ilnp`, base `master`, TTL 600, empty replies on every network. Update the design in the same pull request as the answer.
+- [ ] **M00-T01** Close the open questions. Record an answer for each of the design's four [questions](docker-ilnp-dns-design.md#decided-questions) and for the git author of the moby commits. Until answered, work to the proposals: `com.docker.network.ilnp`, base `master`, TTL 600, empty replies on every network. Update the design in the same pull request as the answer.
 - [ ] **M00-T02** Make the worktree and the baseline. Branch `libnet-ilnp-dns` from the pinned commit in a new worktree. Run the existing resolver tests untouched. Record the Go version, how the tests were run, and which resolver tests pass without root.
 - [ ] **M00-T03** Record today's behaviour as a test. Write DDNS-042 first, against the unchanged resolver: an NID query for a Docker name with no upstream. It must fail, reporting SERVFAIL. Keep the output as the baseline.
 
@@ -128,7 +131,7 @@ go test -count=1 -run TestILNPRecords ./daemon/libnetwork
 **Exit check** — DDNS-060 to DDNS-078 pass. Each failing row is rejected at the stage the catalogue names, and the error names the option. After DDNS-073, DDNS-074 gets the same /80.
 
 ```sh
-make test-unit TESTDIRS=./daemon/libnetwork TESTFLAGS='-test.run TestILNPNetworkOption'
+BIND_GIT=1 make test-unit TESTDIRS=./daemon/libnetwork TESTFLAGS='-test.run TestILNPNetworkOption'
 ```
 
 ## M03 Backend and replies
@@ -143,7 +146,7 @@ make test-unit TESTDIRS=./daemon/libnetwork TESTFLAGS='-test.run TestILNPNetwork
 
 ```sh
 go test -count=1 -run 'TestILNP|TestReplySERVFAIL|TestProxyNXDOMAIN' ./daemon/libnetwork
-make test-unit TESTDIRS=./daemon/libnetwork
+BIND_GIT=1 make test-unit TESTDIRS=./daemon/libnetwork
 ```
 
 ## M04 Spec and integration tests
@@ -156,8 +159,8 @@ make test-unit TESTDIRS=./daemon/libnetwork
 **Exit check** — The five rows pass against a real daemon, and moby's own checks pass on the branch.
 
 ```sh
-make test-integration TEST_FILTER=TestILNP
-make validate
+BIND_GIT=1 make test-integration TEST_FILTER=TestILNP
+BIND_GIT=1 VALIDATE_ORIGIN_BRANCH=02a6a8329638 make validate
 ```
 
 ## M05 Fork pull request

@@ -1,11 +1,16 @@
 # Docker ILNP DNS implementation status
 
-**0 of 23 tasks complete · 0 of 9 phases complete · 0 of 67 cases verified**
+**3 of 23 tasks complete · 1 of 9 phases complete · 0 of 67 cases verified**
 
-Nothing is implemented yet. The [design](docker-ilnp-dns-design.md)
-passed review on 27 December 2026, after one finding (F001) changed how
-the option is validated. The next task is
-[M00-T01](docker-ilnp-dns-implementation-plan.md#m00-baseline-and-decisions): five decisions are open below.
+M00 is complete. The six decisions are taken. The untouched resolver
+tests pass at the pin, and DDNS-042 fails there with SERVFAIL, as the
+design says it must until the resolver answers ILNP queries.
+
+The moby work is on the local branch `libnet-ilnp-dns`. Its commits are
+work commits until
+[M05-T01](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request)
+shapes the series, so the hashes below will change. Nothing is pushed to
+the fork.
 
 The [plan](docker-ilnp-dns-implementation-plan.md) defines the tasks. The design's
 [catalogue](docker-ilnp-dns-design.md#test-case-catalogue) defines the
@@ -15,11 +20,12 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 0 of 23 |
+| Tasks complete | 3 of 23 |
 | Cases asserted / observed only | 65 / 2 |
-| Cases implemented / passed / failed / inconclusive | 0 / 0 / 0 / 0 |
-| Cases not run | 67 |
-| Open decisions | 5 |
+| Cases observed | 0 of 2 |
+| Cases implemented / passed / failed / inconclusive | 1 / 0 / 1 / 0 |
+| Cases not run | 66 |
+| Open decisions | 0 |
 | Open findings | 0 |
 
 ### Coverage by test class
@@ -29,8 +35,8 @@ cases. This record holds their state and the evidence.
 | Positive | 14 | 0 | 0 | 0 |
 | Negative | 19 | 0 | 0 | 0 |
 | Boundary | 14 | 0 | 0 | 0 |
-| Corner | 20 | 0 | 0 | 0 |
-| Total | 67 | 0 | 0 | 0 |
+| Corner | 20 | 1 | 0 | 1 |
+| Total | 67 | 1 | 0 | 1 |
 
 The two observed cases, DDNS-094 (Boundary) and DDNS-096 (Corner), are
 counted as planned and can never count as passed.
@@ -39,7 +45,7 @@ counted as planned and can never count as passed.
 
 | Phase and plan | Tasks complete | Cases passed | State |
 |---|---|---|---|
-| [M00 Baseline and decisions](docker-ilnp-dns-implementation-plan.md#m00-baseline-and-decisions) | [0/3](#m00-register) | — | Not started |
+| [M00 Baseline and decisions](docker-ilnp-dns-implementation-plan.md#m00-baseline-and-decisions) | [3/3](#m00-register) | — | Complete |
 | [M01 Record derivation](docker-ilnp-dns-implementation-plan.md#m01-record-derivation) | [0/1](#m01-register) | 0/10 | Not started |
 | [M02 Option and validation](docker-ilnp-dns-implementation-plan.md#m02-option-and-validation) | [0/3](#m02-register) | 0/19 | Not started |
 | [M03 Backend and replies](docker-ilnp-dns-implementation-plan.md#m03-backend-and-replies) | [0/3](#m03-register) | 0/26 | Not started |
@@ -58,7 +64,7 @@ counted as planned and can never count as passed.
 2. Task and implementation states are **Not started**, **In progress**,
    **Blocked**, **Ready for verification** and **Complete**. A case's
    implementation is complete when its row exists in a test table and
-   has been reviewed. A reviewed test that fails is still a complete
+   its expected value has been checked against the catalogue row. A reviewed test that fails is still a complete
    implementation with a failed execution.
 3. Execution starts at **Not run**. Record **Pass**, **Fail**,
    **Inconclusive** or **Skipped** with a run ID from the
@@ -71,26 +77,32 @@ counted as planned and can never count as passed.
 5. Never overwrite a failure with a retry. Record both runs and link a
    finding. When the candidate changes, keep the old runs, clear the
    verdicts that depended on it and run again.
+6. A recorded run uses a clean checkout of the commit under test, never
+   the working tree. "Cases verified" in the first line counts cases
+   with a pass or a recorded observation.
 
 ## Candidates
 
 | Candidate | moby commit | Patch set | ilnp-go commit | Toolchain | Notes |
 |---|---|---|---|---|---|
-| C00 | `02a6a8329638181e54b7e3d9afbcd70a99bba381` (`master`) | None | `77df0a8` | To record in M00-T02 | The unpatched pin the design was written against |
+| C00 | `02a6a8329638181e54b7e3d9afbcd70a99bba381` (`master`) | None | `77df0a8` | Go 1.27.4 on the host. Go 1.27.5 in moby's development container (`Dockerfile:3`) | The unpatched pin the design was written against |
+| W01 | `de75c22c48`, a work commit on `libnet-ilnp-dns` | None | — | The same | The pin plus the DDNS-042 test. Local only |
 
 ## Decisions
 
 | ID | Question | Proposal | State | Answer |
 |---|---|---|---|---|
-| Q1 | Option name | `com.docker.network.ilnp` | Open | — |
-| Q2 | Base of the branch: `master`, or on top of `libnet-resolver-metrics` | `master` | Open | — |
-| Q3 | L64 TTL | 600 seconds, as AAAA | Open | — |
-| Q4 | Empty replies for Docker names on every network, or only on ILNP networks | Every network | Open | — |
-| Q5 | Git author of the moby commits: the sign-off identity, or the fork's account | The sign-off identity | Open | — |
+| Q1 | Option name | `com.docker.network.ilnp` | Decided 2026-12-27 | `com.docker.network.ilnp` |
+| Q2 | Base of the branch: `master`, or on top of `libnet-resolver-metrics` | `master` | Decided 2026-12-27 | `master`, at the pin |
+| Q3 | L64 TTL | 600 seconds, as AAAA | Decided 2026-12-27 | 600 seconds |
+| Q4 | Empty replies for Docker names on every network, or only on ILNP networks | Every network | Decided 2026-12-27 | Every network |
+| Q5 | Git author of the moby commits: the sign-off identity, or the fork's account | The sign-off identity | Decided 2026-12-27 | The sign-off identity, as author and committer |
 | Q6 | Sign-off identity for the moby commits | — | Decided 2026-12-27 | Dave Seddon |
 
 The push of the branch and the fork pull request need a separate
-go-ahead when [M05-T02](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) is reached.
+go-ahead when [M05-T02](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) is reached. The owner chose to be asked then, and for the
+ilnp-go phases to carry on from the local branch meanwhile. The
+ilnp-go side is one pull request, one commit per increment.
 
 ## Unknowns
 
@@ -99,7 +111,7 @@ answer is recorded here and in the design.
 
 | Unknown | Design reference | Settled by | Result |
 |---|---|---|---|
-| Which resolver tests run without root | [Tests](docker-ilnp-dns-design.md#tests) | M00-T02 | — |
+| Which resolver tests run without root | [Tests](docker-ilnp-dns-design.md#tests) | M00-T02 | The five tests of `resolver_test.go` do. The two of `resolver_unix_test.go` need root: `TestDNSIPQuery` fails entering a network namespace, and `TestDNSProxyServFail` then waits on a lock it never gets, until the 10 minute timeout. Runs R001, R002 |
 | Whether the nixpkgs Docker recipe builds the fork's `master` | [Nix build and checks](docker-ilnp-dns-design.md#nix-build-and-checks) | M06-T01 | — |
 | Which kernel options Docker needs beyond the `ilnp-vm` kernel | R5 | M07-T02 | — |
 | Whether a container must turn `tx off` on `eth0`, and whether the host end matters | R3 | M08-T02 | — |
@@ -112,14 +124,82 @@ answer is recorded here and in the design.
 | ID | Found in | Finding | State | Resolution and evidence |
 |---|---|---|---|---|
 | F001 | Design review | The /64 check sat in `validateConfiguration`, which runs before IPAM allocates a subnet, so a default pool that is not a /64 could not be rejected | Closed | Validation split into three stages. Checking it found the same ordering problem for `--config-from` networks and the Swarm redirect. Design commit `cf07a88`, DDNS-073 to 078 |
+| F002 | M00-T02 | The plan's path rule made `docs/…` paths relative to the moby root, so `docs/spec/container-dns.md` named a file that does not exist. The spec is `daemon/libnetwork/docs/spec/container-dns.md` | Closed | Rule corrected in the plan |
+| F003 | M00-T02 | The first baseline, R003, ran in the working tree while files were being added to it. The development container mounts that directory, so the run tested a tree that matched no commit | Closed | R003 is void. R007 repeats it on a clean checkout of the pin. Recorded runs now use a clean checkout: rule 6 above, and the plan's rules |
 
 ## Execution history
 
-No runs yet. Each run gets an ID, the candidate, the command, the result
-and where its output is kept.
+Each run has an ID, the candidate, the command, the result and the
+section that holds its deciding lines. Runs in the working tree are
+listed too. They are marked, and no verdict rests on one.
 
 | Run | UTC date | Candidate | Command | Result | Evidence |
 |---|---|---|---|---|---|
+| R001 | 2026-12-28 | C00 | `go test -count=1 -run 'TestReplySERVFAIL\|TestProxyNXDOMAIN' ./daemon/libnetwork`, no root | Pass | [Baseline](#baseline-evidence) |
+| R002 | 2026-12-28 | C00 | `go test -count=1 -v -run 'TestOversizedDNSReply\|TestReplySERVFAIL\|TestProxyNXDOMAIN\|TestProxyFiltersEDNSOptions\|TestInvalidReverseDNS\|TestDNS' ./daemon/libnetwork`, no root | 5 pass, `TestDNSIPQuery` fails, `TestDNSProxyServFail` times out at 10 minutes. Expected without root | [Baseline](#baseline-evidence) |
+| R003 | 2026-12-28 | Working tree, matching no commit | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | Void: F003 | — |
+| R004 | 2026-12-28 | Working tree at W01 | `go test -count=1 -v -run TestILNPReplies ./daemon/libnetwork`, no root | Fail, SERVFAIL. Repeated on a clean checkout as R012 | — |
+| R007 | 2026-12-28 | C00 | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | Pass: 190 tests, 0 failures | [Baseline](#baseline-evidence) |
+| R012 | 2026-12-28 | W01 | `go test -count=1 -v -run TestILNPReplies ./daemon/libnetwork`, no root | Fail, SERVFAIL: the failure M00-T03 wants | [Baseline](#baseline-evidence) |
+
+Run IDs are given when a run starts, so they are not in time order
+where runs overlapped. The IDs missing from this table belong to tasks
+that are not yet recorded.
+
+### Baseline evidence
+
+R002, the resolver tests at the pin without root:
+
+```text
+--- PASS: TestOversizedDNSReply (0.00s)
+--- PASS: TestReplySERVFAIL (0.00s)
+--- PASS: TestProxyNXDOMAIN (0.00s)
+--- PASS: TestProxyFiltersEDNSOptions (0.00s)
+--- PASS: TestInvalidReverseDNS (0.00s)
+=== RUN   TestDNSIPQuery
+    context_unix.go:94: Failed to enter netns: operation not permitted
+--- FAIL: TestDNSIPQuery (0.00s)
+=== RUN   TestDNSProxyServFail
+panic: test timed out after 10m0s
+```
+
+So a run without root names its tests with `-run`, and never uses a
+pattern that takes in `TestDNSIPQuery` or `TestDNSProxyServFail`.
+
+R007, the whole `./daemon/libnetwork` unit suite at the pin, in moby's
+development container, on a clean checkout:
+
+```text
+02a6a8329638181e54b7e3d9afbcd70a99bba381
+PASS daemon/libnetwork (coverage: 54.1% of statements)
+DONE 190 tests in 38.933s
+exit=0
+```
+
+This is the number later runs are compared with: 190 tests, none
+failing, none skipped.
+
+R012, DDNS-042 at `de75c22c48`, on a clean checkout:
+
+```text
+;; opcode: QUERY, status: SERVFAIL, id: 25436
+;; flags: qr rd; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0
+- 	rcode:      "SERVFAIL",
++ 	rcode:      "NOERROR",
+- 	answer:     []string{},
++ 	answer:     []string{"server. NID 600 10 00144fffff20ee64"},
+- 	additional: []string{},
++ 	additional: []string{"server. L64 600 10 20010db811401000"},
+--- FAIL: TestILNPReplies/DDNS-042_NID_query_for_a_Docker_name,_no_upstream_configured_and_forwarding_off (0.00s)
+```
+
+The test's backend knows the name `server` and its IPv6 address. Today's
+resolver does not ask it: an NID query goes to the forwarder, which has
+no upstream, and the client gets SERVFAIL.
+
+The main checkout at `~/Downloads/moby` is unchanged by the work:
+`git status -sb` printed the same four lines before and after, the
+branch line and three untracked paths that are not part of this work.
 
 ## Implementation log
 
@@ -127,6 +207,7 @@ and where its output is kept.
 |---|---|---|---|
 | 2026-12-27 | — | Design written and reviewed. One finding fixed | F001 |
 | 2026-12-27 | — | Plan and this record written | — |
+| 2026-12-28 | M00-T01, M00-T02, M00-T03 | Decisions recorded. Branch and worktrees made. Baseline taken. DDNS-042 written and seen to fail | R002, R007, R012, F002, F003 |
 
 ## Registers
 
@@ -140,9 +221,9 @@ description and expected outcome are the design's words.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| M00-T01 | Close the open questions | Not started | — | — | — |
-| M00-T02 | Make the worktree and the baseline | Not started | — | — | — |
-| M00-T03 | Record today's behaviour as a test | Not started | — | — | — |
+| M00-T01 | Close the open questions | Complete | — | Decisions Q1 to Q6 below, and the design | All six decided 2026-12-27 |
+| M00-T02 | Make the worktree and the baseline | Complete | Branch `libnet-ilnp-dns` at the pin | R002, R007 | Worktrees in the scratchpad, one for edits and a clean one for runs. F002, F003 |
+| M00-T03 | Record today's behaviour as a test | Complete | `de75c22c48` | R012 fails with SERVFAIL | The test stays red until M03-T02 |
 
 ### M01 register
 
@@ -234,7 +315,7 @@ DDNS-041 run at two layers: the reply table and a real `Sandbox`.
 | DDNS-039 | Corner | L64 query for the same alias | 1 L64 answer, 3 NID additional | M03-T03 | Not started | Not run | — |
 | DDNS-040 | Corner | Name on two of the client's networks, the first with the option | Records from the first network only | M03-T03 | Not started | Not run | — |
 | DDNS-041 | Corner | As DDNS-040, the first network without the option | Empty NOERROR: the first network decides, as for AAAA | M03-T03 | Not started | Not run | — |
-| DDNS-042 | Corner | NID query for a Docker name, no upstream configured and forwarding off | Records as DDNS-020, never SERVFAIL | M03-T03 | Not started | Not run | — |
+| DDNS-042 | Corner | NID query for a Docker name, no upstream configured and forwarding off | Records as DDNS-020, never SERVFAIL | M03-T03 | Complete | Fail R012, wanted until M03-T02 | [Baseline](#baseline-evidence) |
 | DDNS-043 | Corner | NID query, the name in mixed case | Same reply as lower case | M03-T03 | Not started | Not run | — |
 | DDNS-044 | Corner | NID query for a single-label name not Docker's, `ndots` set | Forwarded 1, as other types are today | M03-T03 | Not started | Not run | — |
 | DDNS-045 | Corner | The backend returns a good address and one that fails derivation | Records for the good address only | M03-T03 | Not started | Not run | — |

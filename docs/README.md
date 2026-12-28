@@ -19,4 +19,7 @@
 - [RFC conflict: ILNP records in AAAA replies](ilnp-dns-additional-section-conflict.md) —
   RFC 6740 §8 against RFC 6742 §1.2, options, recommendation and a draft
   note to the authors.
+- [ILNP records in Docker's embedded DNS](docker-ilnp-dns-design.md) — analysis of
+  what Docker does today, design of a per-network option that publishes NID
+  and L64 records, test tables and the Nix check.
 - [rfc/](rfc/README.md) — all nine ILNP RFCs in searchable plain text.

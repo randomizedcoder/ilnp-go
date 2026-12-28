@@ -133,8 +133,8 @@ test runs.
 
 The series applies to a commit of the `master` branch of
 [`randomizedcoder/moby`](https://github.com/randomizedcoder/moby), a fork
-of `moby/moby` (`pins.json`, `moby.rev`). It is the branch
-`libnet-ilnp-dns` of that fork, written as `git format-patch` output. It
+of `moby/moby` (`pins.json`, `moby.rev`). It is the `git format-patch`
+output of the branch `libnet-ilnp-dns`, which is not on the fork yet. It
 is not sent to `moby/moby`.
 
 A network gets ILNP records with one option:
@@ -161,6 +161,11 @@ docker run -d --name server --network ilnp6 …
   node.
 - The daemon does not look at the kernel. Records do no harm without an
   ILNP kernel, and without one no ILNP connection is made.
+- The records are not enough for a connection. Each container must
+  also turn transmit checksum offload off on `eth0`, and connection
+  tracking does not follow an ILNP session by default: see the
+  [Docker guest](../nix/README.md#with-docker), whose check connects
+  two containers by name on the ILNP kernel.
 
 ```sh
 nix build path:.#moby-patched              # the patched daemon, ./result/bin/dockerd

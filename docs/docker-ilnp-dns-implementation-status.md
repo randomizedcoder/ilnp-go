@@ -1,8 +1,14 @@
 # Docker ILNP DNS implementation status
 
-**21 of 23 tasks complete · 7 of 9 phases complete · 67 of 67 cases verified**
+**22 of 23 tasks complete · 8 of 9 phases complete · 67 of 67 cases verified**
 
-M00 to M04, M06 and M07 are complete. The six decisions are taken. The resolver
+The work is accepted but for one task: the push of the moby branch and
+the fork pull request, M05-T02, which wait for the owner's word. Every
+other phase is complete, and every target of the plan's matrix passes
+on one candidate: moby C01, its patch files, and ilnp-go `12715f3`. See
+the [acceptance evidence](#acceptance-evidence).
+
+The six decisions are taken. The resolver
 answers NID and L64 queries for the names of a network that has the
 option, and gives an empty reply, never SERVFAIL, for the other names
 Docker owns. The 55 unit cases pass on a clean checkout, with the
@@ -15,8 +21,8 @@ here as patch files, and Nix builds the patched daemon from them.
 A NixOS guest on the ILNP kernel runs that daemon: `ilnp-docker-vm`. In
 it two containers hold a strict ILNP session, the client finding the
 server by its name in Docker's DNS. All 67 cases have a verdict: 65
-pass, and the two that are only observed are recorded. What is left is
-M08-T03, the acceptance.
+pass, and the two that are only observed are recorded. The guest runs
+on x86_64 Linux and, as an observation, on an Apple silicon Mac.
 
 The moby work is the local branch `libnet-ilnp-dns`: four signed-off
 commits on the pin, candidate C01. Each builds and passes its tests on
@@ -33,7 +39,7 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 21 of 23 |
+| Tasks complete | 22 of 23 |
 | Cases asserted / observed only | 65 / 2 |
 | Cases observed | 2 of 2 |
 | Cases implemented / passed / failed / inconclusive | 67 / 65 / 0 / 0 |
@@ -66,7 +72,7 @@ counted as planned and can never count as passed.
 | [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [1/2](#m05-register) | — | In progress |
 | [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [3/3](#m06-register) | — | Complete |
 | [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [3/3](#m07-register) | — | Complete |
-| [M08 End to end and acceptance](docker-ilnp-dns-implementation-plan.md#m08-end-to-end-and-acceptance) | [2/3](#m08-register) | 5/7 | In progress |
+| [M08 End to end and acceptance](docker-ilnp-dns-implementation-plan.md#m08-end-to-end-and-acceptance) | [3/3](#m08-register) | 5/7 | Complete |
 
 ## Updating this record
 
@@ -149,6 +155,7 @@ answer is recorded here and in the design.
 | F005 | M04-T01 | The design said to document the option "beside the other `com.docker.network.*` options". moby has no such list: those options are described in its specifications and in `netlabel/labels.go`, and for users in other repositories | Closed | The option's rows for network create are in `network-common.md` §1, and D6 of the design says so. Design commit of increment 6 |
 | F006 | M08-T01 | The server of `ilnp-probe` can end with `ILNPv6 not negotiated` after a complete exchange: in 2 of 15 sessions of R051 and R052. It checks `IPV6_ILNP_INFO` once more after it has echoed the closing frame. The client closes on that echo, and the kernel reports a session only while the socket is established (`net/ipv6/ipv6_sockglue.c`, `sk_state == TCP_ESTABLISHED`), so a FIN that arrives first turns the answer to no. Between two machines the delay hides it. Between two containers on one bridge it shows | Open | The guest's check does not use the server's exit status: it reads the server's `frame=1` line, which is written after a check that cannot race. Not changed: the probe, which the handover lab runs. A fix there would check before the echo of a closing frame, and needs a lab run |
 | F007 | M08-T03 | The `docker` kernel variant did not configure for arm64, which the macOS guest needs. arm64's `defconfig` has the bridge and most of netfilter as modules. Kconfig asks about `BRIDGE_NETFILTER`, `NFT_COMPAT` and the `ipvs` match before it asks about what each depends on, so "built in" is not an answer it accepts there, and the nixpkgs configuration script stops on the repeated question | Closed | An arm64-only block sets the dependencies to built in and those three to modules. The x86_64 kernels keep their derivations. The arm64 guest then builds on a Mac's Linux builder and passes its check there: R059. moby's check reports `BRIDGE_NETFILTER` and the `ipvs` match as modules, and the daemon loads what it needs |
+| F008 | M08-T03 | In R066 the guest stalled for 21 minutes with RCU stall warnings, between the creation of the networks and the first container. The check passed all the same. The kernel thread was ready to run and got no processor, and the host's 15-minute load average was 347 on 24 processors, from other work | Closed | Put down to the host: R067, the same guest right after with the load at 40, has the same results and no warning, and so have the six guest runs before. Not ruled out by more than that: a stall on a quiet host would need a kernel finding of its own. [Acceptance](#acceptance-evidence) |
 
 ## Execution history
 
@@ -217,6 +224,15 @@ listed too. They are marked, and no verdict rests on one.
 | R057 | 2026-12-28 | Working tree of increment 12: the kernel of R046, the daemon of R037, patches of C01 | `timeout 2400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0. DDNS-090, 091, 092, 093 and 095 pass. DDNS-094 and 096 observed | [End to end](#end-to-end-evidence) |
 | R058 | 2026-12-28 | Tree of increment 12, before this record was updated | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [End to end](#end-to-end-evidence) |
 | R059 | 2026-12-28 | Working tree of increment 12, synced to an Apple silicon Mac, macOS 27.3.1 | `nix run path:.#ilnp-docker-vm-check`, over `ssh` | Pass, exit 0, on an arm64 guest under vfkit: the same five cases pass and the two observations agree with R057. 64 seconds of guest time | [End to end](#end-to-end-evidence) |
+| R060 | 2026-12-28 | C01 in a clean checkout | `go test -count=1 -v -run '^(TestILNPRecords\|TestILNPReplies)$' .` in `daemon/libnetwork` | Pass: 38 rows, 0 failed, 0 skipped | [Acceptance](#acceptance-evidence) |
+| R061 | 2026-12-28 | C01 in a clean checkout | The R023 command with `TESTFLAGS=-count=1` | Pass: 267 tests, 0 failures, none skipped, 73 ILNP rows. DDNS-001 to 010, 020 to 045 and 060 to 078 | [Acceptance](#acceptance-evidence) |
+| R062 | 2026-12-28 | C01 in a clean checkout | The R030 command | Pass: 15 tests, 0 failures, none skipped. DDNS-080 to 084, and eight option cases through the API | [Acceptance](#acceptance-evidence) |
+| R063 | 2026-12-28 | C01 in a clean checkout | The R031 command | Pass: 5 modules, 0 issues. The checkout is clean afterwards | [Acceptance](#acceptance-evidence) |
+| R064 | 2026-12-28 | ilnp-go `12715f3`, unpacked from `git archive`, patches of C01 | `nix build path:.#checks.x86_64-linux.test-upstream-moby --rebuild --keep-failed -L` | The check ran again and passes: four patches apply exactly, 38 rows. Nix exits 1 on the comparison of the two logs, which differ in times and query IDs | [Acceptance](#acceptance-evidence) |
+| R065 | 2026-12-28 | ilnp-go `12715f3`, unpacked from `git archive` | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Acceptance](#acceptance-evidence) |
+| R066 | 2026-12-28 | ilnp-go `12715f3`, unpacked from `git archive`: the guest with the daemon of C01's patches | `timeout 2400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0: DDNS-090 to 093 and 095 pass, DDNS-094 and 096 observed. The guest's processors were starved by the host for 21 minutes, with RCU stall warnings: F008 | [Acceptance](#acceptance-evidence) |
+| R067 | 2026-12-28 | The same as R066, with the host's load at 40 and falling | The R066 command | Pass, exit 0, with the same results. No stall warning. 255 seconds of guest time | [Acceptance](#acceptance-evidence) |
+| R068 | 2026-12-28 | Tree of increment 13, before this row was written: `12715f3` with documents changed only | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Acceptance](#acceptance-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -1036,6 +1052,124 @@ The moby mutation runs R032 and R033 cover that side. And nothing here
 moves a container between networks: that is R2 of the design, out of
 scope.
 
+### Acceptance evidence
+
+Every target of the plan's
+[matrix](docker-ilnp-dns-implementation-plan.md#target-matrix) run again
+on one candidate:
+
+| Part | Identifier |
+|---|---|
+| moby commit | C01, `a9ce03cfc61c99958c10d8392202b91aee1e1da7`, tree `37b2ba227573189ef47be5de8474d85a522d5d53`, in a clean checkout |
+| Patch set | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of C01: R039, and unchanged since |
+| ilnp-go commit | `12715f3`, increment 12, unpacked with `git archive` into an empty directory |
+
+| Run | Target | Result | Cases |
+|---|---|---|---|
+| R060 | `go test -count=1 -v -run '^(TestILNPRecords\|TestILNPReplies)$' .` in `daemon/libnetwork` | 38 rows pass, 0 fail, 0 skipped | The derivation and reply tables, without root |
+| R061 | `make test-unit TESTDIRS=./daemon/libnetwork TESTFLAGS=-count=1` | 267 tests, 0 failures, 0 skipped, 73 ILNP rows | DDNS-001 to 010, 020 to 045, 060 to 078: 55 cases |
+| R062 | `make test-integration TEST_FILTER=TestILNP` | 15 tests, 0 failures, 0 skipped | DDNS-080 to 084, and the second layer of DDNS-060, 062, 063, 064, 067, 069, 073 and 074 |
+| R063 | `VALIDATE_ORIGIN_BRANCH=02a6a8329638 make validate` | 5 modules, 0 issues | — |
+| R064 | `nix build path:.#checks.x86_64-linux.test-upstream-moby --rebuild --keep-failed -L` | The check ran again: four patches apply with no offset and no fuzz, 38 rows pass | The patch copy |
+| R065 | `nix flake check path:. -L` | `all checks passed!` | — |
+| R066, R067 | `timeout 2400 nix run path:.#ilnp-docker-vm-check`, twice | Exit 0 both times | DDNS-090 to 093 and 095 pass, DDNS-094 and 096 observed |
+
+55, 5 and 7 cases make the 67. The `make` targets carry
+`BIND_GIT=1 DOCKER_IMAGE=docker-dev-ilnp`, as in the earlier runs. After
+them the checkout is clean, and `git status` in the owner's moby
+checkout shows what it showed before the work: `master`, and three
+untracked paths that are not part of this.
+
+About R064: `--rebuild` makes Nix run a check whose result it already
+has, and then compare the two results. This check's result is its own
+log, with times and query IDs in it, so Nix reports a difference and
+exits 1. That is the comparison, not the check: the new log is kept
+beside the old one, and it is the one read here.
+
+```text
+17 files patched, no line with "offset" or "fuzz"
+PASS
+ok  	github.com/moby/moby/v2/daemon/libnetwork	0.044s
+```
+
+R066 and R067 boot the guest that `12715f3` evaluates to:
+`a9grl5sqxdyrh70x5pafqlfzr3ciq3jh-ilnp-docker-vm-check.drv`.
+
+```text
+$ nix run path:.#ilnp-docker-vm-check
+Linux 7.4.0 x86_64
+daemon 29.10.1-ilnp-02a6a8329638, client 29.10.1
+DDNS-090: PASS (4-byte nonce: negotiated on both ends, marker echoed, with
+ilnpnet and with the socket options)
+DDNS-091: PASS (12-byte nonce: negotiated on both ends, marker echoed, with
+ilnpnet and with the socket options)
+DDNS-092: PASS (no records on a network without the option: 'not an ILNPv6
+host', and no SYN sent)
+DDNS-093: PASS (strict client refused by an ordinary listener: status 1,
+said '', last log line 'dial tcp6 …: i/o timeout'. 7 of 7 SYN segments
+carried a destination option. An ordinary client connects)
+DDNS-095: PASS (with a fallback dialer: an ordinary IPv6 connection to the
+address in the AAAA record)
+DDNS-094: observed, tx off at 'none': status 1, said '', last log line
+'dial tcp6 …: i/o timeout'. SYN segments at the server: 7
+DDNS-094: observed, tx off at 'client': status 1, said '', last log line
+'dial tcp6 …: i/o timeout'. SYN segments at the server: 7
+DDNS-094: observed, tx off at 'server': status 1, said '', last log line
+'dial tcp6 …: i/o timeout'. SYN segments at the server: 7
+DDNS-096: observed, nf_conntrack_checksum=1 in the guest and both
+containers: status 0, said 'connected 11112222333344445555666677778888
+closed 2', last log line 'frame=2 … api=ilnpnet'. Packets matched as an
+established connection on the bridge: 0
+DDNS-096: observed, nf_conntrack_checksum=0 in the guest and both
+containers: status 0, said 'connected 11112222333344445555666677778888
+closed 2', last log line 'frame=2 … api=ilnpnet'. Packets matched as an
+established connection on the bridge: 11
+ilnp-docker-check: PASS (DDNS-090 to 093 and 095 asserted, DDNS-094 and 096
+observed)
+exit status 0
+```
+
+R066 needed 1827 seconds of guest time, against a limit of 2400. For
+21 minutes, between the creation of the networks and the first
+container, the guest printed RCU stall warnings, 21 lines of them:
+
+```text
+rcu: INFO: rcu_preempt detected stalls on CPUs/tasks:
+rcu: rcu_preempt kthread starved for 127352 jiffies! … ->state=R ->cpu=0
+rcu: Unless rcu_preempt kthread gets sufficient CPU time, OOM is now expected behavior.
+```
+
+The kernel thread was ready to run and did not get a processor. The
+host, with 24 processors, had a 15-minute load average of 347 from
+other work when the run ended. R067 is the same command on the same
+guest right after, with the load at 40 and falling: the same results,
+no stall warning, 255 seconds. None of the six earlier guest runs has
+a stall warning either. So the stall is put down to the host, and
+recorded as F008 because a guest that stalls on a healthy host would be
+a kernel fault. On the idle Mac of R059 the check took 64 seconds.
+
+The macOS observation is R059: it ran the guest that `12715f3` evaluates
+to on that Mac, `2z024izq3yclbdj7qsv9f33l1yhwihsr-ilnp-docker-vm-check`,
+and the five asserted cases passed there. It is recorded as an
+observation, and no case's verdict rests on it.
+
+The commit that adds this section changes documents only. The checks
+and the guest evaluate to the same derivations before and after it:
+the guest, the patched daemon, the Docker kernel and 20 of the 25 checks,
+compared by derivation path. The other five checks read the whole
+tree, documents included (`deadnix`, `statix`, `nix-fmt`,
+`python-types`, `handover-runner`), and R068 runs them on the final
+tree.
+
+What acceptance does not cover:
+
+- The fork pull request, M05-T02. The branch is local, and the patch
+  files are its durable form.
+- A daemon on a kernel without ILNP, beyond the integration suite, which
+  runs on the development machine's kernel and tests the records only.
+- F006, which is open: the probe's server can report a failure after a
+  complete exchange. No verdict here uses the server's exit status.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -1054,6 +1188,7 @@ scope.
 | 2026-12-28 | M07-T02 | Kernel variant `docker` and package `ilnp-docker-kernel`. The other kernels keep their derivations | R046, R047, R048 |
 | 2026-12-28 | M07-T03 | Guest `ilnp-docker-vm` and its check: the patched daemon under NixOS's Docker module, an image from `dockerTools`. The kernel is accepted in the guest, which completes M07-T02 | R049, R050 |
 | 2026-12-28 | M08-T01, M08-T02 | The guest's check runs DDNS-090 to 096. `ilnp-probe` gains `-fallback` for DDNS-095. R3 and R4 are written into the design. An arm64-only block in the kernel variant, F007 | R051 to R058 |
+| 2026-12-28 | M08-T03 | Acceptance: every target of the matrix run again on C01 and ilnp-go `12715f3`, all 67 cases reconciled. Docker in the root README, limits in `upstream/README.md`. The macOS observation is R059 | R060 to R068 |
 
 ## Registers
 
@@ -1081,16 +1216,16 @@ description and expected outcome are the design's words.
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-001 | Positive | `2001:db8:1140:1000:14:4fff:ff20:ee64` | L64 `2001:0db8:1140:1000`, NID `0014:4fff:ff20:ee64` | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
-| DDNS-002 | Positive | A ULA address from Docker's default pool | L64 is the pool's /64, NID the low 64 bits | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
-| DDNS-003 | Negative | An IPv4 address | No record | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
-| DDNS-004 | Negative | IPv4-mapped `::ffff:192.0.2.1` | No record | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
-| DDNS-005 | Negative | The zero `netip.Addr` | No record | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
-| DDNS-006 | Boundary | Low 64 bits all ones | NID `ffff:ffff:ffff:ffff`, exact | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
-| DDNS-007 | Boundary | Low 64 bits `::1` | NID `0000:0000:0000:0001` | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
-| DDNS-008 | Boundary | Low 64 bits zero (subnet-router anycast) | No record | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
-| DDNS-009 | Corner | A link-local `fe80::/64` address | No record | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
-| DDNS-010 | Corner | An address with a zone, `%eth0` | Zone ignored, records as DDNS-001 | M01-T01 | Complete | Pass R041 | [Derivation](#derivation-evidence), [series](#series-evidence) |
+| DDNS-001 | Positive | `2001:db8:1140:1000:14:4fff:ff20:ee64` | L64 `2001:0db8:1140:1000`, NID `0014:4fff:ff20:ee64` | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-002 | Positive | A ULA address from Docker's default pool | L64 is the pool's /64, NID the low 64 bits | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-003 | Negative | An IPv4 address | No record | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-004 | Negative | IPv4-mapped `::ffff:192.0.2.1` | No record | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-005 | Negative | The zero `netip.Addr` | No record | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-006 | Boundary | Low 64 bits all ones | NID `ffff:ffff:ffff:ffff`, exact | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-007 | Boundary | Low 64 bits `::1` | NID `0000:0000:0000:0001` | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-008 | Boundary | Low 64 bits zero (subnet-router anycast) | No record | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-009 | Corner | A link-local `fe80::/64` address | No record | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-010 | Corner | An address with a zone, `%eth0` | Zone ignored, records as DDNS-001 | M01-T01 | Complete | Pass R061 | [Derivation](#derivation-evidence), [acceptance](#acceptance-evidence) |
 
 ### M02 register
 
@@ -1104,25 +1239,25 @@ description and expected outcome are the design's words.
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-060 | Positive | Option `true`, IPv6 on, one /64 subnet | Created, records published | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-061 | Positive | Option `1` | As DDNS-060 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-062 | Negative | Option `true`, IPv6 off | Create fails at stage 2 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-063 | Negative | Option `yes`, not a Go bool | Create fails at stage 1 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-064 | Negative | Option `true`, bridge driver, scope Swarm | Create fails at stage 2, before the Swarm redirect and the "swarm is not active" error | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-065 | Boundary | IPv6 subnet /64 | Created | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-066 | Boundary | IPv6 subnet /63 | Create fails at stage 2 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-067 | Boundary | IPv6 subnet /65 | Create fails at stage 2 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-068 | Boundary | Two IPv6 subnets, a /64 and an /80 | Create fails at stage 2 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-069 | Corner | Option `false`, a /80 subnet | Created, no records | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-070 | Corner | Option absent | Created, no records, replies as DDNS-026 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-071 | Corner | Option `true`, IPv4 off | Created, records published | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-072 | Corner | Option `true`, no subnet given, default pool of /64s (`daemon/daemon.go:1825-1834`) | Created: stage 3 passes. Records published | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-073 | Corner | Option `true`, no subnet given, the only default IPv6 pool is one /80 | Stages 1 and 2 pass. Create fails at stage 3 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-074 | Corner | After DDNS-073 fails, a create on the same controller without the option | Created with that /80. The failed create released its IPv4 and IPv6 pools | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-075 | Positive | A `--config-from` network. Its config-only network has option `true`, IPv6 on and a /64 | Both created, records published | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-076 | Negative | A config-only network with option `yes` | Create of the config-only network fails at stage 1 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-077 | Negative | A `--config-from` network. Its config-only network has option `true` and an /80 | The config-only network is created. The network made from it fails at stage 2 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
-| DDNS-078 | Negative | Option `true`, overlay driver, whose data scope is global | Create fails at stage 2 | M02-T03 | Complete | Pass R041 | [Option validation](#option-validation-evidence), [series](#series-evidence) |
+| DDNS-060 | Positive | Option `true`, IPv6 on, one /64 subnet | Created, records published | M02-T03 | Complete | Pass R061, and R062 through the API | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-061 | Positive | Option `1` | As DDNS-060 | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-062 | Negative | Option `true`, IPv6 off | Create fails at stage 2 | M02-T03 | Complete | Pass R061, and R062 through the API | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-063 | Negative | Option `yes`, not a Go bool | Create fails at stage 1 | M02-T03 | Complete | Pass R061, and R062 through the API | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-064 | Negative | Option `true`, bridge driver, scope Swarm | Create fails at stage 2, before the Swarm redirect and the "swarm is not active" error | M02-T03 | Complete | Pass R061, and R062 through the API | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-065 | Boundary | IPv6 subnet /64 | Created | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-066 | Boundary | IPv6 subnet /63 | Create fails at stage 2 | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-067 | Boundary | IPv6 subnet /65 | Create fails at stage 2 | M02-T03 | Complete | Pass R061, and R062 through the API | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-068 | Boundary | Two IPv6 subnets, a /64 and an /80 | Create fails at stage 2 | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-069 | Corner | Option `false`, a /80 subnet | Created, no records | M02-T03 | Complete | Pass R061, and R062 through the API | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-070 | Corner | Option absent | Created, no records, replies as DDNS-026 | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-071 | Corner | Option `true`, IPv4 off | Created, records published | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-072 | Corner | Option `true`, no subnet given, default pool of /64s (`daemon/daemon.go:1825-1834`) | Created: stage 3 passes. Records published | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-073 | Corner | Option `true`, no subnet given, the only default IPv6 pool is one /80 | Stages 1 and 2 pass. Create fails at stage 3 | M02-T03 | Complete | Pass R061, and R062 through the API | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-074 | Corner | After DDNS-073 fails, a create on the same controller without the option | Created with that /80. The failed create released its IPv4 and IPv6 pools | M02-T03 | Complete | Pass R061, and R062 through the API | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-075 | Positive | A `--config-from` network. Its config-only network has option `true`, IPv6 on and a /64 | Both created, records published | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-076 | Negative | A config-only network with option `yes` | Create of the config-only network fails at stage 1 | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-077 | Negative | A `--config-from` network. Its config-only network has option `true` and an /80 | The config-only network is created. The network made from it fails at stage 2 | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-078 | Negative | Option `true`, overlay driver, whose data scope is global | Create fails at stage 2 | M02-T03 | Complete | Pass R061 | [Option validation](#option-validation-evidence), [acceptance](#acceptance-evidence) |
 
 ### M03 register
 
@@ -1142,32 +1277,32 @@ DDNS-040 and DDNS-041, as the plan asks, and DDNS-020, 023, 024, 026,
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-020 | Positive | NID query | NOERROR, 1 NID answer, preference 10, TTL 600, 1 L64 additional, forwarded 0 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-021 | Positive | L64 query | NOERROR, 1 L64 answer, 1 NID additional, forwarded 0 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-022 | Positive | NID query over TCP | Records as DDNS-020 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-023 | Positive | NID query for `<name>.<network>` | As DDNS-020 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-024 | Positive | NID query for a network alias | As DDNS-020 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-025 | Positive | NID query, name not Docker's, upstream answers NID with L64 additional | Upstream's answer and additional relayed, forwarded 1 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-026 | Negative | NID query, Docker name on a network without the option | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-027 | Negative | L32 query | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-028 | Negative | LP query | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-029 | Negative | NID query, the name has an IPv4 address only | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-030 | Negative | NID query, name not Docker's, upstream answers NXDOMAIN | NXDOMAIN relayed, forwarded 1 | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-031 | Negative | AAAA query | AAAA answer as today, no ILNP record in additional | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-032 | Negative | A query | A answer as today, no ILNP record in additional | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-033 | Boundary | NID query, the answers fit in 512 bytes and the additional records do not | Every NID answer, additional empty, TC clear | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-034 | Boundary | NID query, the answers alone exceed 512 bytes | Truncated answer, TC set | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-035 | Boundary | As DDNS-034 with an EDNS buffer of 1232 | Every answer, TC clear | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-036 | Boundary | As DDNS-034 over TCP | Every answer and additional record | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-037 | Boundary | A reply that is exactly the size limit, and one a byte longer. At 512 bytes, and at an EDNS buffer of 513 | Whole reply at the limit. A byte over: additional dropped, TC clear | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-038 | Corner | NID query, an alias shared by three containers on one /64 | 3 NID answers, 1 L64 additional | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-039 | Corner | L64 query for the same alias | 1 L64 answer, 3 NID additional | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-040 | Corner | Name on two of the client's networks, the first with the option | Records from the first network only | M03-T03 | Complete | Pass R041, both layers | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-041 | Corner | As DDNS-040, the first network without the option | Empty NOERROR: the first network decides, as for AAAA | M03-T03 | Complete | Pass R041, both layers | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-042 | Corner | NID query for a Docker name, no upstream configured and forwarding off | Records as DDNS-020, never SERVFAIL | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-043 | Corner | NID query, the name in mixed case | Same reply as lower case | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-044 | Corner | NID query for a single-label name not Docker's, `ndots` set | Forwarded 1, as other types are today | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
-| DDNS-045 | Corner | The backend returns a good address and one that fails derivation | Records for the good address only | M03-T03 | Complete | Pass R041 | [Reply](#reply-evidence), [series](#series-evidence) |
+| DDNS-020 | Positive | NID query | NOERROR, 1 NID answer, preference 10, TTL 600, 1 L64 additional, forwarded 0 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-021 | Positive | L64 query | NOERROR, 1 L64 answer, 1 NID additional, forwarded 0 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-022 | Positive | NID query over TCP | Records as DDNS-020 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-023 | Positive | NID query for `<name>.<network>` | As DDNS-020 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-024 | Positive | NID query for a network alias | As DDNS-020 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-025 | Positive | NID query, name not Docker's, upstream answers NID with L64 additional | Upstream's answer and additional relayed, forwarded 1 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-026 | Negative | NID query, Docker name on a network without the option | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-027 | Negative | L32 query | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-028 | Negative | LP query | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-029 | Negative | NID query, the name has an IPv4 address only | Empty NOERROR, forwarded 0 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-030 | Negative | NID query, name not Docker's, upstream answers NXDOMAIN | NXDOMAIN relayed, forwarded 1 | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-031 | Negative | AAAA query | AAAA answer as today, no ILNP record in additional | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-032 | Negative | A query | A answer as today, no ILNP record in additional | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-033 | Boundary | NID query, the answers fit in 512 bytes and the additional records do not | Every NID answer, additional empty, TC clear | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-034 | Boundary | NID query, the answers alone exceed 512 bytes | Truncated answer, TC set | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-035 | Boundary | As DDNS-034 with an EDNS buffer of 1232 | Every answer, TC clear | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-036 | Boundary | As DDNS-034 over TCP | Every answer and additional record | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-037 | Boundary | A reply that is exactly the size limit, and one a byte longer. At 512 bytes, and at an EDNS buffer of 513 | Whole reply at the limit. A byte over: additional dropped, TC clear | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-038 | Corner | NID query, an alias shared by three containers on one /64 | 3 NID answers, 1 L64 additional | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-039 | Corner | L64 query for the same alias | 1 L64 answer, 3 NID additional | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-040 | Corner | Name on two of the client's networks, the first with the option | Records from the first network only | M03-T03 | Complete | Pass R061, both layers | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-041 | Corner | As DDNS-040, the first network without the option | Empty NOERROR: the first network decides, as for AAAA | M03-T03 | Complete | Pass R061, both layers | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-042 | Corner | NID query for a Docker name, no upstream configured and forwarding off | Records as DDNS-020, never SERVFAIL | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-043 | Corner | NID query, the name in mixed case | Same reply as lower case | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-044 | Corner | NID query for a single-label name not Docker's, `ndots` set | Forwarded 1, as other types are today | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-045 | Corner | The backend returns a good address and one that fails derivation | Records for the good address only | M03-T03 | Complete | Pass R061 | [Reply](#reply-evidence), [acceptance](#acceptance-evidence) |
 
 ### M04 register
 
@@ -1184,11 +1319,11 @@ what the specification's rows about `POST /networks/create` rest on.
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-080 | Positive | A container queries NID and L64 for another on an ILNP network | The other's address, split as in D2 | M04-T02 | Complete | Pass R034 | [Integration](#integration-evidence), [series](#series-evidence) |
-| DDNS-081 | Negative | The same on a network without the option | Empty NOERROR for NID, AAAA still answers | M04-T02 | Complete | Pass R034 | [Integration](#integration-evidence), [series](#series-evidence) |
-| DDNS-082 | Boundary | An `--internal`, IPv6-only ILNP network | Records as DDNS-080, no SERVFAIL | M04-T02 | Complete | Pass R034 | [Integration](#integration-evidence), [series](#series-evidence) |
-| DDNS-083 | Corner | The named container is stopped, then started with a new address | No records while stopped, then the new address | M04-T02 | Complete | Pass R034 | [Integration](#integration-evidence), [series](#series-evidence) |
-| DDNS-084 | Corner | An ILNP network with no subnet given, then the daemon is restarted | The network is still there with the same subnet, records as DDNS-080 | M04-T02 | Complete | Pass R034 | [Integration](#integration-evidence), [series](#series-evidence) |
+| DDNS-080 | Positive | A container queries NID and L64 for another on an ILNP network | The other's address, split as in D2 | M04-T02 | Complete | Pass R062 | [Integration](#integration-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-081 | Negative | The same on a network without the option | Empty NOERROR for NID, AAAA still answers | M04-T02 | Complete | Pass R062 | [Integration](#integration-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-082 | Boundary | An `--internal`, IPv6-only ILNP network | Records as DDNS-080, no SERVFAIL | M04-T02 | Complete | Pass R062 | [Integration](#integration-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-083 | Corner | The named container is stopped, then started with a new address | No records while stopped, then the new address | M04-T02 | Complete | Pass R062 | [Integration](#integration-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-084 | Corner | An ILNP network with no subnet given, then the daemon is restarted | The network is still there with the same subnet, records as DDNS-080 | M04-T02 | Complete | Pass R062 | [Integration](#integration-evidence), [acceptance](#acceptance-evidence) |
 
 ### M05 register
 
@@ -1230,14 +1365,14 @@ They are not part of the 67.
 |---|---|---|---|---|---|
 | M08-T01 | Assert the connections | Complete | Increment 12 of pull request 46 | R057 | DDNS-090 to 093 and 095 pass in the guest. `-fallback` added to the probe: R054 to R056 |
 | M08-T02 | Record the two observations | Complete | Increment 12 of pull request 46 | R057 | DDNS-094 and 096 observed. R3 and R4 of the design carry the results |
-| M08-T03 | Accept | Not started | — | — | — |
+| M08-T03 | Accept | Complete | Increment 13 of pull request 46 | R060 to R068 | Every target of the matrix on C01 and ilnp-go `12715f3`. READMEs updated. macOS observation: R059 |
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
-| DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
-| DDNS-092 | Negative | The same client on a network without the option, no fallback | `ErrNotILNP`, no SYN with a Nonce option | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
-| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails. This is the cost recorded under D1 | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
-| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0` | Observed, not asserted: settles R3 | M08-T02 | Complete | Observed R057 | [End to end](#end-to-end-evidence) |
-| DDNS-095 | Corner | DDNS-092 with a fallback dialer | Ordinary IPv6 connection by AAAA | M08-T01 | Complete | Pass R057 | [End to end](#end-to-end-evidence) |
-| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off | Observed, not asserted: settles R4 | M08-T02 | Complete | Observed R057 | [End to end](#end-to-end-evidence) |
+| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-092 | Negative | The same client on a network without the option, no fallback | `ErrNotILNP`, no SYN with a Nonce option | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails. This is the cost recorded under D1 | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0` | Observed, not asserted: settles R3 | M08-T02 | Complete | Observed R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-095 | Corner | DDNS-092 with a fallback dialer | Ordinary IPv6 connection by AAAA | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off | Observed, not asserted: settles R4 | M08-T02 | Complete | Observed R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |

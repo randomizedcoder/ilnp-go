@@ -1,15 +1,19 @@
 # nix/vm/default.nix
 #
-# `ilnp-vm`: one NixOS guest on the ILNP kernel, with the probes and tools
-# on its PATH. For a machine that cannot run the handover lab (macOS), and
-# for trying the socket options by hand on any machine.
+# NixOS guests on the ILNP kernel, with the probes and tools on their
+# PATH. For a machine that cannot run the handover lab (macOS), and for
+# trying things by hand on any machine.
 #
 #   macOS  vfkit (Virtualization.framework), aarch64 Linux guest
 #   Linux  QEMU under KVM, guest of this machine's architecture
 #
-#   ilnp-vm        boots to a root shell on the console
-#   ilnp-vm-check  boots, runs `ilnp-check` in the guest, powers off, and
-#                  exits 0 only if every case passed
+#   ilnp-vm               boots to a root shell on the console
+#   ilnp-vm-check         boots, runs `ilnp-check` in the guest, powers off,
+#                         and exits 0 only if every case passed
+#   ilnp-docker-vm        the same guest with the Docker daemon built from
+#                         upstream/patches/moby, on a kernel Docker can use
+#   ilnp-docker-vm-check  boots it, runs `ilnp-docker-check`, powers off, and
+#                         exits 0 only if that passed
 #
 # `guest` is the scope of the Linux system the guest runs: its packages,
 # kernel and tools. On Linux that is this scope; on macOS, the Linux of the
@@ -30,70 +34,149 @@ let
     root = ../microvms;
     fileset = ../microvms/stress.py;
   };
+  tools = lib.attrVals [ "ilnp-lookup" "ilnp-trace" "ilnp-probe" ] guest.binaries.packages;
 
   nixos =
-    selfCheck:
-    guest.pkgs.nixos [
-      microvm.nixosModules.microvm
-      ./guest.nix
-      {
-        _module.args.ilnp = {
-          inherit selfCheck;
-          kernel = guest.kernel.kernels.vm;
-          inherit (guest.kernel) probe;
-          tools = lib.attrVals [ "ilnp-lookup" "ilnp-trace" "ilnp-probe" ] guest.binaries.packages;
-          stress = "${stress}/stress.py";
-        };
-        microvm = {
-          # The hypervisor runs on this machine, the guest's packages on
-          # Linux.
-          vmHostPackages = pkgs;
-          hypervisor = if host.isDarwin then "vfkit" else "qemu";
-        };
-      }
-    ];
-  runner = selfCheck: (nixos selfCheck).config.microvm.declaredRunner;
+    {
+      modules ? [ ],
+      ilnp,
+    }:
+    guest.pkgs.nixos (
+      [
+        microvm.nixosModules.microvm
+        ./guest.nix
+        {
+          _module.args.ilnp = {
+            inherit (guest.kernel) probe;
+            inherit tools;
+            stress = "${stress}/stress.py";
+          }
+          // ilnp;
+          microvm = {
+            # The hypervisor runs on this machine, the guest's packages on
+            # Linux.
+            vmHostPackages = pkgs;
+            hypervisor = if host.isDarwin then "vfkit" else "qemu";
+          };
+        }
+      ]
+      ++ modules
+    );
+  runnerOf = system: system.config.microvm.declaredRunner;
 
-  # The verdict comes from the guest's console: a hypervisor's exit status
-  # says nothing about what ran inside.
-  verdict = "ilnp-check: PASS";
+  plain =
+    selfCheck:
+    runnerOf (nixos {
+      ilnp = {
+        inherit selfCheck;
+        kernel = guest.kernel.kernels.vm;
+      };
+    });
+
+  # The Docker guest. Its daemon is the patched one. The client is the
+  # nixpkgs one: nixpkgs builds both in one derivation, which takes its
+  # daemon from a `let`, so the two are joined here.
+  moby = guest.upstream.packages.moby-patched;
+  dockerPackage = guest.pkgs.symlinkJoin {
+    pname = "docker-ilnp";
+    inherit (moby) version;
+    paths = [
+      moby
+      (guest.pkgs.docker_29.override { clientOnly = true; })
+    ];
+    meta.mainProgram = "docker";
+  };
+  # There is no registry in reach, so the image is built here and loaded
+  # at boot.
+  image = guest.pkgs.dockerTools.buildLayeredImage {
+    name = "ilnp-test";
+    tag = "latest";
+    contents = tools ++ [ guest.pkgs.busybox ];
+    config.Cmd = [
+      "sleep"
+      "infinity"
+    ];
+  };
+  withDocker =
+    selfCheck:
+    runnerOf (nixos {
+      modules = [ ./docker.nix ];
+      ilnp = {
+        # `ilnp-check` stays on the PATH. At boot only the Docker check
+        # runs.
+        selfCheck = false;
+        kernel = guest.kernel.kernels.docker;
+        docker = {
+          inherit selfCheck image;
+          package = dockerPackage;
+          checkConfig = "${moby.src}/contrib/check-config.sh";
+        };
+      };
+    });
+
+  # A guest's two commands: the shell, and the check. The verdict comes
+  # from the guest's console: a hypervisor's exit status says nothing about
+  # what ran inside.
+  commands =
+    {
+      name,
+      runner,
+      check,
+      about,
+    }:
+    let
+      verdict = "${check}: PASS";
+    in
+    {
+      ${name} = pkgs.writeShellApplication {
+        inherit name;
+        meta.description = "Boot ${about}, to a root shell on the console";
+        text = ''
+          echo "${name}: booting. Type 'poweroff' in the guest to return here." >&2
+          exec ${lib.getExe (runner false)} "$@"
+        '';
+      };
+      "${name}-check" = pkgs.writeShellApplication {
+        name = "${name}-check";
+        meta.description = "Boot ${about}, run ${check} in it, and report the verdict";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.gnugrep
+        ];
+        text = ''
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          run=(${lib.getExe (runner true)} "$@")
+          ${lib.optionalString host.isDarwin ''
+            # vfkit puts the console's stdin in raw mode, which needs a
+            # terminal; script(1) lends it one.
+            if ! [ -t 0 ]; then
+              run=(/usr/bin/script -q /dev/null "''${run[@]}")
+            fi
+          ''}
+          "''${run[@]}" | tee "$log" || true
+          if grep -qF '${verdict}' "$log"; then
+            exit 0
+          fi
+          echo "${name}-check: the guest did not report '${verdict}'" >&2
+          exit 1
+        '';
+      };
+    };
 in
 lib.optionalAttrs (microvm != null && (host.isDarwin || host.isLinux)) rec {
-  packages = {
-    ilnp-vm = pkgs.writeShellApplication {
+  packages =
+    commands {
       name = "ilnp-vm";
-      meta.description = "Boot NixOS on the ILNP kernel, to a root shell on the console";
-      text = ''
-        echo "ilnp-vm: booting. Type 'poweroff' in the guest to return here." >&2
-        exec ${lib.getExe (runner false)} "$@"
-      '';
+      runner = plain;
+      check = "ilnp-check";
+      about = "NixOS on the ILNP kernel";
+    }
+    // commands {
+      name = "ilnp-docker-vm";
+      runner = withDocker;
+      check = "ilnp-docker-check";
+      about = "NixOS on the ILNP kernel with the patched Docker daemon";
     };
-    ilnp-vm-check = pkgs.writeShellApplication {
-      name = "ilnp-vm-check";
-      meta.description = "Boot the ILNP guest, run ilnp-check in it, and report the verdict";
-      runtimeInputs = [
-        pkgs.coreutils
-        pkgs.gnugrep
-      ];
-      text = ''
-        log=$(mktemp)
-        trap 'rm -f "$log"' EXIT
-        run=(${lib.getExe (runner true)} "$@")
-        ${lib.optionalString host.isDarwin ''
-          # vfkit puts the console's stdin in raw mode, which needs a
-          # terminal; script(1) lends it one.
-          if ! [ -t 0 ]; then
-            run=(/usr/bin/script -q /dev/null "''${run[@]}")
-          fi
-        ''}
-        "''${run[@]}" | tee "$log" || true
-        if grep -qF '${verdict}' "$log"; then
-          exit 0
-        fi
-        echo "ilnp-vm-check: the guest did not report '${verdict}'" >&2
-        exit 1
-      '';
-    };
-  };
   apps = packages;
 }

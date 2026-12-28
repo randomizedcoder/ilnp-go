@@ -33,7 +33,8 @@ nix/
   upstream/            patched x/net, Go and PowerDNS, and their checks
   kernel/              the guest kernels of the handover lab
   microvms/            the handover lab: guests, runner, suites, reports
-  vm/                  `ilnp-vm`: one NixOS guest on the ILNP kernel
+  vm/                  `ilnp-vm`: one NixOS guest on the ILNP kernel, and
+                       `ilnp-docker-vm`, the same with the patched Docker
   scripts/             shell scripts and config templates the files above read
 ```
 
@@ -162,6 +163,7 @@ system is absent there, so `nix flake check path:.` passes on each.
 | `moby-patched`, `test-upstream-moby` | ✓ | not tried | — |
 | `handover-baselines` | ✓ | ✓ | — |
 | [ILNP VM](#ilnp-vm): `ilnp-vm`, `ilnp-vm-check` | ✓ | built, not booted | ✓ |
+| [Docker guest](#with-docker): `ilnp-docker-vm`, `ilnp-docker-vm-check` | ✓ | not tried | not tried |
 | `ilnp-vm-kernel`, `ilnp-docker-kernel` | ✓ | not tried for the second | — |
 | Kernels and the [handover lab](#linux-handover-lab) (`handover-*`, `test-handover-*`, `test-ilnp-*`) | ✓ | — | — |
 
@@ -337,6 +339,40 @@ On macOS this is the series built for arm64, which the lab never does.
 `ilnp-check` passing there is the only arm64 result: no handover has run
 on that architecture.
 
+### With Docker
+
+`ilnp-docker-vm` is the same guest with the Docker daemon built from
+[`upstream/patches/moby`](../upstream/README.md#docker), on the
+`ilnp-docker-kernel`. Its embedded DNS server answers NID and L64
+queries for the containers of a network that has the option
+`com.docker.network.ilnp`.
+
+```sh
+nix run path:.#ilnp-docker-vm         # a root shell, with `docker` on the PATH
+nix run path:.#ilnp-docker-vm-check   # runs `ilnp-docker-check`, powers off, exits 0 on a pass
+```
+
+| Part | How |
+|---|---|
+| Daemon | `moby-patched`, started by NixOS's `virtualisation.docker`. The `docker` client is the nixpkgs one, joined to it in one package |
+| Image | `ilnp-test:latest`, built by `dockerTools` and loaded at boot, since the guest has no registry in reach: `ilnp-probe`, `ilnp-lookup`, `ilnp-trace` and busybox |
+| Kernel | The `vm` kernel plus what Docker needs, see [the kernel](#the-kernel) |
+| Memory | 3 GB: the images and the containers' layers are on the memory root |
+
+`ilnp-docker-check` runs moby's `contrib/check-config.sh` in the guest and
+fails if anything under "Generally Necessary" is missing. It then asks
+the daemon for its version, and runs a container from the loaded image.
+Its last line is the verdict, which `ilnp-docker-vm-check` reads from
+the console:
+
+```text
+ilnp-docker-check: PASS (kernel accepted by check-config.sh, daemon 29.10.1-ilnp-02a6a8329638, a container ran)
+```
+
+The guest still has no network device. Containers reach each other over
+Docker's bridges inside the guest, and nothing outside it. `ilnp-check`
+is on the PATH here too.
+
 ## Targets
 
 | Command | What |
@@ -347,6 +383,8 @@ on that architecture.
 | `nix flake check path:. -L` | Every check below |
 | `nix run path:.#ilnp-vm` | [NixOS on the ILNP kernel](#ilnp-vm), to a root shell: vfkit on macOS, QEMU with KVM on Linux |
 | `nix run path:.#ilnp-vm-check` | The same guest runs its checks, powers off, and the command exits 0 on a pass |
+| `nix run path:.#ilnp-docker-vm` | [The guest with the patched Docker daemon](#with-docker), to a root shell |
+| `nix run path:.#ilnp-docker-vm-check` | That guest runs `ilnp-docker-check`, powers off, and the command exits 0 on a pass |
 | `nix build path:.#checks.<system>.<name> -L` | One check; `<system>` as in [Platforms](#platforms) |
 | `nix run path:.#test-ilnp-campaign -- /tmp/ilnp-run-1` | [Fresh acceptance builds](#fresh-campaigns) on x86_64 KVM |
 | `nix build path:.#test-ilnp-fast --max-jobs 1` | [Five development handovers](#fast-handovers) on x86_64 KVM |

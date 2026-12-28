@@ -1,8 +1,8 @@
 # Docker ILNP DNS implementation status
 
-**17 of 23 tasks complete · 6 of 9 phases complete · 60 of 67 cases verified**
+**19 of 23 tasks complete · 7 of 9 phases complete · 60 of 67 cases verified**
 
-M00 to M04 and M06 are complete. The six decisions are taken. The resolver
+M00 to M04, M06 and M07 are complete. The six decisions are taken. The resolver
 answers NID and L64 queries for the names of a network that has the
 option, and gives an empty reply, never SERVFAIL, for the other names
 Docker owns. The 55 unit cases pass on a clean checkout, with the
@@ -11,6 +11,9 @@ with real containers on a daemon built from the branch, moby's
 specification has the new rows, and `make validate` passes. What is
 left in moby is the push, on the owner's word. The series is also
 here as patch files, and Nix builds the patched daemon from them.
+
+A NixOS guest on the ILNP kernel runs that daemon: `ilnp-docker-vm`.
+What is left is M08, the connections between containers by name.
 
 The moby work is the local branch `libnet-ilnp-dns`: four signed-off
 commits on the pin, candidate C01. Each builds and passes its tests on
@@ -27,7 +30,7 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 17 of 23 |
+| Tasks complete | 19 of 23 |
 | Cases asserted / observed only | 65 / 2 |
 | Cases observed | 0 of 2 |
 | Cases implemented / passed / failed / inconclusive | 60 / 60 / 0 / 0 |
@@ -59,7 +62,7 @@ counted as planned and can never count as passed.
 | [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [2/2](#m04-register) | 5/5 | Complete |
 | [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [1/2](#m05-register) | — | In progress |
 | [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [3/3](#m06-register) | — | Complete |
-| [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [1/3](#m07-register) | — | In progress |
+| [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [3/3](#m07-register) | — | Complete |
 | [M08 End to end and acceptance](docker-ilnp-dns-implementation-plan.md#m08-end-to-end-and-acceptance) | [0/3](#m08-register) | 0/7 | Not started |
 
 ## Updating this record
@@ -198,6 +201,8 @@ listed too. They are marked, and no verdict rests on one.
 | R046 | 2026-12-28 | Working tree of increment 10 | `nix build path:.#ilnp-docker-kernel --no-link --print-out-paths -L` | Pass: the kernel builds. A first attempt was cut off by the session's time limit, not by an error | [Kernel](#kernel-evidence) |
 | R047 | 2026-12-28 | The kernel of R046 | moby's `contrib/check-config.sh`, from the pin, on the kernel's configuration file | "Generally Necessary": 34 flags enabled, none missing, none as a module | [Kernel](#kernel-evidence) |
 | R048 | 2026-12-28 | Working tree of increment 10, and the tree of increment 9 | `nix eval --raw path:<tree>#<kernel>.outPath` for `ilnp-vm-kernel`, `handover-enabled`, `handover-stock`, `handover-kunit` | The same paths in both trees. `ilnp-vm-kernel` is also the path it had on `main` | [Kernel](#kernel-evidence) |
+| R049 | 2026-12-28 | Working tree of increment 11: the kernel of R046, the daemon of R037 | `nix run path:.#ilnp-docker-vm-check` | Pass, exit 0: `check-config.sh` in the guest finds nothing missing, the daemon reports `29.10.1-ilnp-02a6a8329638`, a container from the loaded image runs | [Guest](#guest-evidence) |
+| R050 | 2026-12-28 | Working tree of increment 11 | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Guest](#guest-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -806,6 +811,55 @@ ipvlan, the nf_tables `fib` and `redir` expressions. The daemon starts
 and runs containers without them (increment 11). A swarm overlay or the
 daemon's own nftables back end would.
 
+### Guest evidence
+
+`ilnp-docker-vm` is the `ilnp-vm` guest with three additions: the kernel
+of R046, NixOS's `virtualisation.docker` with the patched daemon, and an
+image built by `dockerTools` and loaded at boot. R049 boots it under
+QEMU with KVM, with no network device, and runs `ilnp-docker-check` in
+it. The 34 flag lines of the output are folded into one here:
+
+```text
+$ nix run path:.#ilnp-docker-vm-check
+Linux 7.4.0 x86_64
+CONFIG_IPV6_ILNP=y
+Generally Necessary:
+- cgroup hierarchy: cgroupv2
+  Controllers:
+  - cpu: available
+  - cpuset: available
+  - io: available
+  - memory: available
+  - pids: available
+- 34 CONFIG flags: all enabled
+daemon 29.10.1-ilnp-02a6a8329638, client 29.10.1
+storage overlayfs, cgroup systemd v2, kernel 7.4.0
+image ilnp-test:latest
+container: kernel 7.4.0
+ilnp-docker-check: PASS (kernel accepted by check-config.sh, daemon 29.10.1-ilnp-02a6a8329638, a container ran)
+exit status 0
+```
+
+- The check reads the "Generally Necessary" section of moby's
+  `contrib/check-config.sh` and fails on the word `missing`. Here the
+  cgroup lines are the guest's own.
+- The daemon is the patched one: its version names the pin. The client
+  is the nixpkgs build, joined to it in one package, which is what
+  `virtualisation.docker.package` wants.
+- The container ran from `ilnp-test:latest` with `--network none` and
+  reported the guest's kernel.
+- From power on to the verdict: 34 seconds of guest time.
+
+The guests that were there are unchanged: `ilnp-vm` and `ilnp-vm-check`
+evaluate to the same store paths on this tree as on the tree of
+increment 9.
+
+R050 is `nix flake check path:. -L` with the kernel variant and the
+guest in the tree: `all checks passed!`.
+
+Not checked: the guest on macOS and on arm64 Linux. The one macOS run
+is in M08-T03.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -822,6 +876,7 @@ daemon's own nftables back end would.
 | 2026-12-28 | M06-T02, M06-T03 | Pin `moby` in `upstream/pins.json`, the four patch files, `nix/upstream/moby.nix`, package `moby-patched`, check `test-upstream-moby`, and the Docker section of `upstream/README.md` | R036, R037, R038, R039 |
 | 2026-12-28 | M07-T01 | `ilnp-probe` flags `-dns` and `-name`, with the lab's values as defaults. Four tables, 46 rows | R043, R044, R045 |
 | 2026-12-28 | M07-T02 | Kernel variant `docker` and package `ilnp-docker-kernel`. The other kernels keep their derivations | R046, R047, R048 |
+| 2026-12-28 | M07-T03 | Guest `ilnp-docker-vm` and its check: the patched daemon under NixOS's Docker module, an image from `dockerTools`. The kernel is accepted in the guest, which completes M07-T02 | R049, R050 |
 
 ## Registers
 
@@ -984,8 +1039,8 @@ what the specification's rows about `POST /networks/create` rest on.
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
 | M07-T01 | Let `ilnp-probe` take its DNS server and name | Complete | Increment 9 of pull request 46 | R043, R044, R045 | Flags `-dns` and `-name`. `-dns system` reads `/etc/resolv.conf`. 46 `PROBE` rows, 14 mutations caught |
-| M07-T02 | Add a Docker-capable kernel | In progress | Increment 10 of pull request 46 | R046, R047, R048 | Built, and accepted by `check-config.sh` from its configuration file. The acceptance in the guest comes with M07-T03 |
-| M07-T03 | Add the guest | Not started | — | — | — |
+| M07-T02 | Add a Docker-capable kernel | Complete | Increment 10 of pull request 46 | R046, R047, R048, R049 | Accepted by `check-config.sh` from its configuration file and in the guest. The other kernels keep their derivations |
+| M07-T03 | Add the guest | Complete | Increment 11 of pull request 46 | R049, R050 | Packages `ilnp-docker-vm` and `ilnp-docker-vm-check`. No network device. The existing guests evaluate to the same paths |
 
 The `PROBE-NNN` rows are written in M07-T01 and added here then.
 They are not part of the 67.

@@ -22,4 +22,10 @@
 - [ILNP records in Docker's embedded DNS](docker-ilnp-dns-design.md) — analysis of
   what Docker does today, design of a per-network option that publishes NID
   and L64 records, test tables and the Nix check.
+- [Docker ILNP DNS implementation plan](docker-ilnp-dns-implementation-plan.md) —
+  nine phases and 23 tasks, from the moby branch to the Nix end-to-end
+  check, with exit checks and commands.
+- [Docker ILNP DNS implementation status](docker-ilnp-dns-implementation-status.md) —
+  task progress, the 67 cases with their verdicts, decisions, findings
+  and evidence.
 - [rfc/](rfc/README.md) — all nine ILNP RFCs in searchable plain text.

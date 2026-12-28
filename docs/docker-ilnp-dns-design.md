@@ -284,7 +284,12 @@ A new `handleILNPQuery` takes the four types in the `serveDNS` switch.
 
 - New rows in `docs/spec/container-dns.md` §2 for each row of
   [D4](#d4-replies), and row `:125` reworded.
-- The option documented beside the other `com.docker.network.*` options.
+- The option's rows for `POST /networks/create` in
+  `docs/spec/network-common.md` §1. moby has no list of the
+  `com.docker.network.*` options: the specs and the comment in
+  `netlabel/labels.go` are where it describes them.
+- A row in the known divergences of `container-dns.md` for Windows,
+  which refuses the option.
 
 ## Limits and risks
 
@@ -415,6 +420,13 @@ must reject it, and the test checks the error names the option.
 Real containers. DDNS-080 to 084 run in moby's integration suite on any
 kernel. DDNS-090 onward need the ILNP kernel and run in the
 [Nix guest](#end-to-end-check).
+
+The containers ask with `nc`: the `nslookup` of the suite's busybox
+image knows no ILNP record type. Eight of the
+[option cases](#option-validation) run in the integration suite too,
+through the API, so that the specification's rows about the HTTP
+status rest on a daemon: DDNS-060, 062, 063, 064, 067, 069, 073 and
+074.
 
 | ID | Class | Description and input | Expected outcome |
 |---|---|---|---|

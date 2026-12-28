@@ -1,14 +1,16 @@
 # Docker ILNP DNS implementation status
 
-**11 of 23 tasks complete · 4 of 9 phases complete · 55 of 67 cases verified**
+**13 of 23 tasks complete · 5 of 9 phases complete · 60 of 67 cases verified**
 
-M00 to M03 are complete. The six decisions are taken. The resolver
-now answers NID and L64 queries for the names of a network that has
-the option, and gives an empty reply, never SERVFAIL, for the other
-names Docker owns. The 55 unit cases pass, with the
-untouched tests of the baseline, on one clean checkout. What is left
-in moby is the specification and the integration tests with real
-containers.
+M00 to M04 are complete. The six decisions are taken. The resolver
+answers NID and L64 queries for the names of a network that has the
+option, and gives an empty reply, never SERVFAIL, for the other names
+Docker owns. The 55 unit cases pass on a clean checkout, with the
+untouched tests of the baseline. The five integration cases pass
+with real containers on a daemon built from the branch, moby's
+specification has the new rows, and `make validate` passes. What is
+left in moby is to shape the commits and, on the owner's word, push
+them.
 
 The moby work is on the local branch `libnet-ilnp-dns`. Its commits are
 work commits until
@@ -24,11 +26,11 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 11 of 23 |
+| Tasks complete | 13 of 23 |
 | Cases asserted / observed only | 65 / 2 |
 | Cases observed | 0 of 2 |
-| Cases implemented / passed / failed / inconclusive | 55 / 55 / 0 / 0 |
-| Cases not run | 12 |
+| Cases implemented / passed / failed / inconclusive | 60 / 60 / 0 / 0 |
+| Cases not run | 7 |
 | Open decisions | 0 |
 | Open findings | 0 |
 
@@ -36,11 +38,11 @@ cases. This record holds their state and the evidence.
 
 | Class | Planned | Implemented | Passed | Failed |
 |---|---:|---:|---:|---:|
-| Positive | 14 | 11 | 11 | 0 |
-| Negative | 19 | 16 | 16 | 0 |
-| Boundary | 14 | 12 | 12 | 0 |
-| Corner | 20 | 16 | 16 | 0 |
-| Total | 67 | 55 | 55 | 0 |
+| Positive | 14 | 12 | 12 | 0 |
+| Negative | 19 | 17 | 17 | 0 |
+| Boundary | 14 | 13 | 13 | 0 |
+| Corner | 20 | 18 | 18 | 0 |
+| Total | 67 | 60 | 60 | 0 |
 
 The two observed cases, DDNS-094 (Boundary) and DDNS-096 (Corner), are
 counted as planned and can never count as passed.
@@ -53,7 +55,7 @@ counted as planned and can never count as passed.
 | [M01 Record derivation](docker-ilnp-dns-implementation-plan.md#m01-record-derivation) | [1/1](#m01-register) | 10/10 | Complete |
 | [M02 Option and validation](docker-ilnp-dns-implementation-plan.md#m02-option-and-validation) | [3/3](#m02-register) | 19/19 | Complete |
 | [M03 Backend and replies](docker-ilnp-dns-implementation-plan.md#m03-backend-and-replies) | [3/3](#m03-register) | 26/26 | Complete |
-| [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [0/2](#m04-register) | 0/5 | Not started |
+| [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [2/2](#m04-register) | 5/5 | Complete |
 | [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [0/2](#m05-register) | — | Not started |
 | [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [1/3](#m06-register) | — | In progress |
 | [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [0/3](#m07-register) | — | Not started |
@@ -95,6 +97,7 @@ counted as planned and can never count as passed.
 | W03 | `009c638379`, a work commit on `libnet-ilnp-dns` | None | — | The same | W02 plus the option, its three validation stages and their table. Local only |
 | W04 | `457f86eb77`, a work commit on `libnet-ilnp-dns` | None | — | The same | W03 plus the backend, the handler and both tables. Superseded by W05, which adds a row to DDNS-037. Local only |
 | W05 | `156feb753d`, a work commit on `libnet-ilnp-dns`. Its parent `8db762c96e` has the code and the reply table | None | — | The same | W04 with a third row for DDNS-037. Local only |
+| W06 | `36088b5718`, a work commit on `libnet-ilnp-dns`. Its parent `d35745801f` has the specification rows | None | — | The same | W05 plus two specification files and the integration test. No daemon code differs from W05. Local only |
 
 ## Decisions
 
@@ -135,6 +138,7 @@ answer is recorded here and in the design.
 | F002 | M00-T02 | The plan's path rule made `docs/…` paths relative to the moby root, so `docs/spec/container-dns.md` named a file that does not exist. The spec is `daemon/libnetwork/docs/spec/container-dns.md` | Closed | Rule corrected in the plan |
 | F003 | M00-T02 | The first baseline, R003, ran in the working tree while files were being added to it. The development container mounts that directory, so the run tested a tree that matched no commit | Closed | R003 is void. R007 repeats it on a clean checkout of the pin. Recorded runs now use a clean checkout: rule 6 above, and the plan's rules |
 | F004 | M03-T03 | The first mutation run, R021, showed two faults. In the script: two mutations did not compile, and counted as caught, and one changed another line than its label said. In the table: no row could catch a size limit one byte too small, because the DNS library treats a limit under 512 as 512, so at 512 that mutation changes nothing | Closed | DDNS-037 has a third row, at an EDNS buffer of 513, in the design and in the table. The script now refuses a text that is not there exactly once and reports a change that does not compile as invalid. R024 and R025 repeat the run: 23 mutations, each fails a row |
+| F005 | M04-T01 | The design said to document the option "beside the other `com.docker.network.*` options". moby has no such list: those options are described in its specifications and in `netlabel/labels.go`, and for users in other repositories | Closed | The option's rows for network create are in `network-common.md` §1, and D6 of the design says so. Design commit of increment 6 |
 
 ## Execution history
 
@@ -170,6 +174,13 @@ listed too. They are marked, and no verdict rests on one.
 | R024 | 2026-12-28 | W05, one mutation at a time | The reply table, no root, after each of 18 changes. The R018 command after each of 4 | Every mutation fails at least one row. The script then stopped at a 23rd before changing anything: its text to replace was not unique. Tree clean after | [Reply](#reply-evidence) |
 | R025 | 2026-12-28 | W05, one mutation | The R018 command after the 23rd change, restated | The mutation fails 3 rows | [Reply](#reply-evidence) |
 | R026 | 2026-12-28 | W05 | `go vet .` and `GOOS=windows go vet .` in `daemon/libnetwork`, and `gofmt -l .` | Pass, and no file to reformat. The Windows backend compiles | — |
+| R027 | 2026-12-28 | Working tree at W05 plus the DNS integration table | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-integration TEST_FILTER=TestILNPDNS` | Pass, 5 rows. Repeated on a clean checkout as R030 | — |
+| R028 | 2026-12-28 | Working tree with the API table too | The R027 command with `TEST_FILTER=TestILNP` | 5 DNS rows pass. 6 of the 8 API rows fail: each got the status and the message expected, with the client's `Error response from daemon: ` before it. The test now removes those words | — |
+| R029 | 2026-12-28 | Working tree | The R028 command | Pass, 13 rows. Repeated on a clean checkout as R030 | — |
+| R030 | 2026-12-28 | W06 | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-integration TEST_FILTER=TestILNP` | Pass: 15 tests, 0 failures. DDNS-080 to 084, and 8 option cases through the API | [Integration](#integration-evidence) |
+| R031 | 2026-12-28 | W06 | `BIND_GIT=1 VALIDATE_ORIGIN_BRANCH=02a6a8329638 make DOCKER_IMAGE=docker-dev-ilnp validate` | Pass: golangci-lint finds 0 issues in each of 5 modules. The import, shell format and vendoring checks pass | [Integration](#integration-evidence) |
+| R032 | 2026-12-28 | W06, one mutation at a time | The R030 command after each of 4 changes to the daemon | 3 mutations fail at least one row. The 4th, "every network publishes", did not compile, and the script counted it as caught: the same fault as F004, in a new script | [Integration](#integration-evidence) |
+| R033 | 2026-12-28 | W06, one mutation | The R030 command after the 4th change, restated so that it compiles | The mutation fails 3 rows. The script now counts a mutation as caught only if a row fails | [Integration](#integration-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -474,6 +485,98 @@ this change, and it must go on doing it. R016 ran the table before the
 handler existed, in the working tree, and those five rows were the ones
 that passed.
 
+### Integration evidence
+
+R030, moby's integration suite filtered to the ILNP tests, at
+`36088b5718`, in the development container, on a clean checkout. The
+suite starts a daemon built from that commit and runs busybox
+containers on it:
+
+```text
+PASS amd64.integration.networking.TestILNPDNS/DDNS-080_a_container_queries_NID_and_L64_for_another_on_an_ILNP_network (7.40s)
+PASS amd64.integration.networking.TestILNPDNS/DDNS-081_the_same_on_a_network_without_the_option (7.33s)
+PASS amd64.integration.networking.TestILNPDNS/DDNS-082_an_internal,_IPv6-only_ILNP_network (7.13s)
+PASS amd64.integration.networking.TestILNPDNS/DDNS-083_the_named_container_is_stopped,_then_started_with_a_new_address (14.23s)
+PASS amd64.integration.networking.TestILNPDNS/DDNS-084_an_ILNP_network_with_no_subnet_given,_then_the_daemon_is_restarted (8.91s)
+PASS amd64.integration.networking.TestILNPDNS (45.97s)
+PASS amd64.integration.networking.TestILNPNetworkCreate/DDNS-060_option_true,_IPv6_on,_one_/64_subnet (0.25s)
+PASS amd64.integration.networking.TestILNPNetworkCreate/DDNS-062_option_true,_IPv6_off (0.00s)
+PASS amd64.integration.networking.TestILNPNetworkCreate/DDNS-063_option_yes,_not_a_Go_bool (0.00s)
+PASS amd64.integration.networking.TestILNPNetworkCreate/DDNS-064_option_true,_bridge_driver,_scope_Swarm,_on_a_node_that_is_not_in_a_Swarm (0.00s)
+PASS amd64.integration.networking.TestILNPNetworkCreate/DDNS-067_IPv6_subnet_/65 (0.00s)
+PASS amd64.integration.networking.TestILNPNetworkCreate/DDNS-069_option_false,_an_/80_subnet (0.24s)
+PASS amd64.integration.networking.TestILNPNetworkCreate/DDNS-073_option_true,_no_subnet_given,_the_only_default_IPv6_pool_is_one_/80 (0.83s)
+PASS amd64.integration.networking.TestILNPNetworkCreate/DDNS-074_after_DDNS-073_fails,_a_create_on_the_same_daemon_without_the_option (0.23s)
+PASS amd64.integration.networking.TestILNPNetworkCreate (2.52s)
+DONE 15 tests in 50.176s
+```
+
+How the DNS rows are checked:
+
+- Each row has a network of its own, a container named `server` and a
+  client container. The client asks the embedded DNS server for the
+  server's NID, L64 and AAAA records.
+- The `nslookup` of the busybox image knows no ILNP record type. The
+  test packs the query itself and sends the bytes with
+  `nc -u 127.0.0.11 53`, and `od` prints the reply for the test to
+  parse.
+- A row's expected replies are fixed text. The test replaces what the
+  server's address must give, its low 64 bits, its high 64 bits and the
+  address, with `<nid>`, `<l64>` and `<addr>`. Any other value stays as
+  it is, and the comparison fails. The address is read from
+  `docker inspect`, not from DNS.
+- The daemon forwards to a DNS server that the test starts on the
+  loopback address, which answers NXDOMAIN to everything. So no query
+  leaves the machine, and a forwarded query has a known reply.
+- DDNS-083 stops the server and expects NXDOMAIN: the name is no
+  container's then, so the query is forwarded. It gives the server's old
+  address to another container before the start, so the server must get
+  a new one, and the row checks that it did.
+- DDNS-084 restarts the daemon and compares the network's IPv6 subnet
+  before and after.
+
+The API rows, `TestILNPNetworkCreate`, send `POST /networks/create`
+through the client. A refused request must be an invalid-parameter
+error, which is HTTP 400, with the daemon's exact message, and the
+network must not exist afterwards. DDNS-073 and DDNS-074 restart the
+daemon with one IPv6 default pool of a single /80.
+
+R032 and R033 check that the rows can fail. Each line is one change to
+the daemon's code, and the cases that then fail:
+
+| Mutation | DNS rows that fail | API rows that fail |
+|---|---|---|
+| No network publishes ILNP records | DDNS-080, 082, 083, 084 | DDNS-073, 074 |
+| Every network publishes ILNP records | DDNS-081 | DDNS-069, 074 |
+| Forward the four ILNP types | DDNS-080 to 084 | — |
+| Do not release the pools when create fails | — | DDNS-074 |
+
+R031 is moby's `make validate` at the same commit, with the pin as the
+base to compare with:
+
+```text
+Congratulations!  Packages in "./pkg/..." are safely isolated from internal code.
+Congratulations!  No new tests were added to integration-cli.
+0 issues.
+Congratulations! The shell scripts are properly formatted.
+PASS: Vendoring has been performed correctly!
+```
+
+`0 issues.` is golangci-lint, which prints it once for each of the
+five modules it checks. The branch adds no lint exclusion.
+
+What the specification says and what backs it:
+
+| Specification rows | Backed by |
+|---|---|
+| `container-dns.md` §2: the records, the additional section, the shared alias | DDNS-020, 021, 038, 039 in the unit tables. DDNS-080 with containers |
+| §2: never forwarded for a name with records, empty replies | DDNS-026 to 029, 042. DDNS-081, 082 with containers |
+| §2: forwarded for a name without records, `ndots` or not | DDNS-030, 044. DDNS-083 while the server is stopped |
+| §2: the first network decides | DDNS-040, 041 on a real sandbox |
+| §2: size, TTL and preference | DDNS-033 to 037. TTL and preference in every row with records |
+| `network-common.md` §1: the requests that make an ILNP network and the ones refused | The API rows above |
+| `container-dns.md` §5: Windows | Nothing was run on Windows. The row says what the code does: `GOOS=windows go vet` passes, R026 |
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -485,6 +588,7 @@ that passed.
 | 2026-12-28 | M01-T01 | `ilnpFromAddr` and `ilnpValueSets`, with their table | R013, R014 |
 | 2026-12-28 | M02-T01, M02-T02, M02-T03 | The option, its three validation stages, and their table | R011, R015 |
 | 2026-12-28 | M03-T01, M03-T02, M03-T03 | `ResolveILNP` on the backends, `handleILNPQuery`, the reply table and the sandbox table. The three tasks are two work commits: the interface, the handler and the reply table do not build apart | R023, R024, R025, R026, F004 |
+| 2026-12-28 | M04-T01, M04-T02 | Rows in `container-dns.md` and `network-common.md`. `TestILNPDNS` with containers, and `TestILNPNetworkCreate` through the API | R030, R031, R032, R033, F005 |
 
 ## Registers
 
@@ -606,16 +710,20 @@ DDNS-040 and DDNS-041, as the plan asks, and DDNS-020, 023, 024, 026,
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| M04-T01 | Update the documents | Not started | — | — | — |
-| M04-T02 | Add the integration tests | Not started | — | — | — |
+| M04-T01 | Update the documents | Complete | `d35745801f` | R031, and the table in [integration](#integration-evidence) | 11 rows in `container-dns.md`, 4 in `network-common.md`. The Windows row is not backed by a run. F005 |
+| M04-T02 | Add the integration tests | Complete | `36088b5718` | R030, R032, R033 | 5 DNS rows with containers, 8 API rows |
+
+DDNS-060, 062, 063, 064, 067, 069, 073 and 074 belong to M02 and are
+counted there. They also pass here through the API, in R030: that is
+what the specification's rows about `POST /networks/create` rest on.
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-080 | Positive | A container queries NID and L64 for another on an ILNP network | The other's address, split as in D2 | M04-T02 | Not started | Not run | — |
-| DDNS-081 | Negative | The same on a network without the option | Empty NOERROR for NID, AAAA still answers | M04-T02 | Not started | Not run | — |
-| DDNS-082 | Boundary | An `--internal`, IPv6-only ILNP network | Records as DDNS-080, no SERVFAIL | M04-T02 | Not started | Not run | — |
-| DDNS-083 | Corner | The named container is stopped, then started with a new address | No records while stopped, then the new address | M04-T02 | Not started | Not run | — |
-| DDNS-084 | Corner | An ILNP network with no subnet given, then the daemon is restarted | The network is still there with the same subnet, records as DDNS-080 | M04-T02 | Not started | Not run | — |
+| DDNS-080 | Positive | A container queries NID and L64 for another on an ILNP network | The other's address, split as in D2 | M04-T02 | Complete | Pass R030 | [Integration](#integration-evidence) |
+| DDNS-081 | Negative | The same on a network without the option | Empty NOERROR for NID, AAAA still answers | M04-T02 | Complete | Pass R030 | [Integration](#integration-evidence) |
+| DDNS-082 | Boundary | An `--internal`, IPv6-only ILNP network | Records as DDNS-080, no SERVFAIL | M04-T02 | Complete | Pass R030 | [Integration](#integration-evidence) |
+| DDNS-083 | Corner | The named container is stopped, then started with a new address | No records while stopped, then the new address | M04-T02 | Complete | Pass R030 | [Integration](#integration-evidence) |
+| DDNS-084 | Corner | An ILNP network with no subnet given, then the daemon is restarted | The network is still there with the same subnet, records as DDNS-080 | M04-T02 | Complete | Pass R030 | [Integration](#integration-evidence) |
 
 ### M05 register
 

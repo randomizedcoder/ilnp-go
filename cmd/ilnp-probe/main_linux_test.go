@@ -298,49 +298,38 @@ func TestParse(t *testing.T) {
 		description string
 		args        []string
 		expected    config
-		message     string
+		refused     error
 	}{
 		{description: "raw client", args: []string{"client", ilv, "4", "9002"},
-			expected: config{role: "client", addr: ilv, port: "9002", size: 4}},
+			expected: lab(config{role: "client", addr: ilv, port: "9002", size: 4})},
 		{description: "raw server, 12-byte nonce", args: []string{"server", ilv, "12", "9003"},
-			expected: config{role: "server", addr: ilv, port: "9003", size: 12}},
+			expected: lab(config{role: "server", addr: ilv, port: "9003", size: 12})},
 		{description: "ilnpnet client", args: []string{"-ilnpnet", "client", ilv, "4", "9002"},
-			expected: config{role: "client", addr: ilv, port: "9002", size: 4, ilnpnet: true}},
+			expected: lab(config{role: "client", addr: ilv, port: "9002", size: 4, ilnpnet: true})},
 		{description: "double-dash flag", args: []string{"--ilnpnet", "server", ilv, "12", "9002"},
-			expected: config{role: "server", addr: ilv, port: "9002", size: 12, ilnpnet: true}},
+			expected: lab(config{role: "server", addr: ilv, port: "9002", size: 12, ilnpnet: true})},
 		{description: "explicit false", args: []string{"-ilnpnet=false", "client", ilv, "4", "9002"},
-			expected: config{role: "client", addr: ilv, port: "9002", size: 4}},
+			expected: lab(config{role: "client", addr: ilv, port: "9002", size: 4})},
 		{description: "lowest port", args: []string{"client", ilv, "4", "1"},
-			expected: config{role: "client", addr: ilv, port: "1", size: 4}},
+			expected: lab(config{role: "client", addr: ilv, port: "1", size: 4})},
 		{description: "highest port", args: []string{"client", ilv, "4", "65535"},
-			expected: config{role: "client", addr: ilv, port: "65535", size: 4}},
-		{description: "flag after the role is an argument", args: []string{"client", "-ilnpnet", ilv, "4", "9002"}, message: usage},
-		{description: "unknown flag", args: []string{"-strict", "client", ilv, "4", "9002"}, message: usage},
-		{description: "no arguments", args: nil, message: usage},
-		{description: "three arguments", args: []string{"client", ilv, "4"}, message: usage},
-		{description: "five arguments", args: []string{"client", ilv, "4", "9002", "x"}, message: usage},
-		{description: "unknown role", args: []string{"router", ilv, "4", "9002"}, message: "invalid role"},
-		{description: "host name", args: []string{"client", "node.ilnp.test", "4", "9002"}, message: "invalid address"},
-		{description: "nonce size 8", args: []string{"client", ilv, "8", "9002"}, message: "invalid nonce length"},
-		{description: "nonce size 0", args: []string{"client", ilv, "0", "9002"}, message: "invalid nonce length"},
-		{description: "nonce size not a number", args: []string{"client", ilv, "four", "9002"}, message: "invalid nonce length"},
-		{description: "port 0", args: []string{"client", ilv, "4", "0"}, message: "invalid port"},
-		{description: "port 65536", args: []string{"client", ilv, "4", "65536"}, message: "invalid port"},
-		{description: "named port", args: []string{"client", ilv, "4", "http"}, message: "invalid port"},
+			expected: lab(config{role: "client", addr: ilv, port: "65535", size: 4})},
+		{description: "flag after the role is an argument", args: []string{"client", "-ilnpnet", ilv, "4", "9002"}, refused: errUsage},
+		{description: "unknown flag", args: []string{"-strict", "client", ilv, "4", "9002"}, refused: errUsage},
+		{description: "no arguments", args: nil, refused: errUsage},
+		{description: "three arguments", args: []string{"client", ilv, "4"}, refused: errUsage},
+		{description: "five arguments", args: []string{"client", ilv, "4", "9002", "x"}, refused: errUsage},
+		{description: "unknown role", args: []string{"router", ilv, "4", "9002"}, refused: errRole},
+		{description: "host name", args: []string{"client", "node.ilnp.test", "4", "9002"}, refused: errAddress},
+		{description: "nonce size 8", args: []string{"client", ilv, "8", "9002"}, refused: errNonce},
+		{description: "nonce size 0", args: []string{"client", ilv, "0", "9002"}, refused: errNonce},
+		{description: "nonce size not a number", args: []string{"client", ilv, "four", "9002"}, refused: errNonce},
+		{description: "port 0", args: []string{"client", ilv, "4", "0"}, refused: errPort},
+		{description: "port 65536", args: []string{"client", ilv, "4", "65536"}, refused: errPort},
+		{description: "named port", args: []string{"client", ilv, "4", "http"}, refused: errPort},
 	} {
 		t.Run(tc.description, func(t *testing.T) {
-			got, err := parse(tc.args)
-			if tc.message != "" {
-				if err == nil || !strings.HasPrefix(err.Error(), tc.message) || got != (config{}) {
-					t.Fatalf("parse = %+v, %v; expected error %q", got, err, tc.message)
-				}
-				return
-			}
-			expected := tc.expected
-			expected.dns, expected.name = defaultDNS, defaultName
-			if err != nil || got != expected {
-				t.Fatalf("parse = %+v, %v; expected %+v", got, err, expected)
-			}
+			checkParse(t, tc.args, tc.expected, tc.refused)
 		})
 	}
 }

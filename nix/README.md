@@ -287,7 +287,7 @@ QEMU has not run it there.
 | `ilnp-check` | The checks above |
 | `ilnp_tcp` | The C probe from the patched tree: `ilnp_tcp server\|client <address> 4\|12`, and `ilnp_tcp abi` lists the socket cases |
 | `ilnp-lookup`, `ilnp-trace` | As on the host |
-| `ilnp-probe` | The Go probe. Its client looks a name up and dials it: by default the lab's name, through a server on 127.0.0.1:5353. `-dns` and `-name` give another server and name, and `-fallback` lets the `-ilnpnet` client use ordinary IPv6 when the name has no ILNP records. With an address alone, use `ilnp_tcp` |
+| `ilnp-probe` | The Go probe. Its client looks a name up and dials it: by default the lab's name, through a server on 127.0.0.1:5353. `-dns` and `-name` give another server and name, and `-fallback` lets the `-ilnpnet` client use ordinary IPv6 when the name has no ILNP records: it then prints `ordinary` and the address, which must be the one on the command line. With an address alone, use `ilnp_tcp` |
 | `ip`, `ethtool`, `tcpdump` | For the namespaces below |
 | `zcat /proc/config.gz` | The kernel's configuration |
 
@@ -365,7 +365,8 @@ nix run path:.#ilnp-docker-vm-check   # runs `ilnp-docker-check`, powers off, ex
 `ilnp-docker-check` first runs `ilnp-docker-kernel-check`, which runs
 moby's `contrib/check-config.sh` in the guest and needs every line
 under "Generally Necessary" to be good. It reads that section and not
-the script's exit status, which is also 1 for a limit outside it. Then
+the script's exit status, which is also 1 for a limit outside it, and
+fails on a status other than 0 or 1. Then
 the check asks the daemon for its version, and runs a container from
 the loaded image.
 After that it makes two networks, one with the option and one without, and
@@ -377,7 +378,7 @@ in Docker's DNS.
 |---|---|---|
 | DDNS-090, 091 | A strict connection by name, with a 4-byte and a 12-byte nonce, through `ilnpnet` and through the socket options | Negotiated on both ends, a marker echoed, the SYN behind a destination option |
 | DDNS-092 | The same on the network without the option | `not an ILNPv6 host`, and no SYN sent |
-| DDNS-093 | A strict client to a listener that has not opted in | No connection. An ordinary client reaches the listener |
+| DDNS-093 | A strict client to a listener that has not opted in | No connection, though the client offered a session: every SYN it sent carried a Nonce. An ordinary client reaches the listener |
 | DDNS-095 | DDNS-092 with `-fallback` | An ordinary IPv6 connection to the address in the AAAA record |
 | DDNS-094 | DDNS-090 with checksum offload left on | Printed, not required |
 | DDNS-096 | DDNS-090 with `nf_conntrack_checksum` at 1 and at 0 | Printed, not required |
@@ -388,6 +389,11 @@ the console:
 ```text
 ilnp-docker-check: PASS (DDNS-090 to 093 and 095 asserted, DDNS-094 and 096 observed)
 ```
+
+A case that fails prints the last lines of what it recorded: the
+probes' output and the packets. The check removes its containers and
+networks when it ends, so `ilnp-docker-check` can run again in the
+same guest.
 
 Two things to know before trying ILNP between containers by hand:
 
@@ -401,7 +407,9 @@ Two things to know before trying ILNP between containers by hand:
   a rule that needs the connection's state was not tried.
 
 The cases take about a minute in the guest on an idle host, and several
-times that on a loaded one. The
+times that on a loaded one. A guest that hangs does not report: the
+check fails after 60 minutes in the guest, and `ilnp-docker-vm-check`
+stops the guest after 90 (`ilnp-vm-check`: 30 and 45). The
 [status record](../docs/docker-ilnp-dns-implementation-status.md#end-to-end-evidence)
 has a run.
 
@@ -457,8 +465,8 @@ is on the PATH here too.
 | `test-pdns-ilnp` | Patched and stock PowerDNS on sandbox loopback; the `resolver` integration tests check the additional section of each reply against RFC 6742 |
 | `test-upstream-x-net` | x/net at its pin with `upstream/patches/x-net` applied: gofmt, vet, `dns/dnsmessage` tests, 5s of each fuzz target |
 | `test-upstream-go` | Patched Go toolchain: gofmt and vet of the changes, the ILNP `net` tests, `go test -short net go/build`, `-race` on the DNS tests |
-| `test-upstream-moby` | moby at its pin: `upstream/patches/moby` applies with no fuzz and no offset, then gofmt, vet, and the two test tables that need no root |
-| `test-docker-kernel-check` | The Docker guest's kernel check, `nix/vm/docker-kernel-check.sh`, against 27 stand-ins for moby's `check-config.sh`: what it prints and the status it ends with |
+| `test-upstream-moby` | moby at its pin: `upstream/patches/moby` applies with no fuzz and no offset, then gofmt, vet, and the four tests that need no root, under the race detector. Each must have run |
+| `test-docker-kernel-check` | The Docker guest's kernel check, `nix/vm/docker-kernel-check.sh`, against 39 stand-ins for moby's `check-config.sh`: what the stand-in prints and the status it ends with, and what the check prints on stdout and on stderr |
 | `test-go-xnet-patched` | This module's vet and tests with the patched `dns/dnsmessage` swapped into `vendor/`: the resolver works whether ILNP bodies arrive typed or raw |
 
 ## Bumping the vendor hash

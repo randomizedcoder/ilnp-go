@@ -178,9 +178,12 @@ builds, so the version keeps the release number and names the commit:
 `dockerd --version` prints `29.10.1-ilnp-02a6a8329638`.
 
 `checks.test-upstream-moby` applies the series to the pin with
-`patch --fuzz=0`, and fails on an offset too. It then runs gofmt, vet
-and the two test tables that need no root: the values derived from an
-address, and the resolver's replies. The other tests need a network
+`patch --fuzz=0`, and fails on an offset too. `moby-patched` applies
+it with no fuzz as well. The check then runs gofmt, vet and the four
+tests that need no root, under the race detector: the values of the
+option, the values derived from an address, the resolver's replies,
+and the order of their records. A test that did not run fails the
+check. The other tests need a network
 namespace or a running daemon, which the Nix sandbox does not have. They
 run in moby's development container:
 

@@ -1,4 +1,4 @@
-From 1d0e746829aec088c8e132b9b3330a227893905a Mon Sep 17 00:00:00 2001
+From 15608894561e2bb361beca150a0bf44ff2595317 Mon Sep 17 00:00:00 2001
 From: Dave Seddon <dave.seddon.ca@gmail.com>
 Date: Sun, 27 Dec 2026 23:16:21 -0800
 Subject: [PATCH 2/4] libnetwork: answer NID and L64 queries in the embedded
@@ -13,7 +13,8 @@ Answer NID and L64 for the names of a network that has the
 com.docker.network.ilnp option. The records are derived from the IPv6
 addresses of the name: the Node Identifier (RFC 6740) is the low 64
 bits and the Locator the high 64 bits. An address gives no record when
-it is not IPv6, is IPv4-mapped or link-local, or has a zero Node
+it is not IPv6, is IPv4-mapped, is not a unicast address with more
+than link scope (link-local, loopback, multicast), or has a zero Node
 Identifier. An NID reply carries the L64 records in its additional
 section, and an L64 reply the NID records, so that one query gives a
 client all it needs. The additional records are left out, all of them,
@@ -28,21 +29,22 @@ The DNS backend gains ResolveILNP. The sandbox searches its networks as
 it does for ResolveName, so both answer from the same network: the
 first that has the name decides, also when it has no ILNP records.
 
-The tests are three tables: the values derived from an address, the
-replies of the resolver with a fake backend, and ResolveILNP on a
-sandbox with several networks, since that is where the network that
-answers is chosen.
+The tests are four tables: the values derived from an address, the
+replies of the resolver with a fake backend, the order of the records
+over several replies, and ResolveILNP on a sandbox with several
+networks, since that is where the network that answers is chosen. A
+benchmark measures one query through the resolver.
 
 Signed-off-by: Dave Seddon <dave.seddon.ca@gmail.com>
 ---
  daemon/libnetwork/network_windows.go         |   7 +
  daemon/libnetwork/resolver.go                |  46 +-
- daemon/libnetwork/resolver_ilnp.go           | 135 ++++
- daemon/libnetwork/resolver_ilnp_test.go      | 729 +++++++++++++++++++
+ daemon/libnetwork/resolver_ilnp.go           | 137 +++
+ daemon/libnetwork/resolver_ilnp_test.go      | 989 +++++++++++++++++++
  daemon/libnetwork/resolver_test.go           |   5 +
  daemon/libnetwork/sandbox.go                 |  43 +-
- daemon/libnetwork/sandbox_ilnp_linux_test.go | 245 +++++++
- 7 files changed, 1188 insertions(+), 22 deletions(-)
+ daemon/libnetwork/sandbox_ilnp_linux_test.go | 245 +++++
+ 7 files changed, 1450 insertions(+), 22 deletions(-)
  create mode 100644 daemon/libnetwork/resolver_ilnp.go
  create mode 100644 daemon/libnetwork/resolver_ilnp_test.go
  create mode 100644 daemon/libnetwork/sandbox_ilnp_linux_test.go
@@ -149,10 +151,10 @@ index addc97d239..0a82832ab6 100644
  		))
 diff --git a/daemon/libnetwork/resolver_ilnp.go b/daemon/libnetwork/resolver_ilnp.go
 new file mode 100644
-index 0000000000..2baef080d8
+index 0000000000..269006ad22
 --- /dev/null
 +++ b/daemon/libnetwork/resolver_ilnp.go
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,137 @@
 +package libnetwork
 +
 +import (
@@ -176,10 +178,11 @@ index 0000000000..2baef080d8
 +
 +// ilnpFromAddr splits addr into its Locator and Node Identifier. It
 +// reports false for an address that gives no ILNP records: one that is
-+// not IPv6, is IPv4-mapped or link-local, or has a zero Node Identifier.
-+// A zone is ignored.
++// not IPv6, is IPv4-mapped, is not a unicast address with more than link
++// scope (link-local, loopback, multicast, unspecified), or has a zero
++// Node Identifier. A zone is ignored.
 +func ilnpFromAddr(addr netip.Addr) (ilnpValues, bool) {
-+	if !addr.Is6() || addr.Is4In6() || addr.IsLinkLocalUnicast() {
++	if !addr.Is6() || addr.Is4In6() || !addr.IsGlobalUnicast() {
 +		return ilnpValues{}, false
 +	}
 +	b := addr.As16()
@@ -278,8 +281,9 @@ index 0000000000..2baef080d8
 +		resp.Extra = ilnpNIDRecords(name, nids)
 +	}
 +
-+	if len(resp.Extra) > 0 {
-+		// Truncate decides what fits: it may compress the reply first.
++	// Truncate decides what fits, and it may compress the reply first. It
++	// works on a copy, which a reply that fits as it is does not need.
++	if len(resp.Extra) > 0 && resp.Len() > maxSize {
 +		fitted := resp.Copy()
 +		fitted.Truncate(maxSize)
 +		if len(fitted.Extra) < len(resp.Extra) {
@@ -290,10 +294,10 @@ index 0000000000..2baef080d8
 +}
 diff --git a/daemon/libnetwork/resolver_ilnp_test.go b/daemon/libnetwork/resolver_ilnp_test.go
 new file mode 100644
-index 0000000000..39b0ac9bae
+index 0000000000..9828451bc2
 --- /dev/null
 +++ b/daemon/libnetwork/resolver_ilnp_test.go
-@@ -0,0 +1,729 @@
+@@ -0,0 +1,989 @@
 +package libnetwork
 +
 +import (
@@ -441,12 +445,14 @@ index 0000000000..39b0ac9bae
 +		if err := srv.Shutdown(); err != nil {
 +			t.Error(err)
 +		}
-+		<-done
++		if err := <-done; err != nil {
++			t.Error(err)
++		}
 +	})
 +
-+	addr := srv.PacketConn.LocalAddr().(*net.UDPAddr)
++	addr := netip.MustParseAddrPort(srv.PacketConn.LocalAddr().String())
 +	rsv.SetExtServers([]extDNSEntry{
-+		{IPStr: addr.IP.String(), port: uint16(addr.Port), HostLoopback: true},
++		{IPStr: addr.Addr().String(), port: addr.Port(), HostLoopback: true},
 +	})
 +	return received
 +}
@@ -467,14 +473,50 @@ index 0000000000..39b0ac9bae
 +	return m
 +}
 +
++// The header flags of a reply, as ilnpTestFlags renders them.
++const (
++	// ilnpTestFlagsLocal is a reply the resolver made itself: recursion
++	// was asked for, and is on offer for the names it forwards.
++	ilnpTestFlagsLocal = "qr rd ra"
++	// ilnpTestFlagsNoRA is a reply that does not offer recursion: one of
++	// the external DNS server of the tests, passed on as it came, or the
++	// failure that the resolver reports when it has nowhere to forward to.
++	ilnpTestFlagsNoRA = "qr rd"
++)
++
++// ilnpTestFlags renders the header flags that are set in a reply, in the
++// order of the header. TC is left out: ilnpTestReply has a field for it.
++func ilnpTestFlags(m *dns.Msg) string {
++	flags := []string{}
++	for _, f := range []struct {
++		name string
++		set  bool
++	}{
++		{"qr", m.Response},
++		{"aa", m.Authoritative},
++		{"rd", m.RecursionDesired},
++		{"ra", m.RecursionAvailable},
++		{"ad", m.AuthenticatedData},
++		{"cd", m.CheckingDisabled},
++	} {
++		if f.set {
++			flags = append(flags, f.name)
++		}
++	}
++	return strings.Join(flags, " ")
++}
++
 +// ilnpTestReply is the part of a reply the tests compare.
 +type ilnpTestReply struct {
++	flags string
 +	rcode string
 +	// answer and additional are rendered by ilnpTestRecords, or by
 +	// ilnpTestCounts in a row that sets counted.
 +	answer     []string
 +	additional []string
-+	truncated  bool
++	// authority is the number of records in the authority section.
++	authority int
++	truncated bool
 +	// length is the size of the packed reply in bytes. It is compared
 +	// only in a row that sets it.
 +	length int
@@ -613,6 +655,10 @@ index 0000000000..39b0ac9bae
 +		// name: 512 bytes for a name of 10 letters, 513 for one of 11.
 +		"exactly512.":  {ipv6: ilnpTestAddrs(21, false)},
 +		"onebyteover.": {ipv6: ilnpTestAddrs(21, false)},
++		// 30 L64 records and 30 NID records.
++		"spread30.": {ipv6: ilnpTestAddrs(30, true)},
++		// A link-local address and nothing else.
++		"linklocal.": {ipv6: []netip.Addr{netip.MustParseAddr("fe80::45")}},
 +	}}
 +	// A network without the option. It has server too, at another
 +	// address.
@@ -628,7 +674,7 @@ index 0000000000..39b0ac9bae
 +
 +	// A reply with no records that is not an error: the name exists and
 +	// has no data of the type asked for.
-+	empty := ilnpTestReply{rcode: "NOERROR", answer: []string{}, additional: []string{}}
++	empty := ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{}, additional: []string{}}
 +
 +	tests := []struct {
 +		description string
@@ -643,25 +689,26 @@ index 0000000000..39b0ac9bae
 +			description: "DDNS-020 NID query",
 +			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
 +		},
 +		{
 +			description: "DDNS-021 L64 query",
 +			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeL64, transport: "udp"},
 +			backend:     onILNP,
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverL64}, additional: []string{serverNID}},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{serverL64}, additional: []string{serverNID}},
 +		},
 +		{
 +			description: "DDNS-022 NID query over TCP",
 +			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "tcp"},
 +			backend:     onILNP,
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
 +		},
 +		{
 +			description: "DDNS-023 NID query for <name>.<network>",
 +			query:       ilnpTestQuery{name: "server.ilnpnet.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
 +				rcode:      "NOERROR",
 +				answer:     []string{"server.ilnpnet. NID 600 10 00144fffff20ee64"},
 +				additional: []string{"server.ilnpnet. L64 600 10 20010db811401000"},
@@ -672,6 +719,7 @@ index 0000000000..39b0ac9bae
 +			query:       ilnpTestQuery{name: "db.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
 +				rcode:      "NOERROR",
 +				answer:     []string{"db. NID 600 10 00144fffff20ee64"},
 +				additional: []string{"db. L64 600 10 20010db811401000"},
@@ -683,6 +731,7 @@ index 0000000000..39b0ac9bae
 +			backend:     onILNP,
 +			upstream:    ilnpTestUpstreamILNP,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsNoRA,
 +				rcode:      "NOERROR",
 +				answer:     []string{"outside.example. NID 3600 20 020000fffe000001"},
 +				additional: []string{"outside.example. L64 3600 20 20010db8ffff0001"},
@@ -720,13 +769,14 @@ index 0000000000..39b0ac9bae
 +			query:       ilnpTestQuery{name: "outside.example.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			upstream:    ilnpTestUpstreamNXDOMAIN,
-+			expected:    ilnpTestReply{rcode: "NXDOMAIN", answer: []string{}, additional: []string{}, forwarded: 1},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsNoRA, rcode: "NXDOMAIN", answer: []string{}, additional: []string{}, forwarded: 1},
 +		},
 +		{
 +			description: "DDNS-031 AAAA query",
 +			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeAAAA, transport: "udp"},
 +			backend:     onILNP,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
 +				rcode:      "NOERROR",
 +				answer:     []string{"server. AAAA 600 2001:db8:1140:1000:14:4fff:ff20:ee64"},
 +				additional: []string{},
@@ -736,7 +786,7 @@ index 0000000000..39b0ac9bae
 +			description: "DDNS-032 A query",
 +			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeA, transport: "udp"},
 +			backend:     onILNP,
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"server. A 600 192.0.2.2"}, additional: []string{}},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{"server. A 600 192.0.2.2"}, additional: []string{}},
 +		},
 +
 +		// Boundary.
@@ -745,7 +795,7 @@ index 0000000000..39b0ac9bae
 +			query:       ilnpTestQuery{name: "wide15.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			counted:     true,
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"15 NID 600 10"}, additional: []string{}, length: 444},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{"15 NID 600 10"}, additional: []string{}, length: 444},
 +		},
 +		{
 +			description: "DDNS-034 NID query, the answers alone exceed 512 bytes",
@@ -753,6 +803,7 @@ index 0000000000..39b0ac9bae
 +			backend:     onILNP,
 +			counted:     true,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
 +				rcode:      "NOERROR",
 +				answer:     []string{"22 NID 600 10"},
 +				additional: []string{},
@@ -765,21 +816,22 @@ index 0000000000..39b0ac9bae
 +			query:       ilnpTestQuery{name: "many30.", qtype: dns.TypeNID, transport: "udp", ednsSize: 1232},
 +			backend:     onILNP,
 +			counted:     true,
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"30 NID 600 10"}, additional: []string{"1 L64 600 10"}},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{"30 NID 600 10"}, additional: []string{"1 L64 600 10"}},
 +		},
 +		{
 +			description: "DDNS-036 as DDNS-034 over TCP",
 +			query:       ilnpTestQuery{name: "many30.", qtype: dns.TypeNID, transport: "tcp"},
 +			backend:     onILNP,
 +			counted:     true,
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"30 NID 600 10"}, additional: []string{"1 L64 600 10"}},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{"30 NID 600 10"}, additional: []string{"1 L64 600 10"}},
 +		},
 +		{
-+			description: "DDNS-037 a reply that is exactly 512 bytes",
++			description: "DDNS-037a a reply that is exactly 512 bytes",
 +			query:       ilnpTestQuery{name: "exactly512.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			counted:     true,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
 +				rcode:      "NOERROR",
 +				answer:     []string{"21 NID 600 10"},
 +				additional: []string{"1 L64 600 10"},
@@ -787,20 +839,21 @@ index 0000000000..39b0ac9bae
 +			},
 +		},
 +		{
-+			description: "DDNS-037 a reply that would be one byte longer than 512 bytes",
++			description: "DDNS-037b a reply that would be one byte longer than 512 bytes",
 +			query:       ilnpTestQuery{name: "onebyteover.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			counted:     true,
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{"21 NID 600 10"}, additional: []string{}, length: 491},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{"21 NID 600 10"}, additional: []string{}, length: 491},
 +		},
 +		{
 +			// The limit of 512 bytes is also the least one: this row has the
 +			// same boundary at a limit that a client chose.
-+			description: "DDNS-037 a reply that is exactly an EDNS buffer of 513 bytes",
++			description: "DDNS-037c a reply that is exactly an EDNS buffer of 513 bytes",
 +			query:       ilnpTestQuery{name: "onebyteover.", qtype: dns.TypeNID, transport: "udp", ednsSize: 513},
 +			backend:     onILNP,
 +			counted:     true,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
 +				rcode:      "NOERROR",
 +				answer:     []string{"21 NID 600 10"},
 +				additional: []string{"1 L64 600 10"},
@@ -808,12 +861,70 @@ index 0000000000..39b0ac9bae
 +			},
 +		},
 +
++		{
++			description: "DDNS-046 L64 query, the answers fit in 512 bytes and the additional records do not",
++			query:       ilnpTestQuery{name: "wide15.", qtype: dns.TypeL64, transport: "udp"},
++			backend:     onILNP,
++			counted:     true,
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{"15 L64 600 10"}, additional: []string{}, length: 444},
++		},
++		{
++			description: "DDNS-047 L64 query, the answers alone exceed 512 bytes",
++			query:       ilnpTestQuery{name: "spread30.", qtype: dns.TypeL64, transport: "udp"},
++			backend:     onILNP,
++			counted:     true,
++			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
++				rcode:      "NOERROR",
++				answer:     []string{"22 L64 600 10"},
++				additional: []string{},
++				truncated:  true,
++				length:     510,
++			},
++		},
++		{
++			// A client cannot ask for less than 512 bytes: the reply of
++			// DDNS-037, which is 512 bytes, keeps its additional record.
++			description: "DDNS-048 an EDNS buffer of 100 bytes, below the least limit",
++			query:       ilnpTestQuery{name: "exactly512.", qtype: dns.TypeNID, transport: "udp", ednsSize: 100},
++			backend:     onILNP,
++			counted:     true,
++			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
++				rcode:      "NOERROR",
++				answer:     []string{"21 NID 600 10"},
++				additional: []string{"1 L64 600 10"},
++				length:     512,
++			},
++		},
++
 +		// Corner.
++		{
++			description: "DDNS-049 L32 query, name not Docker's: forwarded, as NID is",
++			query:       ilnpTestQuery{name: "outside.example.", qtype: dns.TypeL32, transport: "udp"},
++			backend:     onILNP,
++			upstream:    ilnpTestUpstreamNXDOMAIN,
++			expected:    ilnpTestReply{flags: ilnpTestFlagsNoRA, rcode: "NXDOMAIN", answer: []string{}, additional: []string{}, forwarded: 1},
++		},
++		{
++			description: "DDNS-050 NID query, name not Docker's, no upstream configured and forwarding off",
++			query:       ilnpTestQuery{name: "outside.example.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			upstream:    ilnpTestUpstreamNone,
++			expected:    ilnpTestReply{flags: ilnpTestFlagsNoRA, rcode: "SERVFAIL", answer: []string{}, additional: []string{}},
++		},
++		{
++			description: "DDNS-051 NID query, the only address of the name is link-local",
++			query:       ilnpTestQuery{name: "linklocal.", qtype: dns.TypeNID, transport: "udp"},
++			backend:     onILNP,
++			expected:    empty,
++		},
 +		{
 +			description: "DDNS-038 NID query, an alias shared by three containers on one /64",
 +			query:       ilnpTestQuery{name: "trio.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			expected: ilnpTestReply{
++				flags: ilnpTestFlagsLocal,
 +				rcode: "NOERROR",
 +				answer: []string{
 +					"trio. NID 600 10 0000000000000001",
@@ -828,6 +939,7 @@ index 0000000000..39b0ac9bae
 +			query:       ilnpTestQuery{name: "trio.", qtype: dns.TypeL64, transport: "udp"},
 +			backend:     onILNP,
 +			expected: ilnpTestReply{
++				flags:  ilnpTestFlagsLocal,
 +				rcode:  "NOERROR",
 +				answer: []string{"trio. L64 600 10 20010db811401000"},
 +				additional: []string{
@@ -841,7 +953,7 @@ index 0000000000..39b0ac9bae
 +			description: "DDNS-040 name on two of the client's networks, the first with the option",
 +			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     ilnpTestBackend{networks: []ilnpTestNet{ilnpNet, plainNet}},
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
 +		},
 +		{
 +			description: "DDNS-041 as DDNS-040, the first network without the option",
@@ -854,13 +966,14 @@ index 0000000000..39b0ac9bae
 +			query:       ilnpTestQuery{name: "server.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			upstream:    ilnpTestUpstreamNone,
-+			expected:    ilnpTestReply{rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
++			expected:    ilnpTestReply{flags: ilnpTestFlagsLocal, rcode: "NOERROR", answer: []string{serverNID}, additional: []string{serverL64}},
 +		},
 +		{
 +			description: "DDNS-043 NID query, the name in mixed case: the records of DDNS-020, owned by the name as asked",
 +			query:       ilnpTestQuery{name: "SeRvEr.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
 +				rcode:      "NOERROR",
 +				answer:     []string{"SeRvEr. NID 600 10 00144fffff20ee64"},
 +				additional: []string{"SeRvEr. L64 600 10 20010db811401000"},
@@ -872,6 +985,7 @@ index 0000000000..39b0ac9bae
 +			backend:     ilnpTestBackend{networks: []ilnpTestNet{ilnpNet}, ndots: true},
 +			upstream:    ilnpTestUpstreamILNP,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsNoRA,
 +				rcode:      "NOERROR",
 +				answer:     []string{"printer. NID 3600 20 020000fffe000001"},
 +				additional: []string{"printer. L64 3600 20 20010db8ffff0001"},
@@ -883,6 +997,7 @@ index 0000000000..39b0ac9bae
 +			query:       ilnpTestQuery{name: "mixed.", qtype: dns.TypeNID, transport: "udp"},
 +			backend:     onILNP,
 +			expected: ilnpTestReply{
++				flags:      ilnpTestFlagsLocal,
 +				rcode:      "NOERROR",
 +				answer:     []string{"mixed. NID 600 10 0000000000000045"},
 +				additional: []string{"mixed. L64 600 10 20010db811401000"},
@@ -902,7 +1017,19 @@ index 0000000000..39b0ac9bae
 +			checkNonNullResponse(t, resp)
 +			t.Log("Response:\n" + resp.String())
 +
++			// Every reply answers the question as it was asked, and holds
++			// records of the Internet class only.
++			query := tc.query.msg()
++			assert.Check(t, is.DeepEqual(resp.Question, query.Question))
++			for _, rr := range slices.Concat(resp.Answer, resp.Ns, resp.Extra) {
++				if h := rr.Header(); h.Rrtype != dns.TypeOPT {
++					assert.Check(t, is.Equal(h.Class, uint16(dns.ClassINET)), "record %q", rr)
++				}
++			}
++
 +			actual := ilnpTestReply{
++				flags:     ilnpTestFlags(resp),
++				authority: len(resp.Ns),
 +				rcode:     dns.RcodeToString[resp.Rcode],
 +				truncated: resp.Truncated,
 +				forwarded: int(forwarded.Load()),
@@ -921,6 +1048,78 @@ index 0000000000..39b0ac9bae
 +				actual.length = len(packed)
 +			}
 +			assert.DeepEqual(t, actual, tc.expected, cmpILNPTestReply)
++		})
++	}
++}
++
++// TestILNPReplyOrder checks that the records of a reply come in a random
++// order: a client that takes the first one must not always get the same.
++// Twenty replies in one order are as good as impossible for ten records,
++// and one chance in 10^15 for three.
++func TestILNPReplyOrder(t *testing.T) {
++	const replies = 20
++	backend := ilnpTestBackend{networks: []ilnpTestNet{{ilnp: true, names: map[string]ilnpTestName{
++		"ten.":  {ipv6: ilnpTestAddrs(10, true)},
++		"trio.": {ipv6: ilnpTestAddrs(3, false)},
++	}}}}
++
++	tests := []struct {
++		description string
++		query       ilnpTestQuery
++		section     func(*dns.Msg) []dns.RR
++		expected    string // of the orders seen: "several" or "one"
++	}{
++		{
++			description: "DDNS-052a the ten NID answers of twenty replies",
++			query:       ilnpTestQuery{name: "ten.", qtype: dns.TypeNID, transport: "udp", ednsSize: 1232},
++			section:     func(m *dns.Msg) []dns.RR { return m.Answer },
++			expected:    "several",
++		},
++		{
++			description: "DDNS-052b the ten additional L64 records of the same replies",
++			query:       ilnpTestQuery{name: "ten.", qtype: dns.TypeNID, transport: "udp", ednsSize: 1232},
++			section:     func(m *dns.Msg) []dns.RR { return m.Extra },
++			expected:    "several",
++		},
++		{
++			description: "DDNS-052c the three additional NID records of twenty L64 replies",
++			query:       ilnpTestQuery{name: "trio.", qtype: dns.TypeL64, transport: "udp"},
++			section:     func(m *dns.Msg) []dns.RR { return m.Extra },
++			expected:    "several",
++		},
++		{
++			description: "DDNS-052d the single L64 answer of the same replies has one order",
++			query:       ilnpTestQuery{name: "trio.", qtype: dns.TypeL64, transport: "udp"},
++			section:     func(m *dns.Msg) []dns.RR { return m.Answer },
++			expected:    "one",
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.description, func(t *testing.T) {
++			rsv := NewResolver("", false, backend)
++			rsv.logger = testLogger(t)
++
++			orders := map[string]bool{}
++			for range replies {
++				w := &tstwriter{network: tc.query.transport}
++				rsv.serveDNS(w, tc.query.msg())
++				resp := w.GetResponse()
++				checkNonNullResponse(t, resp)
++				order := []string{}
++				for _, rr := range tc.section(resp) {
++					if rr.Header().Rrtype != dns.TypeOPT {
++						order = append(order, ilnpTestValue(rr))
++					}
++				}
++				orders[strings.Join(order, ",")] = true
++			}
++
++			actual := "several"
++			if len(orders) == 1 {
++				actual = "one"
++			}
++			assert.Check(t, is.Equal(actual, tc.expected), "%d orders in %d replies", len(orders), replies)
 +		})
 +	}
 +}
@@ -1001,6 +1200,36 @@ index 0000000000..39b0ac9bae
 +			addr:        netip.MustParseAddr("2001:db8:1140:1000:14:4fff:ff20:ee64%eth0"),
 +			expected:    ilnpTestDerived{l64: "2001:0db8:1140:1000", nid: "0014:4fff:ff20:ee64"},
 +		},
++		{
++			description: "DDNS-011 the last address before the link-local range",
++			addr:        netip.MustParseAddr("fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
++			expected:    ilnpTestDerived{l64: "fe7f:ffff:ffff:ffff", nid: "ffff:ffff:ffff:ffff"},
++		},
++		{
++			description: "DDNS-012 the last address of the link-local range, fe80::/10",
++			addr:        netip.MustParseAddr("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
++			expected:    noRecord,
++		},
++		{
++			description: "DDNS-013 the first address after the link-local range",
++			addr:        netip.MustParseAddr("fec0::1"),
++			expected:    ilnpTestDerived{l64: "fec0:0000:0000:0000", nid: "0000:0000:0000:0001"},
++		},
++		{
++			description: "DDNS-014 the loopback address",
++			addr:        netip.IPv6Loopback(),
++			expected:    noRecord,
++		},
++		{
++			description: "DDNS-015 a multicast address",
++			addr:        netip.MustParseAddr("ff02::1"),
++			expected:    noRecord,
++		},
++		{
++			description: "DDNS-016 the unspecified address",
++			addr:        netip.IPv6Unspecified(),
++			expected:    noRecord,
++		},
 +	}
 +
 +	for _, tc := range tests {
@@ -1020,6 +1249,41 @@ index 0000000000..39b0ac9bae
 +				assert.Check(t, len(nids) == 0 && len(l64s) == 0, "value sets: %d NIDs and %d L64s", len(nids), len(l64s))
 +			}
 +			assert.DeepEqual(t, set, tc.expected, cmp.AllowUnexported(ilnpTestDerived{}))
++		})
++	}
++}
++
++// BenchmarkILNPReplies measures one query through the resolver, with no
++// socket: for the address types that it answered before, and for an NID
++// query whose reply carries additional records.
++func BenchmarkILNPReplies(b *testing.B) {
++	backend := ilnpTestBackend{networks: []ilnpTestNet{{ilnp: true, names: map[string]ilnpTestName{
++		"one.": {ipv6: ilnpTestAddrs(1, false)},
++		"ten.": {ipv6: ilnpTestAddrs(10, false)},
++	}}}}
++
++	for _, bm := range []struct {
++		description string
++		query       ilnpTestQuery
++	}{
++		{description: "AAAA, one address", query: ilnpTestQuery{name: "one.", qtype: dns.TypeAAAA, transport: "udp"}},
++		{description: "NID, one address", query: ilnpTestQuery{name: "one.", qtype: dns.TypeNID, transport: "udp"}},
++		{description: "L64, one address", query: ilnpTestQuery{name: "one.", qtype: dns.TypeL64, transport: "udp"}},
++		{description: "NID, ten addresses", query: ilnpTestQuery{name: "ten.", qtype: dns.TypeNID, transport: "udp"}},
++		{description: "NID, ten addresses, over TCP", query: ilnpTestQuery{name: "ten.", qtype: dns.TypeNID, transport: "tcp"}},
++		{description: "L32, an empty reply", query: ilnpTestQuery{name: "one.", qtype: dns.TypeL32, transport: "udp"}},
++	} {
++		b.Run(bm.description, func(b *testing.B) {
++			rsv := NewResolver("", false, backend)
++			query := bm.query.msg()
++			w := &tstwriter{network: bm.query.transport}
++			b.ReportAllocs()
++			for b.Loop() {
++				rsv.serveDNS(w, query)
++			}
++			if w.GetResponse() == nil {
++				b.Fatal("no reply")
++			}
 +		})
 +	}
 +}

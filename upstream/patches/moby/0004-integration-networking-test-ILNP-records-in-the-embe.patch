@@ -1,4 +1,4 @@
-From a9ce03cfc61c99958c10d8392202b91aee1e1da7 Mon Sep 17 00:00:00 2001
+From 7004263cb55a61c283030531a94be04430de7310 Mon Sep 17 00:00:00 2001
 From: Dave Seddon <dave.seddon.ca@gmail.com>
 Date: Sun, 27 Dec 2026 23:06:23 -0800
 Subject: [PATCH 4/4] integration/networking: test ILNP records in the embedded
@@ -19,16 +19,16 @@ subnet.
 
 Signed-off-by: Dave Seddon <dave.seddon.ca@gmail.com>
 ---
- integration/networking/ilnp_linux_test.go | 475 ++++++++++++++++++++++
- 1 file changed, 475 insertions(+)
+ integration/networking/ilnp_linux_test.go | 479 ++++++++++++++++++++++
+ 1 file changed, 479 insertions(+)
  create mode 100644 integration/networking/ilnp_linux_test.go
 
 diff --git a/integration/networking/ilnp_linux_test.go b/integration/networking/ilnp_linux_test.go
 new file mode 100644
-index 0000000000..7bbc5c7a8d
+index 0000000000..4d37d57bb6
 --- /dev/null
 +++ b/integration/networking/ilnp_linux_test.go
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,479 @@
 +package networking
 +
 +import (
@@ -49,6 +49,7 @@ index 0000000000..7bbc5c7a8d
 +	"github.com/moby/moby/v2/daemon/libnetwork/netlabel"
 +	"github.com/moby/moby/v2/integration/internal/container"
 +	"github.com/moby/moby/v2/integration/internal/network"
++	"github.com/moby/moby/v2/internal/testutil"
 +	"github.com/moby/moby/v2/internal/testutil/daemon"
 +	"gotest.tools/v3/assert"
 +	"gotest.tools/v3/skip"
@@ -250,6 +251,7 @@ index 0000000000..7bbc5c7a8d
 +
 +	for i, tc := range tests {
 +		t.Run(tc.description, func(t *testing.T) {
++			ctx := testutil.StartSpan(ctx, t)
 +			netName := "ilnp" + strconv.Itoa(i)
 +			netOpts := []func(*client.NetworkCreateOptions){
 +				network.WithDriver("bridge"),
@@ -447,7 +449,8 @@ index 0000000000..7bbc5c7a8d
 +	}
 +
 +	d := daemon.New(t)
-+	d.StartWithBusybox(ctx, t)
++	// No container is run: the daemon needs no image.
++	d.Start(t)
 +	defer d.Stop(t)
 +	c := d.NewClientT(t)
 +	defer c.Close()
@@ -455,6 +458,7 @@ index 0000000000..7bbc5c7a8d
 +
 +	for _, tc := range tests {
 +		t.Run(tc.description, func(t *testing.T) {
++			ctx := testutil.StartSpan(ctx, t)
 +			if !slices.Equal(tc.pools, pools) {
 +				d.Restart(t, tc.pools...)
 +				pools = tc.pools

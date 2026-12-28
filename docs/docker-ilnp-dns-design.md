@@ -207,8 +207,9 @@ are derived from those addresses at query time. Nothing new is stored.
 | NID | Low 64 bits of the address | The kernel: the NID is the low 64 bits of the socket's address |
 
 - Preference is 10 on every record: Docker makes no ordering claim.
-- An address gives no record when it is IPv4, IPv4-mapped, link-local,
-  or has a zero NID.
+- An address gives no record when it is IPv4, IPv4-mapped, not a unicast
+  address with more than link scope (link-local, loopback, multicast,
+  unspecified), or has a zero NID.
 - Duplicate values are sent once. Three containers on one /64 behind one
   alias give three NIDs and one L64.
 - A client rebuilds the address as L64 followed by NID, which is the
@@ -313,9 +314,11 @@ boundary and corner cases. Each Go row has:
 
 - `description`: what the row tests, starting with its ID from the
   catalogue, so a failure names its row.
-- `expected`: the expected outcome. For a reply that is the rcode, the
-  answer and additional records, the TC bit and the number of queries
-  forwarded.
+- `expected`: the expected outcome. For a reply that is the header
+  flags, the rcode, the answer and additional records, the number of
+  authority records, the TC bit and the number of queries forwarded.
+  Every reply is also checked for the question as it was asked, and
+  for records of the Internet class only.
 
 ```go
 tests := []struct {
@@ -330,6 +333,9 @@ tests := []struct {
 |---|---|---|
 | Unit: derivation | New test beside the function in `daemon/libnetwork/` | `make test-unit TESTDIRS=./daemon/libnetwork`, and the Nix check |
 | Unit: replies | `resolver_test.go`, with `tstwriter` (`:35`), a fake backend and a counting upstream as in `TestProxyNXDOMAIN` (`:270`) | Same |
+| Unit: reply order | The same fake backend: twenty replies, and how many orders their records come in | Same |
+| Unit: option values | `parseILNPOption` alone: no controller, no root | Same |
+| Benchmark | `BenchmarkILNPReplies`: one query through the resolver, with no socket | `go test -bench BenchmarkILNPReplies ./daemon/libnetwork` |
 | Unit: option validation | Through `Controller.NewNetwork` on a test controller, as `newController` builds one (`libnetwork_linux_test.go:46-58`), so all three [stages](#d1-the-network-option) run. Rows on default pools give the controller its own `OptionDefaultAddressPoolConfig` | `make test-unit` only. The tests create a network namespace (`netnsutils.SetupTestOSContext`), so they need root and cannot run in the Nix build sandbox |
 | Integration | `integration/networking/`, a real daemon and containers | `make test-integration TEST_FILTER=…` |
 | End to end | Nix guest on the ILNP kernel | `nix run path:.#…`, see [below](#end-to-end-check) |
@@ -356,6 +362,12 @@ One IPv6 address in, one NID and one L64 out.
 | DDNS-008 | Boundary | Low 64 bits zero (subnet-router anycast) | No record |
 | DDNS-009 | Corner | A link-local `fe80::/64` address | No record |
 | DDNS-010 | Corner | An address with a zone, `%eth0` | Zone ignored, records as DDNS-001 |
+| DDNS-011 | Boundary | `fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff`, the last address before the link-local range | L64 `fe7f:ffff:ffff:ffff`, NID `ffff:ffff:ffff:ffff` |
+| DDNS-012 | Boundary | `febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff`, the last address of `fe80::/10` | No record |
+| DDNS-013 | Boundary | `fec0::1`, the first address after the range | L64 `fec0:0000:0000:0000`, NID `0000:0000:0000:0001` |
+| DDNS-014 | Negative | The loopback address `::1` | No record |
+| DDNS-015 | Negative | A multicast address, `ff02::1` | No record |
+| DDNS-016 | Negative | The unspecified address `::` | No record |
 
 ### Resolver replies
 
@@ -381,7 +393,10 @@ over UDP with no EDNS, and the name has one address on one ILNP network.
 | DDNS-034 | Boundary | NID query, the answers alone exceed 512 bytes | Truncated answer, TC set |
 | DDNS-035 | Boundary | As DDNS-034 with an EDNS buffer of 1232 | Every answer, TC clear |
 | DDNS-036 | Boundary | As DDNS-034 over TCP | Every answer and additional record |
-| DDNS-037 | Boundary | A reply that is exactly the size limit, and one a byte longer. At 512 bytes, and at an EDNS buffer of 513 | Whole reply at the limit. A byte over: additional dropped, TC clear |
+| DDNS-037 | Boundary | A reply that is exactly the size limit, and one a byte longer. At 512 bytes (rows a and b), and at an EDNS buffer of 513 (row c) | Whole reply at the limit. A byte over: additional dropped, TC clear |
+| DDNS-046 | Boundary | L64 query, the answers fit in 512 bytes and the additional records do not | Every L64 answer, additional empty, TC clear |
+| DDNS-047 | Boundary | L64 query, the answers alone exceed 512 bytes | Truncated answer, TC set |
+| DDNS-048 | Boundary | The 512-byte reply of DDNS-037, asked with an EDNS buffer of 100 | As DDNS-037a: 512 bytes is the least limit, the additional record stays |
 | DDNS-038 | Corner | NID query, an alias shared by three containers on one /64 | 3 NID answers, 1 L64 additional |
 | DDNS-039 | Corner | L64 query for the same alias | 1 L64 answer, 3 NID additional |
 | DDNS-040 | Corner | Name on two of the client's networks, the first with the option | Records from the first network only |
@@ -390,6 +405,10 @@ over UDP with no EDNS, and the name has one address on one ILNP network.
 | DDNS-043 | Corner | NID query, the name in mixed case | Same reply as lower case |
 | DDNS-044 | Corner | NID query for a single-label name not Docker's, `ndots` set | Forwarded 1, as other types are today |
 | DDNS-045 | Corner | The backend returns a good address and one that fails derivation | Records for the good address only |
+| DDNS-049 | Negative | L32 query, name not Docker's, upstream answers NXDOMAIN | NXDOMAIN relayed, forwarded 1 |
+| DDNS-050 | Negative | NID query, name not Docker's, no upstream configured and forwarding off | SERVFAIL, as for every other type today |
+| DDNS-051 | Corner | NID query, the only address of the name is link-local | Empty NOERROR, forwarded 0 |
+| DDNS-052 | Corner | Twenty replies for a name with ten addresses, and for an alias of three containers: the order of the records in the answer and in the additional section (rows a to d) | More than one order wherever a section has several records. One order for a single record |
 
 ### Option validation
 
@@ -417,6 +436,7 @@ must reject it, and the test checks the error names the option.
 | DDNS-076 | Negative | A config-only network with option `yes` | Create of the config-only network fails at stage 1 |
 | DDNS-077 | Negative | A `--config-from` network. Its config-only network has option `true` and an /80 | The config-only network is created. The network made from it fails at stage 2 |
 | DDNS-078 | Negative | Option `true`, overlay driver, whose data scope is global | Create fails at stage 2 |
+| DDNS-079 | Boundary | The value of the option alone, 14 rows a to n: `true`, `false`, `TRUE`, `t`, `0`; `on`, `2`, `tRuE`; the empty string, no options, other options only; a leading space, a trailing newline, a quote | On, off, or refused with "must be a boolean" and the value quoted, as `strconv.ParseBool` reads it |
 
 ### Integration and end to end
 
@@ -441,7 +461,7 @@ status rest on a daemon: DDNS-060, 062, 063, 064, 067, 069, 073 and
 | DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce. `tx off` on `eth0` of both containers. Once through `ilnpnet`, once through the socket options | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed, the SYN carries a destination option |
 | DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 |
 | DDNS-092 | Negative | The same client on a network without the option, no fallback. The server listens as in DDNS-090 | `ErrNotILNP`, and no SYN reaches the server |
-| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails, and an ordinary client reaches the same listener. This is the cost recorded under D1 |
+| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails after the client offered a session: at least one SYN reached the server and every one carried a Nonce. An ordinary client reaches the same listener. This is the cost recorded under D1 |
 | DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0`: on neither container, on the client only, on the server only | Observed, not asserted: settles R3 |
 | DDNS-095 | Corner | DDNS-092 with a fallback dialer, to a plain listener | Ordinary IPv6 connection to the address in the AAAA record |
 | DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off, in the guest and in both containers | Observed, not asserted: settles R4 |
@@ -502,6 +522,9 @@ same PASS rule (`nix/vm/default.nix`).
 | Offload | The check turns `tx off` on `eth0` from the guest, in the container's network namespace. That stands for a container with `NET_ADMIN` and `ethtool` |
 | Verdict | From the probes: the client prints `connected` only after `IPV6_ILNP_INFO` reports a negotiated session, and each end logs a frame only after that check. The server's exit status is not used: it checks once more after the echo of the closing frame, when the client's FIN may have arrived, and the kernel reports a session only while the socket is established |
 | Cases | DDNS-090 to 096 |
+| Evidence | A case that fails shows the last lines of what it recorded: the client's and the server's output, the packets |
+| Rerun | The check removes its containers and networks, and puts `nf_conntrack_checksum` back, on a pass and on a failure. `ilnp-docker-check` can run again in the same guest |
+| Time limit | A check that hangs does not report. The unit that runs it at boot fails after 60 minutes, and the command that boots the guest stops it after 90. `ilnp-vm`: 30 and 45. A healthy run takes minutes: the limits are for a hang, and a loaded host has taken 21 minutes |
 | Hosts | x86_64 Linux first. The guest is Linux on macOS too, so the same module should serve there |
 
 ### Probe flags
@@ -514,26 +537,27 @@ flags and does not use them.
 
 | Flag | Value | Default |
 |---|---|---|
-| `-dns` | The DNS server, as `address:port`. Or `system`: the servers, search list and timeouts of `/etc/resolv.conf`, which in a container is what Docker wrote | `127.0.0.1:5353` |
-| `-name` | The name to look up | `node.ilnp.test.` |
-| `-fallback` | With `-ilnpnet` only: give the dialer a fallback. When the name has no ILNP records the client connects with ordinary IPv6, prints `ordinary` and the address it reached, and closes. The address comes from the same DNS server | Off: no fallback |
+| `-dns` | The DNS server, as `address:port`, kept in the address's shortest form. The address is unicast and not `::` or `0.0.0.0`, the port is not 0. Or `system`: the servers, search list and timeouts of `/etc/resolv.conf`, which in a container is what Docker wrote | `127.0.0.1:5353` |
+| `-name` | The name to look up. Not empty, not an IP address, and without `:`, `[`, `]` or `%`, which a dialer would read as part of an address. Whether it is a host name is the resolver's to say. With a server named in `-dns` the name is looked up as it stands, with no search list | `node.ilnp.test.` |
+| `-fallback` | With `-ilnpnet` only: give the dialer a fallback. When the name has no ILNP records, or the kernel has no ILNP, the client connects with ordinary IPv6, prints `ordinary` and the address it reached, and closes. The fallback asks the same DNS server for the address, after `/etc/hosts`, which Go's resolver reads first. The address it reaches must be the one on the command line. The client says `ordinary` only when the fallback dialer itself made the connection, not from what the socket reports afterwards | Off: no fallback |
 
 The rule of the lab stays: the client dials only if the first
 candidate has Locator preference 10 and is the address on the command
 line. A container's records have preference 10.
 
 The cases are rows of table-driven tests in
-`cmd/ilnp-probe/dns_linux_test.go`. They are not among the 67 cases of
+`cmd/ilnp-probe/dns_linux_test.go`. They are not among the 81 cases of
 the [catalogue](#test-case-catalogue).
 
 | Cases | Test | Checks |
 |---|---|---|
-| PROBE-001 to 029 | `TestParseDNS` | The flags on the command line: 9 positive, 6 boundary, 6 negative and 8 corner rows |
-| PROBE-040 to 043 | `TestLookups` | The resolver built from `-dns`: one attempt and two seconds for a named server, `resolv.conf` for `system` |
-| PROBE-050 to 059 | `TestTarget` | The raw client asks the given server for the given name, and refuses any address but the expected one |
-| PROBE-060 to 062 | `TestILNPNetLookup` | The `-ilnpnet` client asks the given server for the given name |
+| PROBE-001 to 039, 045 | `TestParseDNS` | The flags on the command line, 40 rows. A refused line is refused with the error that names its reason: a `-name` that is an address, in brackets or with a zone, a `-dns` that is unspecified, multicast or has port 0. A server's flags are checked too |
+| PROBE-040 to 044, 046, 047 | `TestLookups` | The resolver built from `-dns`: one attempt and two seconds for a named server, `resolv.conf` for `system`. The name asked for: absolute with a named server, as written with `system` |
+| PROBE-050 to 059, 100 to 104 | `TestTarget` | The raw client asks the given server for the given name, and refuses any address but the expected one. Which record types it asks for: all four for a node, NID alone otherwise. A server that fails. Labels of 63 and 64 bytes, names of 253 and 254 |
+| PROBE-060 to 063 | `TestILNPNetLookup` | The `-ilnpnet` client asks the given server for the given name, and ends with an error and no connection when the name is not a node or the server is down |
 | PROBE-070 to 078 | `TestParseFallback` | The `-fallback` flag: it needs `-ilnpnet`. 2 positive, 2 negative, 2 boundary and 3 corner rows |
-| PROBE-080 to 084 | `TestFallback` | A name with an address and no ILNP records: an ordinary connection with the fallback, `ErrNotILNP` without it |
+| PROBE-080 to 088 | `TestFallback` | A name with an address and no ILNP records: an ordinary connection with the fallback, `ErrNotILNP` without it. Which queries were sent. No fallback when the ILNP lookup fails: SERVFAIL, no reply, server down. A name with both kinds of record. An address other than the one on the command line |
+| PROBE-090, 091 | `TestRunOrdinary` | What the client prints: `ordinary` and the address for a fallback connection, and nothing for a failure |
 
 ### Kernel check
 
@@ -543,13 +567,16 @@ from the script's exit status, which is not that section's verdict:
 
 | The script ends with | When |
 |---|---|
-| 1 | A required option is missing. Or a limit outside the section is too low (`root_maxkeys`). Or it finds no kernel configuration, and prints no section |
+| 1 | A required option is missing. Or a limit outside the section is too low (`root_maxkeys`), or no storage driver has what it needs. Or it finds no kernel configuration, and prints no section |
 | 0 | Also with a cgroup controller missing, or with cgroup v1, both inside the section |
+| Anything else | The script did not finish: it stops at its first failing command, and a shell reports a signal as 128 and more |
 
 The check:
 
 - captures the output and the status apart, so that a status of 1
   cannot end the guest's check before the section is read and printed
+- reads the section from its heading to the next heading, not to the
+  next blank line: a line after a gap is still read
 - fails if there is no section, or if `Optional Features` does not
   follow it: the script stops at its first failing command
 - accepts a line only with a verdict it knows (`enabled`,
@@ -557,20 +584,25 @@ The check:
   `enabled and tools installed`), and names the lines it refuses.
   Wording it does not know fails
 - needs the cgroup v2 line and at least one kernel option
-- with a status that is not 0 and a good section, passes, and prints
-  the status and the script's limits
+- with status 1 and a good section, passes, and prints the status and
+  the script's limits
+- with any other status that is not 0, fails, whatever the section
+  says
+- runs the script as a script, whatever its name looks like
 
 The cases are the rows of `nix/vm/docker-kernel-check-test.sh`, each a
-stand-in for the script: the text it prints and the status it ends
-with. `checks.test-docker-kernel-check` runs them. They are not among
-the 67 cases of the [catalogue](#test-case-catalogue).
+stand-in for the script: what it prints, on stdout and on stderr, and
+the status it ends with. A row says what the check must print on each
+of the two, or that it prints nothing there.
+`checks.test-docker-kernel-check` runs them. They are not among
+the 81 cases of the [catalogue](#test-case-catalogue).
 
 | Cases | Class | Checks |
 |---|---|---|
-| KCHK-001 to 007 | Positive | A good section passes: with status 0, with an option as a module, with status 1 for a low limit, with an optional feature missing, with apparmor, with colour codes |
-| KCHK-010 to 016 | Negative | A missing option fails and is named, with status 1 and with status 0. So do cgroup v1, a missing controller and apparmor without its tools |
-| KCHK-020 to 026, 040 | Boundary | No section, no output, a section cut short, a section without the cgroup line or without an option, one option, no argument |
-| KCHK-030 to 034 | Corner | `missing` outside the section only, an unknown verdict, a verdict that only starts well, no such script, a second section |
+| KCHK-001 to 009, 041 | Positive | A good section passes: with status 0, with an option as a module, with status 1 for a low limit, which is shown, with an optional feature missing, with apparmor, with colour codes of one and of two numbers. The kernel configuration named after the script reaches it |
+| KCHK-010 to 018, 042 | Negative | A missing option fails and is named, with status 1 and with status 0. So do cgroup v1, no cgroup hierarchy, a missing controller, no list of controllers and apparmor without its tools. A script that fails on stderr has its words shown |
+| KCHK-020 to 028, 040 | Boundary | No section, no output, a section cut short, a section without the cgroup line or without an option, one option, status 2 and status 137 after a good report, no argument |
+| KCHK-030 to 037, 043 | Corner | `missing` outside the section only, an unknown verdict, a verdict that only starts well, no such script, a second section, a blank line inside the section, no blank line before the next heading, a complaint on stderr inside the section, a script named `-c` |
 
 ## Phases
 

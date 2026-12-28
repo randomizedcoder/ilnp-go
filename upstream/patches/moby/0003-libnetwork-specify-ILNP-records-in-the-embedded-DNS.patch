@@ -1,4 +1,4 @@
-From 11ff0fa0913cc92203dd6065137145120656b96c Mon Sep 17 00:00:00 2001
+From 451235ff9fed084b4aaaf6a11b4f02582fb52892 Mon Sep 17 00:00:00 2001
 From: Dave Seddon <dave.seddon.ca@gmail.com>
 Date: Sun, 27 Dec 2026 23:06:23 -0800
 Subject: [PATCH 3/4] libnetwork: specify ILNP records in the embedded DNS

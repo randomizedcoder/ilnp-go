@@ -96,6 +96,7 @@ let
       runtimeInputs = [
         p.bash
         p.coreutils
+        p.gawk
         p.gnugrep
         p.gnused
         p.gzip
@@ -107,8 +108,6 @@ let
     runtimeInputs = [
       (kernelCheck pkgs)
       pkgs.coreutils
-      pkgs.gnugrep
-      pkgs.gnused
     ];
     text = builtins.readFile ./docker-kernel-check-test.sh;
   };
@@ -143,12 +142,13 @@ let
 
   # A guest's two commands: the shell, and the check. The verdict comes
   # from the guest's console: a hypervisor's exit status says nothing about
-  # what ran inside.
+  # what ran inside. A guest with no end within `limit` minutes is stopped.
   commands =
     {
       name,
       runner,
       check,
+      limit,
       about,
     }:
     let
@@ -181,9 +181,15 @@ let
               run=(/usr/bin/script -q /dev/null "''${run[@]}")
             fi
           ''}
-          "''${run[@]}" | tee "$log" || true
+          # A guest that hangs never reports. --foreground: the guest still
+          # owns the terminal.
+          status=0
+          timeout --foreground --kill-after=30 ${toString limit}m "''${run[@]}" | tee "$log" || status=$?
           if grep -qF '${verdict}' "$log"; then
             exit 0
+          fi
+          if ((status == 124 || status == 137)); then
+            echo "${name}-check: stopped the guest after ${toString limit} minutes" >&2
           fi
           echo "${name}-check: the guest did not report '${verdict}'" >&2
           exit 1
@@ -197,12 +203,14 @@ lib.optionalAttrs (microvm != null && (host.isDarwin || host.isLinux)) rec {
       name = "ilnp-vm";
       runner = plain;
       check = "ilnp-check";
+      limit = 45;
       about = "NixOS on the ILNP kernel";
     }
     // commands {
       name = "ilnp-docker-vm";
       runner = withDocker;
       check = "ilnp-docker-check";
+      limit = 90;
       about = "NixOS on the ILNP kernel with the patched Docker daemon";
     };
   checks.test-docker-kernel-check = mkLoggedCheck {

@@ -32,6 +32,9 @@
   nixos ? false,
   docker ? false,
 }:
+assert lib.assertMsg (
+  docker -> nixos
+) "nix/kernel/ilnp.nix: `docker` adds to the `nixos` kernel, so it needs `nixos = true`";
 let
   series = if packaged then patchSeries else patches;
   kernel = pkgs.buildLinux {

@@ -299,7 +299,7 @@ and 12-byte nonces. It runs on x86_64 Linux and on Apple silicon macOS.
 See the [Docker guest](nix/README.md#with-docker), the
 [design](docs/docker-ilnp-dns-design.md) and the
 [status record](docs/docker-ilnp-dns-implementation-status.md), which
-holds the evidence for each of the 67 test cases.
+holds the evidence for each of the 81 test cases.
 
 ### Docker limits
 

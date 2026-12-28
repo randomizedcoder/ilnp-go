@@ -11,8 +11,10 @@
 #                keeps the release number, for the NixOS Docker module,
 #                and names the commit.
 #   check        the series applies to the pin with no fuzz and no
-#                offset, and the tests that need no root pass: the values
-#                derived from an address, and the resolver's replies.
+#                offset, and the tests that need no root pass, under
+#                the race detector: the option's values, the values
+#                derived from an address, and the resolver's replies
+#                and their order.
 #
 # The tests that need a network namespace or a daemon run in moby's own
 # development container: docs/docker-ilnp-dns-implementation-status.md.
@@ -31,6 +33,13 @@ let
   pin = pins.moby;
   shortRev = lib.substring 0 12 pin.rev;
   series = patchesIn ../../upstream/patches/moby;
+  # The tests of the series that need no root.
+  tests = [
+    "TestILNPOptionValues"
+    "TestILNPRecords"
+    "TestILNPReplies"
+    "TestILNPReplyOrder"
+  ];
 
   src = pkgs.fetchgit {
     inherit (pin) url rev hash;
@@ -45,6 +54,12 @@ let
       pname = "moby-ilnp";
       inherit version src;
       patches = (old.patches or [ ]) ++ series;
+      # As the check below applies them: a hunk that only fits with fuzz
+      # is a source nobody reviewed.
+      patchFlags = [
+        "-p1"
+        "--fuzz=0"
+      ];
 
       # The nixpkgs recipe has its own version and commit written into
       # this phase, so an override of `version` alone would not reach the
@@ -91,7 +106,15 @@ in
       unformatted=$(gofmt -l daemon/libnetwork/*ilnp*.go integration/networking/ilnp_linux_test.go)
       [ -z "$unformatted" ] || { echo "gofmt: $unformatted"; exit 1; }
       go vet $pkg ./integration/networking
-      go test -count=1 -v -run '^(TestILNPRecords|TestILNPReplies)$' $pkg
+      go test -race -count=1 -v -run '^(${lib.concatStringsSep "|" tests})$' $pkg | tee $HOME/test.out
+      # A test that is renamed away is not run, and `go test` still ends
+      # with 0.
+      for t in ${toString tests}; do
+        if ! grep -q "^--- PASS: $t " $HOME/test.out; then
+          echo "$t did not run"
+          exit 1
+        fi
+      done
     '';
   };
 }

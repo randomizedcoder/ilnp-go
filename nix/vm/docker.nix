@@ -21,6 +21,7 @@
 
 let
   inherit (ilnp) docker;
+  selfCheckUnit = import ./self-check.nix { inherit lib; };
   image = "${docker.image.imageName}:${docker.image.imageTag}";
 
   check = pkgs.writeShellApplication {
@@ -28,16 +29,13 @@ let
     runtimeInputs = [
       docker.package
       docker.kernelCheck
-      pkgs.bash
       pkgs.coreutils
       pkgs.ethtool
       pkgs.gawk
       pkgs.gnugrep
-      pkgs.gnused
       pkgs.gzip
       pkgs.iproute2
       pkgs.iptables
-      pkgs.kmod
       pkgs.procps
       pkgs.tcpdump
       pkgs.util-linux
@@ -64,7 +62,9 @@ in
   users.motd = ''
     Docker ${docker.package.version}, built from upstream/patches/moby.
 
-      ilnp-docker-check   the kernel as Docker needs it, the daemon, one container
+      ilnp-docker-check   the kernel as Docker needs it, the daemon, and ILNP
+                          sessions between containers that find each other
+                          in Docker's DNS (a minute or two; it can run again)
       docker              image ${image} is loaded: ilnp-probe, ilnp-lookup, busybox
 
     A network gets ILNP records in Docker's DNS with one option:
@@ -95,26 +95,13 @@ in
         };
       };
 
-      ilnp-docker-check = lib.mkIf docker.selfCheck {
+      ilnp-docker-check = lib.mkIf docker.selfCheck (selfCheckUnit {
+        inherit check;
         description = "Docker on the ILNP kernel: checks, then power off";
-        wantedBy = [ "multi-user.target" ];
-        # Not `requires`: if the daemon or the image fails, the check must
-        # still run, report it and power off.
+        limit = "60min";
         wants = [ "ilnp-docker-images.service" ];
         after = [ "ilnp-docker-images.service" ];
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = lib.getExe check;
-          StandardOutput = "journal+console";
-          StandardError = "journal+console";
-        };
-        # Power off whether or not the checks passed: the caller reads the
-        # verdict from the console.
-        unitConfig = {
-          SuccessAction = "poweroff";
-          FailureAction = "poweroff";
-        };
-      };
+      });
     };
   };
 }

@@ -458,12 +458,14 @@ A new `nix/upstream/moby.nix`, after `nix/upstream/pdns.nix`:
 | `checks.test-upstream-moby` | The patches apply, and the derivation and reply unit tests pass. They need no root and no network namespace |
 
 Nixpkgs builds Docker 29.10.1 from a release tag. The fork's `master` is
-ahead of that tag, so the build method is the plan's first task:
+ahead of that tag, so the build method was the plan's first Nix task.
+The nixpkgs recipe builds `master` unchanged, so that is the method:
 
-1. Override the moby source of the nixpkgs `docker_29` package.
-2. If that recipe does not build `master`: a plain `buildGoModule` of
-   `cmd/dockerd` and `cmd/docker-proxy`. The source vendors its
-   dependencies, so `vendorHash = null`.
+1. Override the moby source of the nixpkgs `docker_29` package. Chosen:
+   see the [build spike](docker-ilnp-dns-implementation-status.md#build-spike-evidence).
+2. Not needed: a plain `buildGoModule` of `cmd/dockerd` and
+   `cmd/docker-proxy`. The source vendors its dependencies, so
+   `vendorHash = null`.
 
 ### End-to-end check
 

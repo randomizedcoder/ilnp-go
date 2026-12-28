@@ -1,6 +1,6 @@
 # Docker ILNP DNS implementation status
 
-**3 of 23 tasks complete · 1 of 9 phases complete · 0 of 67 cases verified**
+**4 of 23 tasks complete · 1 of 9 phases complete · 0 of 67 cases verified**
 
 M00 is complete. The six decisions are taken. The untouched resolver
 tests pass at the pin, and DDNS-042 fails there with SERVFAIL, as the
@@ -20,7 +20,7 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 3 of 23 |
+| Tasks complete | 4 of 23 |
 | Cases asserted / observed only | 65 / 2 |
 | Cases observed | 0 of 2 |
 | Cases implemented / passed / failed / inconclusive | 1 / 0 / 1 / 0 |
@@ -51,7 +51,7 @@ counted as planned and can never count as passed.
 | [M03 Backend and replies](docker-ilnp-dns-implementation-plan.md#m03-backend-and-replies) | [0/3](#m03-register) | 0/26 | Not started |
 | [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [0/2](#m04-register) | 0/5 | Not started |
 | [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [0/2](#m05-register) | — | Not started |
-| [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [0/3](#m06-register) | — | Not started |
+| [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [1/3](#m06-register) | — | In progress |
 | [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [0/3](#m07-register) | — | Not started |
 | [M08 End to end and acceptance](docker-ilnp-dns-implementation-plan.md#m08-end-to-end-and-acceptance) | [0/3](#m08-register) | 0/7 | Not started |
 
@@ -112,7 +112,7 @@ answer is recorded here and in the design.
 | Unknown | Design reference | Settled by | Result |
 |---|---|---|---|
 | Which resolver tests run without root | [Tests](docker-ilnp-dns-design.md#tests) | M00-T02 | The five tests of `resolver_test.go` do. The two of `resolver_unix_test.go` need root: `TestDNSIPQuery` fails entering a network namespace, and `TestDNSProxyServFail` then waits on a lock it never gets, until the 10 minute timeout. Runs R001, R002 |
-| Whether the nixpkgs Docker recipe builds the fork's `master` | [Nix build and checks](docker-ilnp-dns-design.md#nix-build-and-checks) | M06-T01 | — |
+| Whether the nixpkgs Docker recipe builds the fork's `master` | [Nix build and checks](docker-ilnp-dns-design.md#nix-build-and-checks) | M06-T01 | It does, unpatched, in 58 seconds. Run R005, [build spike](#build-spike-evidence) |
 | Which kernel options Docker needs beyond the `ilnp-vm` kernel | R5 | M07-T02 | — |
 | Whether a container must turn `tx off` on `eth0`, and whether the host end matters | R3 | M08-T02 | — |
 | Whether connection tracking drops ILNP packets | R4 | M08-T02 | — |
@@ -139,6 +139,7 @@ listed too. They are marked, and no verdict rests on one.
 | R002 | 2026-12-28 | C00 | `go test -count=1 -v -run 'TestOversizedDNSReply\|TestReplySERVFAIL\|TestProxyNXDOMAIN\|TestProxyFiltersEDNSOptions\|TestInvalidReverseDNS\|TestDNS' ./daemon/libnetwork`, no root | 5 pass, `TestDNSIPQuery` fails, `TestDNSProxyServFail` times out at 10 minutes. Expected without root | [Baseline](#baseline-evidence) |
 | R003 | 2026-12-28 | Working tree, matching no commit | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | Void: F003 | — |
 | R004 | 2026-12-28 | Working tree at W01 | `go test -count=1 -v -run TestILNPReplies ./daemon/libnetwork`, no root | Fail, SERVFAIL. Repeated on a clean checkout as R012 | — |
+| R005 | 2026-12-28 | C00 | `nix build --impure -f moby-spike.nix`: the `docker_29.moby` recipe of the flake's nixpkgs with `src` set to the pin | Pass: built in 58 seconds | [Build spike](#build-spike-evidence) |
 | R007 | 2026-12-28 | C00 | `BIND_GIT=1 make DOCKER_IMAGE=docker-dev-ilnp test-unit TESTDIRS=./daemon/libnetwork` | Pass: 190 tests, 0 failures | [Baseline](#baseline-evidence) |
 | R012 | 2026-12-28 | W01 | `go test -count=1 -v -run TestILNPReplies ./daemon/libnetwork`, no root | Fail, SERVFAIL: the failure M00-T03 wants | [Baseline](#baseline-evidence) |
 
@@ -201,6 +202,36 @@ The main checkout at `~/Downloads/moby` is unchanged by the work:
 `git status -sb` printed the same four lines before and after, the
 branch line and three untracked paths that are not part of this work.
 
+### Build spike evidence
+
+R005 answers M06-T01: the nixpkgs recipe builds the fork's `master`. The
+spike took `docker_29.moby` from the flake's nixpkgs (`23bf3288d87f`),
+replaced `src` with the pin and changed nothing else.
+
+```text
+moby-spike> Created binary: bundles/dynbinary-daemon/docker-proxy
+moby-spike> buildPhase completed in 46 seconds
+/nix/store/wr0igp4g8gvblj5jmh7hx3al1vzbmz1w-moby-spike-29.10.1
+exit=0
+```
+
+The output has what the NixOS Docker module starts and what `dockerd`
+calls:
+
+```text
+bin/dockerd  bin/dockerd-rootless
+libexec/docker/{dockerd,docker-proxy,containerd,containerd-shim-runc-v2,runc,docker-init}
+etc/systemd/system/docker.{service,socket}
+```
+
+| Point | Finding | Follow-up |
+|---|---|---|
+| Source hash | `sha256-FKWEe0MdorWZwfFxUZ9XelEMjtAa/kf1+PBfBPi6sj8=` for the pin, from `nix flake prefetch` | Goes into `upstream/pins.json` in M06-T02 |
+| Go version | Built with Go 1.27.4, the nixpkgs default. moby's `go.mod` asks for 1.26.8 or later, its `Dockerfile` uses 1.27.5 | None needed. The flake can pin another Go for this one package if a later step shows a difference |
+| Version string | `dockerd --version` prints `Docker version 29.10.1, build v29.10.1`: the recipe writes its own version and the docker CLI's revision into the build | M06-T02 sets a version that names the fork commit |
+| Check phase | The recipe's check phase runs no tests (`getGoDirs: command not found`, then it carries on) | The tests run in their own derivation, `checks.test-upstream-moby`, M06-T03 |
+| `virtualisation.docker.package` | Read, not built. The module wants one package with `bin/dockerd`, the systemd units, a `version`, and the `docker` client on the path. The nixpkgs `docker` derivation takes its `moby` from a `let`, so the patched daemon cannot be passed in by `override` | M07-T03 joins the patched daemon with a client-only `docker_29` and proves it by booting the guest |
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -208,6 +239,7 @@ branch line and three untracked paths that are not part of this work.
 | 2026-12-27 | — | Design written and reviewed. One finding fixed | F001 |
 | 2026-12-27 | — | Plan and this record written | — |
 | 2026-12-28 | M00-T01, M00-T02, M00-T03 | Decisions recorded. Branch and worktrees made. Baseline taken. DDNS-042 written and seen to fail | R002, R007, R012, F002, F003 |
+| 2026-12-28 | M06-T01 | Build spike: the nixpkgs recipe builds the pin | R005 |
 
 ## Registers
 
@@ -352,7 +384,7 @@ DDNS-041 run at two layers: the reply table and a real `Sandbox`.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| M06-T01 | Find the build | Not started | — | — | — |
+| M06-T01 | Find the build | Complete | — | R005 | The nixpkgs `docker_29.moby` recipe with the source replaced. The plain `buildGoModule` fallback is not needed |
 | M06-T02 | Pin and copy | Not started | — | — | — |
 | M06-T03 | Add `checks.test-upstream-moby` | Not started | — | — | — |
 

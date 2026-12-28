@@ -1,6 +1,6 @@
 # ILNP records in Docker's embedded DNS
 
-**Design, proposed · no code written yet · Docker Engine (moby) at `02a6a8329638`**
+**Design, reviewed · no code written yet · Docker Engine (moby) at `02a6a8329638`**
 
 Can one container reach another over ILNP by name? Not today. Containers
 share the host kernel, so on an ILNP kernel their sockets can already opt
@@ -13,8 +13,10 @@ per-network option that makes the embedded DNS publish NID and L64
 records for the containers on that network. Many people test network
 software in Docker, so this should make ILNP much easier to try.
 
-Two documents follow once this design is agreed: an implementation plan
-and an implementation status record, as for the
+The [implementation plan](docker-ilnp-dns-implementation-plan.md) orders
+the work, and the
+[implementation status](docker-ilnp-dns-implementation-status.md)
+records progress, as for the
 [testing design](linux-ilnp-testing-design.md).
 
 | To check | Start here |

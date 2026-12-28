@@ -34,7 +34,8 @@ wait for the owner's word.
 A review of pull request 46 found a fault in the guest's kernel step,
 which could end the check without a word: F009, closed. The step is
 now a command with a table of its own. See the
-[review evidence](#review-evidence).
+[review evidence](#review-evidence). The guest and the flake check pass
+again on the commit with the fix, `9586a06`: R078, R079.
 
 The [plan](docker-ilnp-dns-implementation-plan.md) defines the tasks. The design's
 [catalogue](docker-ilnp-dns-design.md#test-case-catalogue) defines the
@@ -248,6 +249,8 @@ listed too. They are marked, and no verdict rests on one.
 | R075 | 2026-12-28 | Working tree of the review fix: the kernel of R046, the daemon of R037, patches of C01 | `timeout 2400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0: the kernel check accepts 34 options, DDNS-090 to 093 and 095 pass, DDNS-094 and 096 observed as before. 309 seconds of guest time, no stall warning | [Review](#review-evidence) |
 | R076 | 2026-12-28 | Working tree of the review fix, synced to the Mac of R059 | `nix build path:.#checks.aarch64-darwin.test-docker-kernel-check`, then `nix run path:.#ilnp-docker-vm-check`, over `ssh` | Pass. The table's check builds on macOS. The arm64 guest exits 0 with the same results as R075, in 64 seconds | [Review](#review-evidence) |
 | R077 | 2026-12-28 | Working tree of the review fix, before this record was updated | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux, 26 checks | [Review](#review-evidence) |
+| R078 | 2026-12-28 | ilnp-go `9586a06`, the commit with the review fix, unpacked from `git archive`: the guest with the daemon of C01's patches | `timeout 2400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0: the kernel check accepts 34 options, DDNS-090 to 093 and 095 pass, DDNS-094 and 096 observed as before. 164 seconds of guest time, no stall warning | [Review](#review-evidence) |
+| R079 | 2026-12-28 | ilnp-go `9586a06`, unpacked from `git archive` | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux, 26 checks | [Review](#review-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -1310,6 +1313,19 @@ exit status 0
 R075 took 309 seconds of guest time with no stall warning, R076 64
 seconds.
 
+R075 to R077 ran in the working tree. R078 and R079 repeat the guest
+and the flake check on the commit with the fix, `9586a06`, unpacked
+with `git archive` into an empty directory. The guest there is the
+derivation R075 ran, `3halv87c3prvp9jwgmv0vm8g3ig3xcf6-ilnp-docker-vm-check.drv`.
+The results are the same: the five asserted cases pass, the two
+observations agree, 164 seconds, no stall warning. The verdicts of
+DDNS-090 to 096 now rest on R078 as well as on R066 and R067.
+
+The moby targets of the [acceptance](#acceptance-evidence), R060 to
+R064, are not run again: the fix changes no file of moby and no patch
+file, and `moby-patched` and `test-upstream-moby` keep their
+derivations.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -1329,7 +1345,7 @@ seconds.
 | 2026-12-28 | M07-T03 | Guest `ilnp-docker-vm` and its check: the patched daemon under NixOS's Docker module, an image from `dockerTools`. The kernel is accepted in the guest, which completes M07-T02 | R049, R050 |
 | 2026-12-28 | M08-T01, M08-T02 | The guest's check runs DDNS-090 to 096. `ilnp-probe` gains `-fallback` for DDNS-095. R3 and R4 are written into the design. An arm64-only block in the kernel variant, F007 | R051 to R058 |
 | 2026-12-28 | M08-T03 | Acceptance: every target of the matrix run again on C01 and ilnp-go `12715f3`, all 67 cases reconciled. Docker in the root README, limits in `upstream/README.md`. The macOS observation is R059 | R060 to R068 |
-| 2026-12-28 | M07-T03 | Review of pull request 46, F009: the guest's kernel step becomes `ilnp-docker-kernel-check`, which reads the verdicts of `check-config.sh` and not its exit status. Its table of 27 rows is the flake check `test-docker-kernel-check` | R069 to R077 |
+| 2026-12-28 | M07-T03 | Review of pull request 46, F009: the guest's kernel step becomes `ilnp-docker-kernel-check`, which reads the verdicts of `check-config.sh` and not its exit status. Its table of 27 rows is the flake check `test-docker-kernel-check` | R069 to R079 |
 
 ## Registers
 
@@ -1493,7 +1509,7 @@ what the specification's rows about `POST /networks/create` rest on.
 |---|---|---|---|---|---|
 | M07-T01 | Let `ilnp-probe` take its DNS server and name | Complete | Increment 9 of pull request 46 | R043, R044, R045 | Flags `-dns` and `-name`. `-dns system` reads `/etc/resolv.conf`. 46 `PROBE` rows, 14 mutations caught |
 | M07-T02 | Add a Docker-capable kernel | Complete | Increment 10 of pull request 46 | R046, R047, R048, R049 | Accepted by `check-config.sh` from its configuration file and in the guest. The other kernels keep their derivations |
-| M07-T03 | Add the guest | Complete | Increment 11 of pull request 46 | R049, R050, R075 | Packages `ilnp-docker-vm` and `ilnp-docker-vm-check`. No network device. The existing guests evaluate to the same paths. The kernel step is `ilnp-docker-kernel-check` since F009 |
+| M07-T03 | Add the guest | Complete | Increment 11 of pull request 46 | R049, R050, R078 | Packages `ilnp-docker-vm` and `ilnp-docker-vm-check`. No network device. The existing guests evaluate to the same paths. The kernel step is `ilnp-docker-kernel-check` since F009 |
 
 The `PROBE-NNN` rows are written in M07-T01 and added here then.
 They are not part of the 67.
@@ -1506,14 +1522,14 @@ They are not part of the 67.
 |---|---|---|---|---|---|
 | M08-T01 | Assert the connections | Complete | Increment 12 of pull request 46 | R057 | DDNS-090 to 093 and 095 pass in the guest. `-fallback` added to the probe: R054 to R056 |
 | M08-T02 | Record the two observations | Complete | Increment 12 of pull request 46 | R057 | DDNS-094 and 096 observed. R3 and R4 of the design carry the results |
-| M08-T03 | Accept | Complete | Increment 13 of pull request 46 | R060 to R068 | Every target of the matrix on C01 and ilnp-go `12715f3`. READMEs updated. macOS observation: R059 |
+| M08-T03 | Accept | Complete | Increment 13 of pull request 46 | R060 to R068, R078, R079 | Every target of the matrix on C01 and ilnp-go `12715f3`. READMEs updated. macOS observation: R059 |
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
-| DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
-| DDNS-092 | Negative | The same client on a network without the option, no fallback | `ErrNotILNP`, no SYN with a Nonce option | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
-| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails. This is the cost recorded under D1 | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
-| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0` | Observed, not asserted: settles R3 | M08-T02 | Complete | Observed R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
-| DDNS-095 | Corner | DDNS-092 with a fallback dialer | Ordinary IPv6 connection by AAAA | M08-T01 | Complete | Pass R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
-| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off | Observed, not asserted: settles R4 | M08-T02 | Complete | Observed R066, R067 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence) |
+| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed | M08-T01 | Complete | Pass R066, R067, R078 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence), [review](#review-evidence) |
+| DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 | M08-T01 | Complete | Pass R066, R067, R078 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence), [review](#review-evidence) |
+| DDNS-092 | Negative | The same client on a network without the option, no fallback | `ErrNotILNP`, no SYN with a Nonce option | M08-T01 | Complete | Pass R066, R067, R078 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence), [review](#review-evidence) |
+| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails. This is the cost recorded under D1 | M08-T01 | Complete | Pass R066, R067, R078 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence), [review](#review-evidence) |
+| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0` | Observed, not asserted: settles R3 | M08-T02 | Complete | Observed R066, R067, R078 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence), [review](#review-evidence) |
+| DDNS-095 | Corner | DDNS-092 with a fallback dialer | Ordinary IPv6 connection by AAAA | M08-T01 | Complete | Pass R066, R067, R078 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence), [review](#review-evidence) |
+| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off | Observed, not asserted: settles R4 | M08-T02 | Complete | Observed R066, R067, R078 | [End to end](#end-to-end-evidence), [acceptance](#acceptance-evidence), [review](#review-evidence) |

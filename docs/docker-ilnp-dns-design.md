@@ -404,7 +404,7 @@ over UDP with no EDNS, and the name has one address on one ILNP network.
 | DDNS-042 | Corner | NID query for a Docker name, no upstream configured and forwarding off | Records as DDNS-020, never SERVFAIL |
 | DDNS-043 | Corner | NID query, the name in mixed case | Same reply as lower case |
 | DDNS-044 | Corner | NID query for a single-label name not Docker's, `ndots` set | Forwarded 1, as other types are today |
-| DDNS-045 | Corner | The backend returns a good address and one that fails derivation | Records for the good address only |
+| DDNS-045 | Corner | The backend returns a good address and two that fail derivation | Records for the good address only |
 | DDNS-049 | Negative | L32 query, name not Docker's, upstream answers NXDOMAIN | NXDOMAIN relayed, forwarded 1 |
 | DDNS-050 | Negative | NID query, name not Docker's, no upstream configured and forwarding off | SERVFAIL, as for every other type today |
 | DDNS-051 | Corner | NID query, the only address of the name is link-local | Empty NOERROR, forwarded 0 |

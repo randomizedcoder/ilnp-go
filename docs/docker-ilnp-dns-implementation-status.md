@@ -195,6 +195,9 @@ listed too. They are marked, and no verdict rests on one.
 | R043 | 2026-12-28 | Working tree of increment 9 | 14 changes to `cmd/ilnp-probe/main_linux.go`, one at a time, each followed by `go test -count=1 -v ./cmd/ilnp-probe` | All 14 caught by a `PROBE` row | [Probe](#probe-evidence) |
 | R044 | 2026-12-28 | Working tree of increment 9 | `go test -count=1 -v ./cmd/ilnp-probe` | Pass: 46 `PROBE` rows, and the package's other tests | [Probe](#probe-evidence) |
 | R045 | 2026-12-28 | Tree of increment 9, before this record was updated | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Probe](#probe-evidence) |
+| R046 | 2026-12-28 | Working tree of increment 10 | `nix build path:.#ilnp-docker-kernel --no-link --print-out-paths -L` | Pass: the kernel builds. A first attempt was cut off by the session's time limit, not by an error | [Kernel](#kernel-evidence) |
+| R047 | 2026-12-28 | The kernel of R046 | moby's `contrib/check-config.sh`, from the pin, on the kernel's configuration file | "Generally Necessary": 34 flags enabled, none missing, none as a module | [Kernel](#kernel-evidence) |
+| R048 | 2026-12-28 | Working tree of increment 10, and the tree of increment 9 | `nix eval --raw path:<tree>#<kernel>.outPath` for `ilnp-vm-kernel`, `handover-enabled`, `handover-stock`, `handover-kunit` | The same paths in both trees. `ilnp-vm-kernel` is also the path it had on `main` | [Kernel](#kernel-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -763,6 +766,46 @@ riscv64 and big-endian s390x.
 Not checked here: a lookup with `-dns system` against a real
 `/etc/resolv.conf`. That is DDNS-090, in the guest.
 
+### Kernel evidence
+
+The Docker guest needs a kernel with what the daemon uses. It is a new
+variant, `docker`: the `vm` kernel plus the memory controller, the
+bridge with netfilter, the matches and targets of the daemon's rules,
+nf_tables behind NixOS's `iptables`, and the older tables that moby's
+check asks for. All are built in. Package `ilnp-docker-kernel`, R046.
+
+R047 runs moby's `contrib/check-config.sh` on the configuration file of
+the built kernel:
+
+```text
+config: …-linux-config-7.4
+flags under "Generally Necessary": 34, enabled: 34, missing: 0, as a module: 0
+```
+
+The `vm` kernel fails the same check on 14 of the 34 flags, so
+`ilnp-vm` could not run Docker. The script's cgroup lines describe the
+machine it runs on, so they count only in the guest: that run is in
+increment 11.
+
+R048: the kernels that were there keep their derivations, so nothing
+that used them is rebuilt.
+
+```text
+before (main, 1b9d013):  /nix/store/vcj71295wfprbpsdc1n4silp5h8533m2-linux-7.4
+HEAD 35361c5:            /nix/store/vcj71295wfprbpsdc1n4silp5h8533m2-linux-7.4
+tree of increment 10:    /nix/store/vcj71295wfprbpsdc1n4silp5h8533m2-linux-7.4
+ilnp-docker-kernel:      /nix/store/5kq8zbik0ygvc7wvbmf7szcgkhr9k7ld-linux-7.4
+handover-enabled: /nix/store/10r3rz0ff3ykay3gd93v7hxj15lshm8r-linux-7.4 / /nix/store/10r3rz0ff3ykay3gd93v7hxj15lshm8r-linux-7.4
+handover-stock: /nix/store/aci40a6gmqi1gwj2fxqzh8s55pqhc459-linux-7.4 / /nix/store/aci40a6gmqi1gwj2fxqzh8s55pqhc459-linux-7.4
+handover-kunit: /nix/store/pbman4cl1ysm9fxjl6f81cikyzjfib70-linux-7.4 / /nix/store/pbman4cl1ysm9fxjl6f81cikyzjfib70-linux-7.4
+```
+
+Optional features that the script lists and this kernel leaves out:
+user namespaces, CFS bandwidth, IPVS schedulers, VXLAN, macvlan and
+ipvlan, the nf_tables `fib` and `redir` expressions. The daemon starts
+and runs containers without them (increment 11). A swarm overlay or the
+daemon's own nftables back end would.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -778,6 +821,7 @@ Not checked here: a lookup with `-dns system` against a real
 | 2026-12-28 | M05-T01 | The series shaped into four signed-off commits. Each checked on its own. Every moby case run again on the tip, C01 | R034, R040, R041 |
 | 2026-12-28 | M06-T02, M06-T03 | Pin `moby` in `upstream/pins.json`, the four patch files, `nix/upstream/moby.nix`, package `moby-patched`, check `test-upstream-moby`, and the Docker section of `upstream/README.md` | R036, R037, R038, R039 |
 | 2026-12-28 | M07-T01 | `ilnp-probe` flags `-dns` and `-name`, with the lab's values as defaults. Four tables, 46 rows | R043, R044, R045 |
+| 2026-12-28 | M07-T02 | Kernel variant `docker` and package `ilnp-docker-kernel`. The other kernels keep their derivations | R046, R047, R048 |
 
 ## Registers
 
@@ -940,7 +984,7 @@ what the specification's rows about `POST /networks/create` rest on.
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
 | M07-T01 | Let `ilnp-probe` take its DNS server and name | Complete | Increment 9 of pull request 46 | R043, R044, R045 | Flags `-dns` and `-name`. `-dns system` reads `/etc/resolv.conf`. 46 `PROBE` rows, 14 mutations caught |
-| M07-T02 | Add a Docker-capable kernel | Not started | — | — | — |
+| M07-T02 | Add a Docker-capable kernel | In progress | Increment 10 of pull request 46 | R046, R047, R048 | Built, and accepted by `check-config.sh` from its configuration file. The acceptance in the guest comes with M07-T03 |
 | M07-T03 | Add the guest | Not started | — | — | — |
 
 The `PROBE-NNN` rows are written in M07-T01 and added here then.

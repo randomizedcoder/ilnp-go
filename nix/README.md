@@ -162,7 +162,7 @@ system is absent there, so `nix flake check path:.` passes on each.
 | `moby-patched`, `test-upstream-moby` | ✓ | not tried | — |
 | `handover-baselines` | ✓ | ✓ | — |
 | [ILNP VM](#ilnp-vm): `ilnp-vm`, `ilnp-vm-check` | ✓ | built, not booted | ✓ |
-| `ilnp-vm-kernel` | ✓ | ✓ | — |
+| `ilnp-vm-kernel`, `ilnp-docker-kernel` | ✓ | not tried for the second | — |
 | Kernels and the [handover lab](#linux-handover-lab) (`handover-*`, `test-handover-*`, `test-ilnp-*`) | ✓ | — | — |
 
 - **`ilnp-probe`** drives the Linux ILNP socket options; its sources are
@@ -326,6 +326,12 @@ It is the pinned Linux with the same reviewed patch series as the lab's
 `defconfig`, `CONFIG_IPV6_ILNP=y`, and what NixOS and the two hypervisors
 need, all built in (`nixos = true` in `kernel/ilnp.nix`). The lab's
 kernels and their derivation paths are unchanged.
+
+`nix build path:.#ilnp-docker-kernel` is that kernel with what the
+Docker daemon needs added (`docker = true`): the memory controller, the
+bridge, netfilter with NAT and connection tracking. moby's
+`contrib/check-config.sh` finds nothing missing under "Generally
+Necessary". It is the kernel of the Docker guest.
 
 On macOS this is the series built for arm64, which the lab never does.
 `ilnp-check` passing there is the only arm64 result: no handover has run

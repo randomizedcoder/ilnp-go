@@ -9,6 +9,7 @@
 #   kunit     enabled, plus the in-kernel unit tests
 #   kasan, kcsan  kunit, plus a sanitizer and lock proving
 #   vm        enabled, with the configuration NixOS needs (`ilnp-vm`, ../vm)
+#   docker    vm, plus what the Docker daemon needs (`ilnp-docker-vm`)
 #
 # Returns { packages }, and for ../microvms and ./development.nix:
 #
@@ -50,6 +51,11 @@ let
       enabled = true;
       nixos = true;
     };
+    docker = packaged {
+      enabled = true;
+      nixos = true;
+      docker = true;
+    };
   };
   reference = call ./reference.nix { };
 in
@@ -73,5 +79,6 @@ in
     // lib.optionalAttrs host.isLinux {
       handover-baselines = call ./baselines.nix { };
       ilnp-vm-kernel = kernels.vm;
+      ilnp-docker-kernel = kernels.docker;
     };
 }

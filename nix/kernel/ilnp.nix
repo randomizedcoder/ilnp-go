@@ -11,6 +11,8 @@
 #   debug     "kasan" or "kcsan": that sanitizer, plus lock proving
 #   nixos     the kernel of `ilnp-vm` (../vm): this architecture's defconfig
 #             plus what NixOS and its hypervisors need, all built in
+#   docker    with nixos: what the Docker daemon needs as well, as moby's
+#             contrib/check-config.sh lists it (`ilnp-docker-vm`, ../vm)
 #
 # Returns a function from those options to a kernel.
 {
@@ -28,6 +30,7 @@
   packaged ? false,
   debug ? null,
   nixos ? false,
+  docker ? false,
 }:
 let
   series = if packaged then patchSeries else patches;
@@ -106,6 +109,47 @@ let
           PARAVIRT = yes;
           KVM_GUEST = yes;
           X86_X2APIC = yes;
+        }
+        // lib.optionalAttrs docker {
+          # The memory controller. The others are in the defconfig.
+          MEMCG = yes;
+          # A bridge per network, and its packets through netfilter.
+          BRIDGE = yes;
+          BRIDGE_NETFILTER = yes;
+          # The matches and targets of the daemon's rules.
+          NETFILTER_ADVANCED = yes;
+          NETFILTER_XT_MATCH_ADDRTYPE = yes;
+          NETFILTER_XT_MATCH_COMMENT = yes;
+          NETFILTER_XT_MATCH_CONNTRACK = yes;
+          NETFILTER_XT_MATCH_IPVS = yes;
+          NETFILTER_XT_MARK = yes;
+          NETFILTER_XT_NAT = yes;
+          NETFILTER_XT_TARGET_MASQUERADE = yes;
+          IP_VS = yes;
+          # NixOS's iptables is the front end of nf_tables.
+          NF_TABLES = yes;
+          NF_TABLES_INET = yes;
+          NF_TABLES_IPV4 = yes;
+          NF_TABLES_IPV6 = yes;
+          NFT_COMPAT = yes;
+          NFT_CT = yes;
+          NFT_MASQ = yes;
+          NFT_NAT = yes;
+          NFT_REJECT = yes;
+          # The tables of the older front end, which the check asks for.
+          NETFILTER_XTABLES_LEGACY = yes;
+          IP_NF_IPTABLES_LEGACY = yes;
+          IP_NF_FILTER = yes;
+          IP_NF_MANGLE = yes;
+          IP_NF_NAT = yes;
+          IP_NF_RAW = yes;
+          IP_NF_TARGET_MASQUERADE = yes;
+          IP6_NF_IPTABLES_LEGACY = yes;
+          IP6_NF_FILTER = yes;
+          IP6_NF_MANGLE = yes;
+          IP6_NF_NAT = yes;
+          IP6_NF_RAW = yes;
+          IP6_NF_TARGET_MASQUERADE = yes;
         }
       );
   };

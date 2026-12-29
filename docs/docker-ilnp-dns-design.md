@@ -511,7 +511,7 @@ The nixpkgs recipe builds `master` unchanged, so that is the method:
 ### End-to-end check
 
 A second guest beside [`ilnp-vm`](../nix/README.md#ilnp-vm), with the
-same PASS rule (`nix/vm/default.nix`).
+same PASS rule: the [guest check](#guest-check).
 
 | Part | Design |
 |---|---|
@@ -524,7 +524,7 @@ same PASS rule (`nix/vm/default.nix`).
 | Cases | DDNS-090 to 096 |
 | Evidence | A case that fails shows the last lines of what it recorded: the client's and the server's output, the packets |
 | Rerun | The check removes its containers and networks, and puts `nf_conntrack_checksum` back, on a pass and on a failure. `ilnp-docker-check` can run again in the same guest |
-| Time limit | A check that hangs does not report. The unit that runs it at boot fails after 60 minutes, and the command that boots the guest stops it after 90. `ilnp-vm`: 30 and 45. A healthy run takes minutes: the limits are for a hang, and a loaded host has taken 21 minutes |
+| Time limit | A check that hangs does not report. The unit that runs it at boot fails after 60 minutes, and the command that boots the guest stops it after 90. `ilnp-vm`: 30 and 45. A guest that had to be stopped has failed, whatever it reported before: the [guest check](#guest-check). A healthy run takes minutes: the limits are for a hang, and a loaded host has taken 21 minutes |
 | Hosts | x86_64 Linux first. The guest is Linux on macOS too, so the same module should serve there |
 
 ### Probe flags
@@ -603,6 +603,34 @@ the 81 cases of the [catalogue](#test-case-catalogue).
 | KCHK-010 to 018, 042 | Negative | A missing option fails and is named, with status 1 and with status 0. So do cgroup v1, no cgroup hierarchy, a missing controller, no list of controllers and apparmor without its tools. A script that fails on stderr has its words shown |
 | KCHK-020 to 028, 040 | Boundary | No section, no output, a section cut short, a section without the cgroup line or without an option, one option, status 2 and status 137 after a good report, no argument |
 | KCHK-030 to 037, 043 | Corner | `missing` outside the section only, an unknown verdict, a verdict that only starts well, no such script, a second section, a blank line inside the section, no blank line before the next heading, a complaint on stderr inside the section, a script named `-c` |
+
+### Guest check
+
+`ilnp-vm-check` and `ilnp-docker-vm-check` boot a guest that checks
+itself and powers off. Both hand its runner to `ilnp-guest-check`
+(`nix/vm/guest-check.sh`), which passes only if both hold:
+
+- the guest's console has the verdict, `ilnp-check: PASS` or
+  `ilnp-docker-check: PASS`. The runner's exit status alone says nothing
+  about what ran in the guest
+- the runner then ends by itself, with status 0, within the time limit.
+  A guest that reports and hangs is stopped, and has failed. So has one
+  whose runner fails or is killed
+
+The verdict is read as text, from the runner's stdout only. A failure
+says what the guest reported and how its runner ended.
+
+The cases are the rows of `nix/vm/guest-check-test.sh`, each a stand-in
+for a runner: what it prints, how it ends, and the limit it is given.
+`checks.test-guest-check` runs them. They are not among the 81 cases of
+the [catalogue](#test-case-catalogue).
+
+| Cases | Class | Checks |
+|---|---|---|
+| GCHK-001 | Positive | The verdict, then an end with status 0 |
+| GCHK-010 to 012, 020 to 022, 026, 030, 031, 034 | Negative | No verdict: a failed check in the guest, no output, the verdict of another check. The verdict and then no end within the limit, which is the fault a review found, and no verdict and no end. The verdict and then status 1. No verdict and status 3. No such runner, a limit that is not a duration, an empty verdict |
+| GCHK-002 to 004, 013, 014, 023, 032, 033 | Boundary | The verdict with no end of line, inside a console line, and before an end well inside the limit. A dot of the verdict is a dot. A verdict cut short. Status 255 after the verdict. No runner and no argument: the usage line |
+| GCHK-005, 006, 015, 024, 025, 027, 035, 040 to 043 | Corner | The runner's arguments reach it. A verdict that starts with a dash, and a limit that does. The verdict on stderr only. A runner that is killed, one that ends with status 124 itself, and one that ignores the stop and is killed 30 seconds later. No file is left, after a pass and after a stop |
 
 ## Phases
 

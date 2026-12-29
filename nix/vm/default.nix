@@ -9,7 +9,8 @@
 #
 #   ilnp-vm               boots to a root shell on the console
 #   ilnp-vm-check         boots, runs `ilnp-check` in the guest, powers off,
-#                         and exits 0 only if every case passed
+#                         and exits 0 only if every case passed and the
+#                         guest then ended by itself
 #   ilnp-docker-vm        the same guest with the Docker daemon built from
 #                         upstream/patches/moby, on a kernel Docker can use
 #   ilnp-docker-vm-check  boots it, runs `ilnp-docker-check`, powers off, and
@@ -103,14 +104,20 @@ let
       ];
       text = builtins.readFile ./docker-kernel-check.sh;
     };
-  kernelCheckTest = pkgs.writeShellApplication {
-    name = "ilnp-docker-kernel-check-test";
-    runtimeInputs = [
-      (kernelCheck pkgs)
-      pkgs.coreutils
-    ];
-    text = builtins.readFile ./docker-kernel-check-test.sh;
-  };
+  # A table of cases for one of the commands here: ./table-test.sh, which
+  # the tables share, and then the rows.
+  tableTest =
+    command: rows: runtimeInputs:
+    pkgs.writeShellApplication {
+      name = "${command.name}-test";
+      runtimeInputs = [
+        command
+        pkgs.coreutils
+      ]
+      ++ runtimeInputs;
+      text = builtins.readFile ./table-test.sh + builtins.readFile rows;
+    };
+  kernelCheckTest = tableTest (kernelCheck pkgs) ./docker-kernel-check-test.sh [ ];
   # There is no registry in reach, so the image is built here and loaded
   # at boot.
   image = guest.pkgs.dockerTools.buildLayeredImage {
@@ -140,9 +147,24 @@ let
       };
     });
 
-  # A guest's two commands: the shell, and the check. The verdict comes
-  # from the guest's console: a hypervisor's exit status says nothing about
-  # what ran inside. A guest with no end within `limit` minutes is stopped.
+  # What the check of a guest makes of its runner: for the commands below,
+  # and for its table of cases, which runs as a check.
+  guestCheck = pkgs.writeShellApplication {
+    name = "ilnp-guest-check";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gnugrep
+    ];
+    text = builtins.readFile ./guest-check.sh;
+  };
+  guestCheckTest = tableTest guestCheck ./guest-check-test.sh [
+    pkgs.bash
+    pkgs.findutils
+  ];
+
+  # A guest's two commands: the shell, and the check. The check passes
+  # only if the guest's console has the verdict and the guest then ends by
+  # itself within `limit` minutes: ./guest-check.sh.
   commands =
     {
       name,
@@ -166,13 +188,7 @@ let
       "${name}-check" = pkgs.writeShellApplication {
         name = "${name}-check";
         meta.description = "Boot ${about}, run ${check} in it, and report the verdict";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.gnugrep
-        ];
         text = ''
-          log=$(mktemp)
-          trap 'rm -f "$log"' EXIT
           run=(${lib.getExe (runner true)} "$@")
           ${lib.optionalString host.isDarwin ''
             # vfkit puts the console's stdin in raw mode, which needs a
@@ -181,18 +197,7 @@ let
               run=(/usr/bin/script -q /dev/null "''${run[@]}")
             fi
           ''}
-          # A guest that hangs never reports. --foreground: the guest still
-          # owns the terminal.
-          status=0
-          timeout --foreground --kill-after=30 ${toString limit}m "''${run[@]}" | tee "$log" || status=$?
-          if grep -qF '${verdict}' "$log"; then
-            exit 0
-          fi
-          if ((status == 124 || status == 137)); then
-            echo "${name}-check: stopped the guest after ${toString limit} minutes" >&2
-          fi
-          echo "${name}-check: the guest did not report '${verdict}'" >&2
-          exit 1
+          exec ${lib.getExe guestCheck} ${name}-check '${verdict}' ${toString limit}m "''${run[@]}"
         '';
       };
     };
@@ -219,6 +224,13 @@ lib.optionalAttrs (microvm != null && (host.isDarwin || host.isLinux)) rec {
       export HOME=$(mktemp -d)
     '';
     script = lib.getExe kernelCheckTest;
+  };
+  checks.test-guest-check = mkLoggedCheck {
+    name = "test-guest-check";
+    setup = ''
+      export HOME=$(mktemp -d)
+    '';
+    script = lib.getExe guestCheckTest;
   };
   apps = packages;
 }

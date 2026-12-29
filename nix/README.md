@@ -240,7 +240,10 @@ ilnp-check: PASS (28 socket cases, namespace runs with 4 and 12 byte nonces)
 ```
 
 `ilnp-vm-check` reads that line from the console, because a hypervisor's
-exit status says nothing about what ran in the guest.
+exit status says nothing about what ran in the guest. The line alone is
+not a pass either: the guest must then power off by itself. A guest
+that reports and hangs, or whose hypervisor fails, fails the check
+(`nix/vm/guest-check.sh`).
 
 The guest keeps no state and changes nothing on the host:
 
@@ -409,7 +412,8 @@ Two things to know before trying ILNP between containers by hand:
 The cases take about a minute in the guest on an idle host, and several
 times that on a loaded one. A guest that hangs does not report: the
 check fails after 60 minutes in the guest, and `ilnp-docker-vm-check`
-stops the guest after 90 (`ilnp-vm-check`: 30 and 45). The
+stops the guest after 90 (`ilnp-vm-check`: 30 and 45). A guest that
+had to be stopped has failed, whatever it reported before. The
 [status record](../docs/docker-ilnp-dns-implementation-status.md#end-to-end-evidence)
 has a run.
 
@@ -467,6 +471,7 @@ is on the PATH here too.
 | `test-upstream-go` | Patched Go toolchain: gofmt and vet of the changes, the ILNP `net` tests, `go test -short net go/build`, `-race` on the DNS tests |
 | `test-upstream-moby` | moby at its pin: `upstream/patches/moby` applies with no fuzz and no offset, then gofmt, vet, and the four tests that need no root, under the race detector. Each must have run |
 | `test-docker-kernel-check` | The Docker guest's kernel check, `nix/vm/docker-kernel-check.sh`, against 39 stand-ins for moby's `check-config.sh`: what the stand-in prints and the status it ends with, and what the check prints on stdout and on stderr |
+| `test-guest-check` | What `ilnp-vm-check` and `ilnp-docker-vm-check` make of a guest, `nix/vm/guest-check.sh`, against 30 stand-ins for a guest's runner: what it prints, how it ends, and whether it ends within the limit |
 | `test-go-xnet-patched` | This module's vet and tests with the patched `dns/dnsmessage` swapped into `vendor/`: the resolver works whether ILNP bodies arrive typed or raw |
 
 ## Bumping the vendor hash

@@ -3,8 +3,8 @@
 An experimental, end-to-end implementation of the
 [Identifier-Locator Network Protocol](https://ilnp.cs.st-andrews.ac.uk/)
 (ILNP) on current software: a Go library, a port of ILNPv6 TCP to Linux 7.4,
-DNS server patches, and a test lab that shows one TCP connection staying
-open while its host moves between networks.
+DNS patches for PowerDNS and for Docker, and a test lab that shows one TCP
+connection staying open while its host moves between networks.
 
 ILNP (RFC 6740–6744) splits an IPv6 address into a 64-bit **locator** (where a
 node is reachable) and a 64-bit **node identifier** (who it is). Transport
@@ -24,7 +24,7 @@ multihome — without breaking connections. DNS publishes the parts as the
 | **Command-line tools** | `ilnp-lookup` (like `dig`, for ILNP names), `ilnp-probe` (TCP test endpoints) and `ilnp-trace` (checks the packet capture of a handover) | [`cmd/`](cmd) |
 | **Linux 7.4 kernel port** | ILNPv6 for TCP as a patch series on a pinned upstream revision, with kernel unit tests and a C test program. An application opts in on each socket | [Linux kernels](#linux-kernels), [patch series](upstream/patches/linux/README.md) |
 | **DNS server patches** | PowerDNS returns a node's other ILNP records with the answer, as RFC 6742 allows | [PowerDNS patches](#powerdns-patches) |
-| **Docker patches** | Docker's embedded DNS answers NID and L64 queries for the containers of a network that opts in, so an ILNP client finds a container by name. Tested with two containers on the patched kernel | [Docker patches](#docker-patches) |
+| **Docker patches** | Docker's embedded DNS answers NID and L64 queries for the containers of a network that opts in, so an ILNP client finds a container by name. Tested with two containers on the patched kernel | [Docker patches](#docker-patches), [design](docs/docker-ilnp-dns-design.md), [fork pull request 4](https://github.com/randomizedcoder/moby/pull/4) |
 | **Go and x/net patches** | Typed ILNP records for the DNS message package the Go standard library uses | [`upstream/`](upstream/README.md) |
 | **Test lab** | Nix builds the kernels and boots a router, a moving client and a fixed server under KVM. Each run saves packet captures and a verdict that can be rechecked offline | [Integration tests](#integration-tests), [lab instructions](nix/README.md#linux-handover-lab) |
 | **ILNP VM** | NixOS on the patched kernel in one virtual machine, on Apple silicon macOS and on Linux, with the probes on its `PATH` and a self-check. A second guest adds the patched Docker daemon | [ILNP VM](nix/README.md#ilnp-vm), [with Docker](nix/README.md#with-docker) |
@@ -91,7 +91,8 @@ ILNP on software in use today, and records the answer as code and tests.
   configuring its first address, so there is
   [no verdict on wire compatibility](nix/README.md#reference-experiment).
 - **Nothing is submitted.** No patch series has gone to its project and
-  the note to the RFC authors is unsent. See [not done](#roadmap).
+  the note to the RFC authors is unsent. The Docker series is open for
+  review on a fork of moby only. See [not done](#roadmap).
 
 ### Where to start
 
@@ -100,6 +101,7 @@ ILNP on software in use today, and records the answer as code and tests.
 | Resolve an ILNP name, on any of the three systems | [Quick start](#quick-start) |
 | Try the ILNP kernel on a Mac, or in one virtual machine on Linux | [ILNP VM](nix/README.md#ilnp-vm) |
 | Connect two Docker containers over ILNP, by name | [Docker patches](#docker-patches), then the [Docker guest](nix/README.md#with-docker) |
+| Review the Docker DNS change | [Design](docs/docker-ilnp-dns-design.md), then [pull request 4 on the moby fork](https://github.com/randomizedcoder/moby/pull/4) |
 | Watch a TCP connection survive four moves (x86_64 Linux with KVM) | [TCP handover](#tcp-handover), or the [five fast handovers](nix/README.md#fast-handovers) |
 | Use ILNP from a Go program | [Quick start](#quick-start) and the [package examples](ilnpnet/example_test.go) |
 | Review the kernel changes | [Port design](docs/linux-ilnp-port.md), then the [patch series](upstream/patches/linux/README.md) |
@@ -150,12 +152,14 @@ The full engineering plan is in
 | C | Test DNS servers and integration tests (no ILNP kernel) | done: in-process fake server, and flake checks against Knot DNS and against stock and patched PowerDNS |
 | D | Dialing on an ILNP kernel and [TCP handover across four links](#tcp-handover) | done: `ilnpnet` on the [Linux 7.4 port](#linux-kernels); C and Go handovers passed under KVM, [implementation status](docs/linux-ilnp-implementation-status.md) |
 | DNS server | [PowerDNS patches](#powerdns-patches): a server that adds ILNP records to replies for ILNP queries only | done against PowerDNS 5.1.7 in [`upstream/patches/pdns/`](upstream/README.md#powerdns); tested with the resolver |
-| Docker | [Docker patches](#docker-patches): ILNP records for container names, per network | done against a pinned moby commit in [`upstream/patches/moby/`](upstream/README.md#docker); two containers connect by name in the [Docker guest](nix/README.md#with-docker) |
+| Docker | [Docker patches](#docker-patches): ILNP records for container names, per network | done against a pinned moby commit in [`upstream/patches/moby/`](upstream/README.md#docker), and open as [pull request 4](https://github.com/randomizedcoder/moby/pull/4) on the moby fork; two containers connect by name in the [Docker guest](nix/README.md#with-docker) |
 
 Not done:
 
 - No patch series is submitted upstream: x/net, Go, Linux, PowerDNS and
-  moby changes all live in `upstream/patches/`.
+  moby changes all live in `upstream/patches/`. The moby series is also
+  [pull request 4](https://github.com/randomizedcoder/moby/pull/4) on
+  a fork, for review, and is not sent to `moby/moby`.
 - The [draft note to the RFC authors](docs/ilnp-dns-additional-section-conflict.md#draft-note-to-the-authors)
   about the conflict is not sent, and no erratum is filed.
 - The PowerDNS series has no settings documentation and no PowerDNS
@@ -279,27 +283,117 @@ that is missing, since it may have been left out for space.
 
 ## Docker patches
 
-Docker's embedded DNS server forwards every ILNP query, also for the
-name of a container on the same network. An ILNP client asks for NID
-first, so it never learns that the container is an ILNP node.
-[Four patches](upstream/README.md#docker) to the Docker daemon (moby) add
-a network option, `com.docker.network.ilnp`. On a network with the
-option the server answers NID and L64 queries from each container's
-IPv6 address, with the other record type in the additional section, as
-RFC 6742 allows.
+Many services run in Docker, and Docker's embedded DNS server forwards
+every ILNP query, also for the name of a container on the same network.
+An ILNP client asks for NID first, so it gets NXDOMAIN, or SERVFAIL on a
+network without forwarding, and never learns that the container is an
+ILNP node. [Four patches](upstream/README.md#docker) to the Docker
+daemon (moby) add a network option, `com.docker.network.ilnp`. On a
+network with the option the server answers from each container's IPv6
+address: the low 64 bits are its node identifier and the high 64 bits
+its locator.
 
 ```sh
 docker network create --ipv6 -o com.docker.network.ilnp=true ilnp6
 ```
 
-`nix run path:.#ilnp-docker-vm-check` boots a guest with the patched
-daemon on the patched kernel. In it a client container finds a server
-container by name and holds a strict ILNP session with it, with 4-byte
-and 12-byte nonces. It runs on x86_64 Linux and on Apple silicon macOS.
-See the [Docker guest](nix/README.md#with-docker), the
-[design](docs/docker-ilnp-dns-design.md) and the
-[status record](docs/docker-ilnp-dns-implementation-status.md), which
-holds the evidence for each of the 81 test cases.
+| Query for a container's name | The patched daemon replies |
+|---|---|
+| NID, on a network with the option | The node identifier of each IPv6 address of the name. The L64 records are in the additional section (RFC 6742 §2.1.4) |
+| L64, on a network with the option | The locator of each address, each value once. The NID records are in the additional section (§2.3.4) |
+| L32 or LP, or any ILNP type on a network without the option | Empty, NOERROR. Not forwarded |
+| A, AAAA and the rest | As before |
+
+- [Patch 1](upstream/patches/moby/0001-libnetwork-add-the-com.docker.network.ilnp-network-o.patch)
+  adds the option and validates it. The daemon refuses it on a network
+  without IPv6, with an IPv6 subnet that is not a /64, and on a network
+  that is not local to the node. A daemon on Windows refuses `true`.
+- [Patch 2](upstream/patches/moby/0002-libnetwork-answer-NID-and-L64-queries-in-the-embedde.patch)
+  answers the queries. The records have a TTL of 600 seconds and
+  preference 10. If a reply does not fit the client's buffer, all the
+  additional records are left out and the reply is not marked truncated
+  on their account, as in the [PowerDNS](#powerdns-patches) series.
+- [Patch 3](upstream/patches/moby/0003-libnetwork-specify-ILNP-records-in-the-embedded-DNS.patch)
+  adds the rows to moby's networking specifications.
+- [Patch 4](upstream/patches/moby/0004-integration-networking-test-ILNP-records-in-the-embe.patch)
+  adds integration tests with a real daemon and containers.
+- A query for a name that is not a container's is forwarded as before.
+- The daemon does not look at the kernel. Records do no harm without an
+  ILNP kernel, and without one no ILNP connection is made.
+
+The series is the branch `libnet-ilnp-dns` of
+[`randomizedcoder/moby`](https://github.com/randomizedcoder/moby), a fork
+of `moby/moby`, and is open for review there as
+[pull request 4](https://github.com/randomizedcoder/moby/pull/4). It is
+not sent to `moby/moby`. The flake pins the fork's `master` commit the
+branch starts from and applies the patches to it.
+
+```sh
+nix build path:.#moby-patched         # the patched daemon, ./result/bin/dockerd
+nix run path:.#ilnp-docker-vm         # a guest with that daemon on the ILNP kernel
+nix run path:.#ilnp-docker-vm-check   # the end-to-end check, exits 0 on a pass
+```
+
+The check makes a network with the option and two containers on it,
+`server` and `client`, and asks from the client for the server:
+
+```sh
+docker network create --ipv6 --subnet 2001:db8:1140:a000::/64 \
+  -o com.docker.network.ilnp=true ilnpa
+docker run -d --name server --network ilnpa \
+  --ip6 2001:db8:1140:a000:14:4fff:ff20:ee64 ilnp-test:latest
+docker run -d --name client --network ilnpa ilnp-test:latest
+docker exec client ilnp-lookup server
+```
+
+```text
+server. 600 NID 10 0014:4fff:ff20:ee64
+server. 600 L64 10 2001:0db8:1140:a000
+
+;; ILNPv6 candidates for server.
+2001:db8:1140:a000:14:4fff:ff20:ee64	; L64 10, NID 10
+```
+
+Then the client finds the server by name and holds a strict ILNP session
+with it, with 4-byte and 12-byte nonces. On a network without the option
+the same client reports `not an ILNPv6 host` and sends no SYN. The check
+runs on x86_64 Linux and on Apple silicon macOS: see the
+[Docker guest](nix/README.md#with-docker).
+
+| Document | Contents |
+|---|---|
+| [Design](docs/docker-ilnp-dns-design.md) | What Docker does today, the option, how the records are derived, the replies, the limits and risks, and the catalogue of test cases |
+| [Implementation plan](docs/docker-ilnp-dns-implementation-plan.md) | Nine phases and 23 tasks, from the moby branch to the end-to-end check |
+| [Status record](docs/docker-ilnp-dns-implementation-status.md) | The state of each task and case, with the run that is its evidence, and the findings of the reviews |
+| [Fork pull request 4](https://github.com/randomizedcoder/moby/pull/4) | The four commits as moby would review them |
+| [`upstream/` notes](upstream/README.md#docker) | The pin, how the series is built and checked, and how to change it |
+
+### Docker tests
+
+The design lists 81 cases, each positive, negative, boundary or corner.
+The unit tests are tables whose rows carry a description and the
+expected outcome.
+
+| Layer | Cases |
+|---|---:|
+| The values derived from an address | 16 |
+| The resolver's replies | 33 |
+| Validation of the option | 20 |
+| Integration: a real daemon and containers | 5 |
+| End to end: two containers on the ILNP kernel | 7 |
+
+- `nix build path:.#checks.x86_64-linux.test-upstream-moby -L` applies
+  the series to the pin with no fuzz and no offset, then runs gofmt, vet
+  and the four tests that need no root, under the race detector.
+- The other unit tests need a network namespace and the integration
+  tests a running daemon, which the Nix sandbox does not have. They run
+  in moby's development container: the commands are in the
+  [`upstream/` notes](upstream/README.md#docker).
+- `nix run path:.#ilnp-docker-vm-check` runs the seven end-to-end cases.
+  Five are asserted. Two are observations, of checksum offload and of
+  connection tracking, and can never count as passed.
+- In the [status record](docs/docker-ilnp-dns-implementation-status.md)
+  79 cases pass and those two are observed.
 
 ### Docker limits
 
@@ -313,8 +407,12 @@ holds the evidence for each of the 81 test cases.
   networks, so a connection does not survive a move between Docker
   networks. An address with the same low 64 bits on each, set by hand
   with `--ip6`, is the way around it, and is not tested.
-- The series applies to one commit of a fork of moby. Nothing is sent
-  to the moby project.
+- A name with several addresses gets every NID and every L64 record,
+  and DNS cannot pair them. On a network with two IPv6 subnets a client
+  may try a pair that does not exist. The tests use one subnet for each
+  network.
+- The series applies to one commit of the fork. It is reviewed on the
+  fork only: nothing is sent to the moby project.
 
 ## Linux kernels
 

@@ -3,8 +3,11 @@
 **23 of 23 tasks complete · 9 of 9 phases complete · 81 of 81 cases verified**
 
 The work is accepted. Every phase is complete, and every target of the
-plan's matrix passes on one candidate: moby C02, its patch files, and ilnp-go `920ba2f`. See
-the [self-review evidence](#self-review-evidence). C02 follows C01,
+plan's matrix passes on one candidate: moby C02, its patch files, and
+ilnp-go `14ba04f`. The moby targets ran on C02 with ilnp-go `920ba2f`:
+the [self-review evidence](#self-review-evidence). The ilnp-go targets
+ran again on `14ba04f`: the
+[second review evidence](#second-review-evidence). C02 follows C01,
 which was accepted with ilnp-go `12715f3`: the
 [acceptance evidence](#acceptance-evidence).
 
@@ -46,6 +49,12 @@ checked, and tables that compared less than they seemed to: F010 to
 F016, all closed. The catalogue grew from 67 cases to 81. The changes
 to moby made candidate C02, so every case ran again: R081 to R094. See
 the [self-review evidence](#self-review-evidence).
+
+A second review found that the command which boots a guest passed for
+a guest that printed its verdict and then hung: F017, closed. The
+command now needs the verdict and a guest that ends by itself, and has
+a table of its own. See the
+[second review evidence](#second-review-evidence).
 
 The [plan](docker-ilnp-dns-implementation-plan.md) defines the tasks. The design's
 [catalogue](docker-ilnp-dns-design.md#test-case-catalogue) defines the
@@ -128,7 +137,7 @@ counted as planned and can never count as passed.
 | W05 | `156feb753d`, a work commit on `libnet-ilnp-dns`. Its parent `8db762c96e` has the code and the reply table | None | — | The same | W04 with a third row for DDNS-037. Local only |
 | W06 | `36088b5718`, a work commit on `libnet-ilnp-dns`. Its parent `d35745801f` has the specification rows | None | — | The same | W05 plus two specification files and the integration test. No daemon code differs from W05. Local only |
 | C01 | `a9ce03cfc6`, the tip of `libnet-ilnp-dns`: four commits, `b25e659c05`, `1d0e746829`, `11ff0fa091`, `a9ce03cfc6` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R039 | Increment 8 of pull request 46 | The same | The series as shaped for the fork pull request. The same tree as W06. Local only. The work commits W01 to W06 stay on the local branch `libnet-ilnp-dns-work` |
-| C02 | `7004263cb5`, the tip of `libnet-ilnp-dns`: four commits, `a2cc9c526a`, `1560889456`, `451235ff9f`, `7004263cb5` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R085 | `920ba2f` | The same | C01 with the changes of the self review, F016, folded into its four commits. Pushed to the fork on 2026-12-28, as the head of its pull request 4. C01's tip is kept as the local branch `libnet-ilnp-dns-c01` |
+| C02 | `7004263cb5`, the tip of `libnet-ilnp-dns`: four commits, `a2cc9c526a`, `1560889456`, `451235ff9f`, `7004263cb5` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R085 | `920ba2f`. `14ba04f` for the ilnp-go targets, after F017: R116 to R120 | The same | C01 with the changes of the self review, F016, folded into its four commits. Pushed to the fork on 2026-12-28, as the head of its pull request 4. C01's tip is kept as the local branch `libnet-ilnp-dns-c01` |
 
 ## Decisions
 
@@ -182,6 +191,7 @@ answer is recorded here and in the design.
 | F014 | Self review of pull request 46 | `ilnp-docker-kernel-check` ended the section at the first blank line, so a verdict after one was not read. A status over 1, from a script that was killed or did not finish, passed if the section so far was good. The script ran as `bash "$@"`, so a name starting with a dash was an option of the shell. Ten of the 27 rows of the table expected only text that the check echoes from the script, so they tested the status and little else | Closed | The section runs to the next heading. A status over 1 fails. `bash --`. 39 rows, each with what stdout and stderr must hold. R089: 26 of 26 changes caught, five of them only by new rows |
 | F015 | Self review of pull request 46 | `moby-patched` applied the patch files with the fuzz that `patch` allows by default, so the package could build from a series that `test-upstream-moby` refuses. That check passed if its `-run` pattern matched no test, and ran without the race detector | Closed | `--fuzz=0` for the package. The check names four tests, fails unless each printed its `PASS` line, and runs with `-race`. R091 |
 | F016 | Self review of pull request 46 | moby C01. The reply table compared the code, the three sections and TC, and not the flags, the question or the class: a reply without RA, one with AA, and records of the wrong class all passed it, and so did a resolver that never shuffles: R096. No row asked for L64 at the size limit, for an EDNS buffer under 512, or for the values of the option without a network. `ilnpFromAddr` refused link-local addresses only, so a loopback or multicast address gave records. Every reply with additional records was copied and packed to learn whether it fitted | Closed | Candidate C02. 14 new cases, DDNS-011 to 016, 046 to 052 and 079, in the design first. R081 to R087 |
+| F017 | Second review of pull request 46 | `ilnp-vm-check` and `ilnp-docker-vm-check` looked for the verdict on the console before they read the status of `timeout`. A guest that printed its PASS line and then hung was stopped at the limit, and the command exited 0. So did one whose runner failed or was killed after the line: R105 | Closed | The decision is `ilnp-guest-check`, `nix/vm/guest-check.sh`: a pass needs the verdict and a runner that ends by itself with status 0 within the limit. 30 rows, the flake check `test-guest-check`. On a real guest that reports and does not end: status 1 after its limit, on QEMU and on vfkit, R119 and R120. R115: 26 of 27 changes caught |
 
 ## Execution history
 
@@ -293,6 +303,24 @@ listed too. They are marked, and no verdict rests on one.
 | R100 | 2026-12-28 | Working tree of the self-review fixes, with the daemon of C02's patches | `timeout 5400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0, with the results of R092. 163 seconds of guest time | [Self review](#self-review-evidence) |
 | R101 | 2026-12-28 | Working tree of the self-review fixes, with a limit of 10 minutes on the check's unit | `nix run path:.#ilnp-vm-check` | Pass, exit 0, but 389 seconds of guest time and 12 minutes 36 seconds in all, on a host busy with other work. The limits were widened after it: 30 and 60 minutes in the guests, 45 and 90 for the commands | [Self review](#self-review-evidence) |
 | R102 | 2026-12-28 | Working tree of the self-review fixes, as committed in `920ba2f` | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux, 26 checks | [Self review](#self-review-evidence) |
+| R103 | 2026-12-28 | Working tree of the self review's status record, as committed in `63e5d37` | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | [Self review](#self-review-evidence) |
+| R104 | 2026-12-28 | Working tree of the record of M05-T02, as committed in `55d1f20` | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux | — |
+| R105 | 2026-12-28 | Working tree of the fix for F017: the 30 rows of `guest-check-test.sh` against the logic of `55d1f20`, copied into a script that takes its three values as arguments | The table, outside the build sandbox | 22 of 30 rows fail. For seven that report a pass and end badly the old logic exits 0: GCHK-020, 022 to 025, 027, 042 | [Second review](#second-review-evidence) |
+| R106 | 2026-12-28 | Working tree of the fix for F017 | The same rows against `nix/vm/guest-check.sh`, outside the build sandbox | Pass: 30 rows, 0 failed. GCHK-035 failed first, against the script without `--` before the limit, and passes with it | [Second review](#second-review-evidence) |
+| R107 | 2026-12-28 | Working tree of the fix for F017, with the table at 27 rows | `nix build path:.#checks.x86_64-linux.test-guest-check` | The first build failed: shellcheck SC2016 for a stand-in in single quotes. Written with double quotes, no rule turned off. Then pass: 27 rows, 0 failed | [Second review](#second-review-evidence) |
+| R108 | 2026-12-28 | Working tree of the fix for F017 | `ilnp-vm-check` | Pass, exit 0, 48 seconds in all: the runner of a healthy guest ends with status 0 on QEMU | [Second review](#second-review-evidence) |
+| R109 | 2026-12-28 | Working tree of the fix for F017 | `ilnp-guest-check ilnp-vm-check 'Linux version' 40s` and the runner of `ilnp-vm`, a guest that prints that text and does not end | Status 1 after 40 seconds: `the guest reported 'Linux version', and had to be stopped: no end within 40s`. No QEMU left | [Second review](#second-review-evidence) |
+| R110 | 2026-12-28 | Working tree of the fix for F017, synced to the Mac of R059, with the table at 27 rows | `nix build path:.#checks.aarch64-darwin.test-guest-check`, `nix run path:.#ilnp-vm-check`, `nix run path:.#ilnp-docker-vm-check`, over `ssh` | Pass: 27 rows, 0 failed. Both guests exit 0, in 21 and 73 seconds in all: the runner ends with status 0 on vfkit under `script(1)` too | [Second review](#second-review-evidence) |
+| R111 | 2026-12-28 | Working tree of the fix for F017 | `ilnp-docker-vm-check` | Pass, exit 0, with the results of R092. 136 seconds in all | [Second review](#second-review-evidence) |
+| R112 | 2026-12-28 | Working tree of the fix for F017, on the Mac of R059 | The command of R109 under `script(1)`. The vfkit console does not print that text | Status 1 after 40 seconds: `the guest did not report 'Linux version', and had to be stopped: no end within 40s`. No guest of the run left | [Second review](#second-review-evidence) |
+| R113 | 2026-12-28 | Working tree of the fix for F017, on the Mac of R059 | The same with `root@ilnp-vm`, which that console prints | Status 1 after 40 seconds: `the guest reported 'root@ilnp-vm', and had to be stopped: no end within 40s`. No guest of the run left | [Second review](#second-review-evidence) |
+| R114 | 2026-12-28 | Working tree of the fix for F017, with the table at 29 rows | `mut-gcheck.sh`: 26 changes to `guest-check.sh`, one at a time, each under the table | 25 caught. One survives: without `--foreground`, which only a terminal shows. A first start was stopped after six changes, when "the verdict may be an option of grep" survived: grep read `-check: PASS` as options that happen to find the text. GCHK-006 now uses `--check: PASS` | [Second review](#second-review-evidence) |
+| R115 | 2026-12-28 | ilnp-go `14ba04f`, unpacked from `git archive` | `mut-gcheck.sh`: 27 changes to `guest-check.sh`, one at a time, each under the table | 26 caught. One survives: without `--foreground`, which only a terminal shows | [Second review](#second-review-evidence) |
+| R116 | 2026-12-28 | ilnp-go `14ba04f`, unpacked from `git archive` | `nix flake check path:. -L` | Pass: `all checks passed!` on x86_64-linux, 27 checks. `test-guest-check`: 30 rows, 0 failed. `test-docker-kernel-check`: 39 rows, 0 failed | [Second review](#second-review-evidence) |
+| R117 | 2026-12-28 | ilnp-go `14ba04f`, unpacked from `git archive`: the guest with the daemon of C02's patches | `timeout 5400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0: the kernel check accepts 34 options, DDNS-090 to 093 and 095 pass, DDNS-094 and 096 observed as before. In DDNS-093 seven of seven SYN segments carried a Nonce. 445 seconds of guest time on a host with a load average over 25, no stall warning | [Second review](#second-review-evidence) |
+| R118 | 2026-12-28 | ilnp-go `14ba04f`, unpacked from `git archive` | `timeout 2700 nix run path:.#ilnp-vm-check` | Pass, exit 0: 28 socket cases, and the namespace runs with 4-byte and 12-byte nonces. 46 seconds of guest time | [Second review](#second-review-evidence) |
+| R119 | 2026-12-28 | ilnp-go `14ba04f`, unpacked from `git archive` | The command of R109, with the `ilnp-guest-check` and the runner that this tree builds | Status 1 after 40 seconds, with the line of R109. No QEMU left | [Second review](#second-review-evidence) |
+| R120 | 2026-12-28 | ilnp-go `14ba04f`, synced to the Mac of R059 | `nix build` of `test-guest-check` and `test-docker-kernel-check` for aarch64-darwin, `nix run path:.#ilnp-docker-vm-check`, `nix run path:.#ilnp-vm-check`, and the command of R113, over `ssh` | Pass: 30 rows and 39 rows, 0 failed. The arm64 Docker guest exits 0 with the results of R117, in 64 seconds of guest time. The arm64 `ilnp-vm` guest exits 0 in 13. The guest that does not end: status 1 after 40 seconds, with the line of R113 | [Second review](#second-review-evidence) |
 
 Run IDs are given when a run starts, so they are not in time order
 where runs overlapped.
@@ -1643,6 +1671,111 @@ wrong count in it:
 
 69, 5 and 7 cases make the 81.
 
+### Second review evidence
+
+A second review of pull request 46 found that the command which boots
+a guest could pass for a guest that never ended: F017. The end of
+`ilnp-vm-check` and `ilnp-docker-vm-check`, as of `55d1f20`
+(`nix/vm/default.nix`):
+
+```bash
+status=0
+timeout --foreground --kill-after=30 90m "${run[@]}" | tee "$log" || status=$?
+if grep -qF 'ilnp-docker-check: PASS' "$log"; then
+  exit 0
+fi
+if ((status == 124 || status == 137)); then
+  echo "ilnp-docker-vm-check: stopped the guest after 90 minutes" >&2
+fi
+```
+
+The verdict was looked for first, so the status of `timeout` was read
+only when the verdict was missing. A guest that printed its PASS line
+and then hung was stopped at the limit, and the command exited 0.
+
+The decision is now a command of its own, `ilnp-guest-check`
+(`nix/vm/guest-check.sh`), so that it has a table. A guest passes only
+if its console has the verdict and its runner then ends by itself, with
+status 0, within the limit. R108, R110 and R111 show that a healthy
+guest's runner does end with 0, on QEMU and on vfkit under `script(1)`.
+
+R105 runs the table against the old logic, copied into a script that
+takes its three values as arguments. 22 of the 30 rows fail. Eleven
+fail only on the wording of the line on stderr. Four ask for something
+the Nix string could not be asked: a verdict of the caller's, GCHK-006,
+and a call with too few arguments, GCHK-032 to 034. The other seven
+report a pass and end badly, and the old logic exits 0 for each:
+
+| Row | The stand-in prints the verdict, and then | Old status | Now |
+|---|---|---:|---|
+| GCHK-020, 042 | Does not end within a limit of one second | 0 | 1: `the guest reported '…', and had to be stopped: no end within 1s` |
+| GCHK-022 | Ends with status 1 | 0 | 1: `… and its runner ended with status 1` |
+| GCHK-023 | Ends with status 255 | 0 | 1: `… ended with status 255` |
+| GCHK-024 | Is killed | 0 | 1: `… and its runner was killed` |
+| GCHK-025 | Ends with status 124 itself | 0 | 1: read as a stop |
+| GCHK-027 | Ignores the stop, and is killed 30 seconds later | 0 | 1: `… and its runner was killed` |
+
+The 30 rows by class: 1 positive, 10 negative, 8 boundary, 11 corner.
+The design has what each [checks](docker-ilnp-dns-design.md#guest-check).
+R116 runs them as the flake check `test-guest-check`, and R120 on
+macOS: `30 rows, 0 failed`.
+
+The fault on a real guest, R119 on QEMU and R120 on vfkit: `ilnp-vm`
+boots to a shell and does not end, and the check is asked for a text
+that its console prints at boot. Each ends after its 40 seconds with
+status 1, and no guest is left running:
+
+```text
+$ ilnp-guest-check ilnp-vm-check 'Linux version' 40s …/microvm-qemu-ilnp-vm/bin/microvm-run
+ilnp-vm-check: FAIL (the guest reported 'Linux version', and had to be stopped: no end within 40s)
+exit status 1
+
+$ ilnp-guest-check ilnp-vm-check 'root@ilnp-vm' 40s /usr/bin/script -q /dev/null …/microvm-vfkit-ilnp-vm/bin/microvm-run
+ilnp-vm-check: FAIL (the guest reported 'root@ilnp-vm', and had to be stopped: no end within 40s)
+exit status 1
+```
+
+R115, on the commit: 27 changes to `guest-check.sh`, one at a time,
+each under the table. 26 are caught. One survives: without
+`--foreground` no row sees a difference, because none has a terminal.
+Seven of the 26 are caught by one row only: the verdict read as a
+pattern (GCHK-013), a verdict and a limit read as an option (GCHK-006,
+035), three arguments (GCHK-032), an empty verdict (GCHK-034), and a
+runner that ignores the stop, with no kill and with a kill after 300
+seconds (GCHK-027).
+
+
+Two table tests now share their helpers, `nix/vm/table-test.sh`. The
+kernel check's table is the same rows after it: 39 rows, 0 failed, in
+R116 and R120.
+
+The runs on the commit with the fix, `14ba04f`, unpacked with
+`git archive` into an empty directory:
+
+| Run | Command | Result |
+|---|---|---|
+| R115 | `mut-gcheck.sh`: 27 changes to `guest-check.sh`, each under the table | 26 caught. One survives: without `--foreground`, which only a terminal shows |
+| R116 | `nix flake check path:. -L` | `all checks passed!`, 27 checks. `test-guest-check`: 30 rows, 0 failed. `test-docker-kernel-check`: 39 rows, 0 failed |
+| R117 | `timeout 5400 nix run path:.#ilnp-docker-vm-check` | Pass, exit 0: the kernel check accepts 34 options, DDNS-090 to 093 and 095 pass, DDNS-094 and 096 observed as before, seven of seven SYN segments carried a Nonce. 445 seconds of guest time on a host with a load average over 25, no stall warning |
+| R118 | `timeout 2700 nix run path:.#ilnp-vm-check` | Pass, exit 0: 28 socket cases and both namespace runs. 46 seconds of guest time |
+| R119 | A guest that reports and does not end, on QEMU | Status 1 after 40 seconds, as above |
+| R120 | The same tree on the Mac of R059: both table checks, both guests, and the guest of R119 on vfkit | 30 rows and 39 rows, 0 failed. The arm64 Docker guest exits 0 with the results of R117, in 64 seconds of guest time. The arm64 `ilnp-vm` guest exits 0 in 13. The guest that does not end: status 1 after 40 seconds |
+
+The verdicts of DDNS-090 to 096 now rest on R117, and on R120 for
+macOS: the command that reads them changed. The moby targets, R081 to
+R087, are not run again: the fix changes no file of moby and no patch
+file, and `moby-patched` and `test-upstream-moby` keep their
+derivations.
+
+What the fix does not cover:
+
+- `timeout --foreground` stops the runner alone. A runner that left a
+  child holding the console open would keep the command waiting for
+  that child. QEMU is one process, and vfkit ended with `script(1)` in
+  R113 and R120.
+- The verdict is still any line of the console with that text. The
+  guest prints it once, from the unit that runs the check.
+
 ## Implementation log
 
 | UTC date | Task IDs | Change | Evidence |
@@ -1665,6 +1798,7 @@ wrong count in it:
 | 2026-12-28 | M07-T03 | Review of pull request 46, F009: the guest's kernel step becomes `ilnp-docker-kernel-check`, which reads the verdicts of `check-config.sh` and not its exit status. Its table of 27 rows is the flake check `test-docker-kernel-check` | R069 to R079 |
 | 2026-12-28 | M01-T01, M02-T01, M03-T02, M03-T03, M04-T02, M05-T01, M06-T02, M06-T03, M07-T01, M07-T03, M08-T01, M08-T03 | Self review of pull request 46, F010 to F016. The probe's fallback and its input checks. The guest's check: DDNS-093, cleanup, evidence, time limits. The kernel check and its table. `moby-patched` without fuzz. moby candidate C02: two changes to the resolver, stronger tables, a benchmark. 14 new cases, 81 in all, each run on C02 and ilnp-go `920ba2f` | R080 to R102 |
 | 2026-12-28 | M05-T02 | On the owner's word, `libnet-ilnp-dns` at C02 is pushed to the fork and opened there as [pull request 4](https://github.com/randomizedcoder/moby/pull/4) into `master`. No code changed, so no case ran again | The fork's branch is `7004263cb55a` |
+| 2026-12-28 | M07-T03, M08-T03 | Second review of pull request 46, F017: the commands that boot a guest hand its runner to `ilnp-guest-check`, which fails a guest that reports a pass and does not end. Its table of 30 rows is the flake check `test-guest-check`. The two table tests share `nix/vm/table-test.sh`. The ilnp-go targets ran again on `14ba04f` | R105 to R120 |
 
 ## Registers
 
@@ -1842,7 +1976,7 @@ what the specification's rows about `POST /networks/create` rest on.
 |---|---|---|---|---|---|
 | M07-T01 | Let `ilnp-probe` take its DNS server and name | Complete | Increment 9 of pull request 46 | R043, R044, R045, R090, R095 | Flags `-dns` and `-name`, both checked: F011. `-dns system` reads `/etc/resolv.conf`. 86 `PROBE` rows, 24 of 25 mutations caught, the last one by the guest: R097 |
 | M07-T02 | Add a Docker-capable kernel | Complete | Increment 10 of pull request 46 | R046, R047, R048, R049 | Accepted by `check-config.sh` from its configuration file and in the guest. The other kernels keep their derivations |
-| M07-T03 | Add the guest | Complete | Increment 11 of pull request 46 | R049, R050, R078, R092, R093 | Packages `ilnp-docker-vm` and `ilnp-docker-vm-check`. No network device. The kernel step is `ilnp-docker-kernel-check` since F009. Both guests share their check unit, with a time limit: F013 |
+| M07-T03 | Add the guest | Complete | Increment 11 of pull request 46 | R049, R050, R078, R092, R093, R116 to R120 | Packages `ilnp-docker-vm` and `ilnp-docker-vm-check`. No network device. The kernel step is `ilnp-docker-kernel-check` since F009. Both guests share their check unit, with a time limit: F013. Their commands read the verdict through `ilnp-guest-check`, which fails a guest that does not end: F017 |
 
 The `PROBE-NNN` rows are written in M07-T01 and added here then.
 They are not part of the 81: 86 rows since the self review.
@@ -1855,14 +1989,14 @@ They are not part of the 81: 86 rows since the self review.
 |---|---|---|---|---|---|
 | M08-T01 | Assert the connections | Complete | Increment 12 of pull request 46 | R057, R092 | DDNS-090 to 093 and 095 pass in the guest. `-fallback` added to the probe: R054 to R056. DDNS-093 asks for a Nonce on every SYN: F012 |
 | M08-T02 | Record the two observations | Complete | Increment 12 of pull request 46 | R057, R092 | DDNS-094 and 096 observed. R3 and R4 of the design carry the results |
-| M08-T03 | Accept | Complete | Increment 13 of pull request 46 | R060 to R068, R078, R079, and for C02 R081 to R094 | Every target of the matrix on C02 and ilnp-go `920ba2f`, after C01 and `12715f3`. READMEs updated. macOS observations: R059, R094 |
+| M08-T03 | Accept | Complete | Increment 13 of pull request 46 | R060 to R068, R078, R079, for C02 R081 to R094, and for `14ba04f` R116 to R120 | Every target of the matrix on C02 and ilnp-go `920ba2f`, after C01 and `12715f3`. The ilnp-go targets again on `14ba04f`, after F017. READMEs updated. macOS observations: R059, R094, R120 |
 
 | Test ID | Class | Description | Expected test outcome | Task | Implementation | Execution | Evidence |
 |---|---|---|---|---|---|---|---|
-| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce. `tx off` on `eth0` of both containers. Once through `ilnpnet`, once through the socket options | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed, the SYN carries a destination option | M08-T01 | Complete | Pass R092, and R094 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence) |
-| DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 | M08-T01 | Complete | Pass R092, and R094 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence) |
-| DDNS-092 | Negative | The same client on a network without the option, no fallback. The server listens as in DDNS-090 | `ErrNotILNP`, and no SYN reaches the server | M08-T01 | Complete | Pass R092, and R094 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence) |
-| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails after the client offered a session: at least one SYN reached the server and every one carried a Nonce. An ordinary client reaches the same listener. This is the cost recorded under D1 | M08-T01 | Complete | Pass R092, and R094 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence) |
-| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0`: on neither container, on the client only, on the server only | Observed, not asserted: settles R3 | M08-T02 | Complete | Observed R092, and R094 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence) |
-| DDNS-095 | Corner | DDNS-092 with a fallback dialer, to a plain listener | Ordinary IPv6 connection to the address in the AAAA record | M08-T01 | Complete | Pass R092, and R094 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence) |
-| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off, in the guest and in both containers | Observed, not asserted: settles R4 | M08-T02 | Complete | Observed R092, and R094 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence) |
+| DDNS-090 | Positive | A client connects to `server` by name with no fallback, 4-byte nonce. `tx off` on `eth0` of both containers. Once through `ilnpnet`, once through the socket options | Connected, `IPV6_ILNP_INFO` reports negotiated on both ends, bytes echoed, the SYN carries a destination option | M08-T01 | Complete | Pass R117, and R120 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence), [second review](#second-review-evidence) |
+| DDNS-091 | Positive | The same with a 12-byte nonce | As DDNS-090 | M08-T01 | Complete | Pass R117, and R120 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence), [second review](#second-review-evidence) |
+| DDNS-092 | Negative | The same client on a network without the option, no fallback. The server listens as in DDNS-090 | `ErrNotILNP`, and no SYN reaches the server | M08-T01 | Complete | Pass R117, and R120 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence), [second review](#second-review-evidence) |
+| DDNS-093 | Negative | A strict client to a plain listener on an ILNP network | Connection fails after the client offered a session: at least one SYN reached the server and every one carried a Nonce. An ordinary client reaches the same listener. This is the cost recorded under D1 | M08-T01 | Complete | Pass R117, and R120 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence), [second review](#second-review-evidence) |
+| DDNS-094 | Boundary | DDNS-090 without `tx off` on `eth0`: on neither container, on the client only, on the server only | Observed, not asserted: settles R3 | M08-T02 | Complete | Observed R117, and R120 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence), [second review](#second-review-evidence) |
+| DDNS-095 | Corner | DDNS-092 with a fallback dialer, to a plain listener | Ordinary IPv6 connection to the address in the AAAA record | M08-T01 | Complete | Pass R117, and R120 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence), [second review](#second-review-evidence) |
+| DDNS-096 | Corner | DDNS-090 with `nf_conntrack_checksum` on, then off, in the guest and in both containers | Observed, not asserted: settles R4 | M08-T02 | Complete | Observed R117, and R120 on macOS | [End to end](#end-to-end-evidence), [self review](#self-review-evidence), [second review](#second-review-evidence) |

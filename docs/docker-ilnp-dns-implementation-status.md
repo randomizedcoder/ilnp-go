@@ -136,8 +136,8 @@ counted as planned and can never count as passed.
 | W04 | `457f86eb77`, a work commit on `libnet-ilnp-dns` | None | — | The same | W03 plus the backend, the handler and both tables. Superseded by W05, which adds a row to DDNS-037. Local only |
 | W05 | `156feb753d`, a work commit on `libnet-ilnp-dns`. Its parent `8db762c96e` has the code and the reply table | None | — | The same | W04 with a third row for DDNS-037. Local only |
 | W06 | `36088b5718`, a work commit on `libnet-ilnp-dns`. Its parent `d35745801f` has the specification rows | None | — | The same | W05 plus two specification files and the integration test. No daemon code differs from W05. Local only |
-| C01 | `a9ce03cfc6`, the tip of `libnet-ilnp-dns`: four commits, `b25e659c05`, `1d0e746829`, `11ff0fa091`, `a9ce03cfc6` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R039 | Increment 8 of pull request 46 | The same | The series as shaped for the fork pull request. The same tree as W06. Local only. The work commits W01 to W06 stay on the local branch `libnet-ilnp-dns-work` |
-| C02 | `7004263cb5`, the tip of `libnet-ilnp-dns`: four commits, `a2cc9c526a`, `1560889456`, `451235ff9f`, `7004263cb5` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R085 | `920ba2f`. `14ba04f` for the ilnp-go targets, after F017: R116 to R120 | The same | C01 with the changes of the self review, F016, folded into its four commits. Pushed to the fork on 2026-12-28, as the head of its pull request 4. C01's tip is kept as the local branch `libnet-ilnp-dns-c01` |
+| C01 | `a9ce03cfc6`, the tip of `libnet-ilnp-dns`: four commits, `b25e659c05`, `1d0e746829`, `11ff0fa091`, `a9ce03cfc6` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R039 | Increment 8 of pull request 46 | The same | The series as shaped for the fork pull request. The same tree as W06. Local only. The work commits W01 to W06 stayed on the local branch `libnet-ilnp-dns-work` until 2026-12-29, when that branch was deleted on the owner's word: W01 to W05 are no longer kept, and W06 has the same tree as C01 |
+| C02 | `7004263cb5`, the tip of `libnet-ilnp-dns`: four commits, `a2cc9c526a`, `1560889456`, `451235ff9f`, `7004263cb5` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R085 | `920ba2f`. `14ba04f` for the ilnp-go targets, after F017: R116 to R120 | The same | C01 with the changes of the self review, F016, folded into its four commits. Pushed to the fork on 2026-12-28, as the head of its pull request 4. C01's tip was kept as the local branch `libnet-ilnp-dns-c01` until 2026-12-29, when that branch was deleted on the owner's word. C01's four patch files are in this repository at `dc53bbe` |
 
 ## Decisions
 
@@ -1799,6 +1799,7 @@ What the fix does not cover:
 | 2026-12-28 | M01-T01, M02-T01, M03-T02, M03-T03, M04-T02, M05-T01, M06-T02, M06-T03, M07-T01, M07-T03, M08-T01, M08-T03 | Self review of pull request 46, F010 to F016. The probe's fallback and its input checks. The guest's check: DDNS-093, cleanup, evidence, time limits. The kernel check and its table. `moby-patched` without fuzz. moby candidate C02: two changes to the resolver, stronger tables, a benchmark. 14 new cases, 81 in all, each run on C02 and ilnp-go `920ba2f` | R080 to R102 |
 | 2026-12-28 | M05-T02 | On the owner's word, `libnet-ilnp-dns` at C02 is pushed to the fork and opened there as [pull request 4](https://github.com/randomizedcoder/moby/pull/4) into `master`. No code changed, so no case ran again | The fork's branch is `7004263cb55a` |
 | 2026-12-28 | M07-T03, M08-T03 | Second review of pull request 46, F017: the commands that boot a guest hand its runner to `ilnp-guest-check`, which fails a guest that reports a pass and does not end. Its table of 30 rows is the flake check `test-guest-check`. The two table tests share `nix/vm/table-test.sh`. The ilnp-go targets ran again on `14ba04f` | R105 to R120 |
+| 2026-12-29 | M05-T01 | Pull request 46 is merged. On the owner's word the local moby branches `libnet-ilnp-dns-work` and `libnet-ilnp-dns-c01` are deleted. `libnet-ilnp-dns` stays, as the head of the fork's pull request 4. No code changed, so no case ran again | C01's patch files are at `dc53bbe`, C02's at the tip |
 
 ## Registers
 
@@ -1955,7 +1956,7 @@ what the specification's rows about `POST /networks/create` rest on.
 
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
-| M05-T01 | Shape the series | Complete | `a2cc9c526a` to `7004263cb5` | R034, R040, R041, and for C02 R081 to R085 | Four commits. Trailers and messages checked. The work commits are kept on `libnet-ilnp-dns-work`, and C01 on `libnet-ilnp-dns-c01` |
+| M05-T01 | Shape the series | Complete | `a2cc9c526a` to `7004263cb5` | R034, R040, R041, and for C02 R081 to R085 | Four commits. Trailers and messages checked. The work commits were kept on `libnet-ilnp-dns-work`, and C01 on `libnet-ilnp-dns-c01`, until both local branches were deleted on 2026-12-29 |
 | M05-T02 | Open the pull request | Complete | `7004263cb5` | The fork lists the branch at `7004263cb55a`, which is C02. The pull request is open, into `master`, and mergeable | Pushed on the owner's word of 2026-12-28. [Pull request 4](https://github.com/randomizedcoder/moby/pull/4) on the fork. Its description names the tool used and ends `Created with: Claude Code`. No pull request to `moby/moby` |
 
 ### M06 register

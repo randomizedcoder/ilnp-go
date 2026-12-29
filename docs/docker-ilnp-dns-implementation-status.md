@@ -1,11 +1,9 @@
 # Docker ILNP DNS implementation status
 
-**22 of 23 tasks complete · 8 of 9 phases complete · 81 of 81 cases verified**
+**23 of 23 tasks complete · 9 of 9 phases complete · 81 of 81 cases verified**
 
-The work is accepted but for one task: the push of the moby branch and
-the fork pull request, M05-T02, which wait for the owner's word. Every
-other phase is complete, and every target of the plan's matrix passes
-on one candidate: moby C02, its patch files, and ilnp-go `920ba2f`. See
+The work is accepted. Every phase is complete, and every target of the
+plan's matrix passes on one candidate: moby C02, its patch files, and ilnp-go `920ba2f`. See
 the [self-review evidence](#self-review-evidence). C02 follows C01,
 which was accepted with ilnp-go `12715f3`: the
 [acceptance evidence](#acceptance-evidence).
@@ -16,8 +14,8 @@ option, and gives an empty reply, never SERVFAIL, for the other names
 Docker owns. The 69 unit cases pass on a clean checkout, with the
 untouched tests of the baseline. The five integration cases pass
 with real containers on a daemon built from the branch, moby's
-specification has the new rows, and `make validate` passes. What is
-left in moby is the push, on the owner's word. The series is also
+specification has the new rows, and `make validate` passes. The branch is on
+the fork as its pull request 4. The series is also
 here as patch files, and Nix builds the patched daemon from them.
 
 A NixOS guest on the ILNP kernel runs that daemon: `ilnp-docker-vm`. In
@@ -26,13 +24,15 @@ server by its name in Docker's DNS. All 81 cases have a verdict: 79
 pass, and the two that are only observed are recorded. The guest runs
 on x86_64 Linux and, as an observation, on an Apple silicon Mac.
 
-The moby work is the local branch `libnet-ilnp-dns`: four signed-off
+The moby work is the branch `libnet-ilnp-dns`: four signed-off
 commits on the pin, candidate C02. Each commit that changes the daemon
 builds and passes its tests on its own, and the 74 moby cases pass on
-the tip. Nothing is pushed to the fork: the push and the fork pull
-request,
-[M05-T02](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request),
-wait for the owner's word.
+the tip. On the owner's word of 2026-12-28 the branch was pushed to
+the fork, and it is
+[pull request 4](https://github.com/randomizedcoder/moby/pull/4) into
+the fork's `master`:
+[M05-T02](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request).
+Nothing is proposed to `moby/moby`.
 
 A review of pull request 46 found a fault in the guest's kernel step,
 which could end the check without a word: F009, closed. The step is
@@ -55,7 +55,7 @@ cases. This record holds their state and the evidence.
 
 | Inventory | Count |
 |---|---:|
-| Tasks complete | 22 of 23 |
+| Tasks complete | 23 of 23 |
 | Cases asserted / observed only | 79 / 2 |
 | Cases observed | 2 of 2 |
 | Cases implemented / passed / failed / inconclusive | 81 / 79 / 0 / 0 |
@@ -85,7 +85,7 @@ counted as planned and can never count as passed.
 | [M02 Option and validation](docker-ilnp-dns-implementation-plan.md#m02-option-and-validation) | [3/3](#m02-register) | 20/20 | Complete |
 | [M03 Backend and replies](docker-ilnp-dns-implementation-plan.md#m03-backend-and-replies) | [3/3](#m03-register) | 33/33 | Complete |
 | [M04 Spec and integration tests](docker-ilnp-dns-implementation-plan.md#m04-spec-and-integration-tests) | [2/2](#m04-register) | 5/5 | Complete |
-| [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [1/2](#m05-register) | — | In progress |
+| [M05 Fork pull request](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) | [2/2](#m05-register) | — | Complete |
 | [M06 Pin, patches and Nix build](docker-ilnp-dns-implementation-plan.md#m06-pin-patches-and-nix-build) | [3/3](#m06-register) | — | Complete |
 | [M07 Probe, kernel and guest](docker-ilnp-dns-implementation-plan.md#m07-probe-kernel-and-guest) | [3/3](#m07-register) | — | Complete |
 | [M08 End to end and acceptance](docker-ilnp-dns-implementation-plan.md#m08-end-to-end-and-acceptance) | [3/3](#m08-register) | 5/7 | Complete |
@@ -128,7 +128,7 @@ counted as planned and can never count as passed.
 | W05 | `156feb753d`, a work commit on `libnet-ilnp-dns`. Its parent `8db762c96e` has the code and the reply table | None | — | The same | W04 with a third row for DDNS-037. Local only |
 | W06 | `36088b5718`, a work commit on `libnet-ilnp-dns`. Its parent `d35745801f` has the specification rows | None | — | The same | W05 plus two specification files and the integration test. No daemon code differs from W05. Local only |
 | C01 | `a9ce03cfc6`, the tip of `libnet-ilnp-dns`: four commits, `b25e659c05`, `1d0e746829`, `11ff0fa091`, `a9ce03cfc6` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R039 | Increment 8 of pull request 46 | The same | The series as shaped for the fork pull request. The same tree as W06. Local only. The work commits W01 to W06 stay on the local branch `libnet-ilnp-dns-work` |
-| C02 | `7004263cb5`, the tip of `libnet-ilnp-dns`: four commits, `a2cc9c526a`, `1560889456`, `451235ff9f`, `7004263cb5` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R085 | `920ba2f` | The same | C01 with the changes of the self review, F016, folded into its four commits. Local only. C01's tip is kept as the local branch `libnet-ilnp-dns-c01` |
+| C02 | `7004263cb5`, the tip of `libnet-ilnp-dns`: four commits, `a2cc9c526a`, `1560889456`, `451235ff9f`, `7004263cb5` | `upstream/patches/moby/0001` to `0004`, the same bytes as `git format-patch` of the tip: R085 | `920ba2f` | The same | C01 with the changes of the self review, F016, folded into its four commits. Pushed to the fork on 2026-12-28, as the head of its pull request 4. C01's tip is kept as the local branch `libnet-ilnp-dns-c01` |
 
 ## Decisions
 
@@ -141,9 +141,10 @@ counted as planned and can never count as passed.
 | Q5 | Git author of the moby commits: the sign-off identity, or the fork's account | The sign-off identity | Decided 2026-12-27 | The sign-off identity, as author and committer |
 | Q6 | Sign-off identity for the moby commits | — | Decided 2026-12-27 | Dave Seddon |
 
-The push of the branch and the fork pull request need a separate
-go-ahead when [M05-T02](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request) is reached. The owner chose to be asked then, and for the
-ilnp-go phases to carry on from the local branch meanwhile. The
+The push of the branch and the fork pull request needed a separate
+go-ahead at [M05-T02](docker-ilnp-dns-implementation-plan.md#m05-fork-pull-request). The owner chose to be asked then, and for the
+ilnp-go phases to carry on from the local branch meanwhile. The owner
+gave it on 2026-12-28, after the self review. The
 ilnp-go side is one pull request, one commit per increment.
 
 ## Unknowns
@@ -1222,8 +1223,9 @@ tree.
 
 What acceptance does not cover:
 
-- The fork pull request, M05-T02. The branch is local, and the patch
-  files are its durable form.
+- The fork pull request, M05-T02. The branch was local then, and the
+  patch files are its durable form. It was opened later, for C02: see
+  the [M05 register](#m05-register).
 - A daemon on a kernel without ILNP, beyond the integration suite, which
   runs on the development machine's kernel and tests the records only.
 - F006, which is open: the probe's server can report a failure after a
@@ -1662,6 +1664,7 @@ wrong count in it:
 | 2026-12-28 | M08-T03 | Acceptance: every target of the matrix run again on C01 and ilnp-go `12715f3`, all 67 cases reconciled. Docker in the root README, limits in `upstream/README.md`. The macOS observation is R059 | R060 to R068 |
 | 2026-12-28 | M07-T03 | Review of pull request 46, F009: the guest's kernel step becomes `ilnp-docker-kernel-check`, which reads the verdicts of `check-config.sh` and not its exit status. Its table of 27 rows is the flake check `test-docker-kernel-check` | R069 to R079 |
 | 2026-12-28 | M01-T01, M02-T01, M03-T02, M03-T03, M04-T02, M05-T01, M06-T02, M06-T03, M07-T01, M07-T03, M08-T01, M08-T03 | Self review of pull request 46, F010 to F016. The probe's fallback and its input checks. The guest's check: DDNS-093, cleanup, evidence, time limits. The kernel check and its table. `moby-patched` without fuzz. moby candidate C02: two changes to the resolver, stronger tables, a benchmark. 14 new cases, 81 in all, each run on C02 and ilnp-go `920ba2f` | R080 to R102 |
+| 2026-12-28 | M05-T02 | On the owner's word, `libnet-ilnp-dns` at C02 is pushed to the fork and opened there as [pull request 4](https://github.com/randomizedcoder/moby/pull/4) into `master`. No code changed, so no case ran again | The fork's branch is `7004263cb55a` |
 
 ## Registers
 
@@ -1819,7 +1822,7 @@ what the specification's rows about `POST /networks/create` rest on.
 | Task | Deliverable | State | Commit or PR | Verification | Notes |
 |---|---|---|---|---|---|
 | M05-T01 | Shape the series | Complete | `a2cc9c526a` to `7004263cb5` | R034, R040, R041, and for C02 R081 to R085 | Four commits. Trailers and messages checked. The work commits are kept on `libnet-ilnp-dns-work`, and C01 on `libnet-ilnp-dns-c01` |
-| M05-T02 | Open the pull request | Blocked | — | — | Waits for the owner's go-ahead to push to the fork |
+| M05-T02 | Open the pull request | Complete | `7004263cb5` | The fork lists the branch at `7004263cb55a`, which is C02. The pull request is open, into `master`, and mergeable | Pushed on the owner's word of 2026-12-28. [Pull request 4](https://github.com/randomizedcoder/moby/pull/4) on the fork. Its description names the tool used and ends `Created with: Claude Code`. No pull request to `moby/moby` |
 
 ### M06 register
 

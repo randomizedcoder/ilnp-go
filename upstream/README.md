@@ -134,8 +134,9 @@ test runs.
 The series applies to a commit of the `master` branch of
 [`randomizedcoder/moby`](https://github.com/randomizedcoder/moby), a fork
 of `moby/moby` (`pins.json`, `moby.rev`). It is the `git format-patch`
-output of the branch `libnet-ilnp-dns`, which is not on the fork yet. It
-is not sent to `moby/moby`.
+output of the branch `libnet-ilnp-dns`, which is the fork's
+[pull request 4](https://github.com/randomizedcoder/moby/pull/4). It is
+not sent to `moby/moby`.
 
 A network gets ILNP records with one option:
 

@@ -10,6 +10,7 @@ holds the path into `golang.org/x/net` and the Go standard library
 | `patches/x-net/` | `git format-patch` series for `dns/dnsmessage`. `0001`: typed NID/L32/L64/LP records (Patch 1) |
 | `patches/go/` | Series for the Go tree. `0001`: Patch 1 applied to the vendored `dnsmessage` (temporary, Patch 2). `0002`: `net` tests that ILNP records leave native lookups unchanged (Patch 2). Later: resolver and dial (Patches 3–4) |
 | `patches/pdns/` | Series for PowerDNS Authoritative Server, see [PowerDNS](#powerdns). `0001`: RFC 6742 additional section processing. `0002`: leave those records out when they do not fit |
+| `patches/moby/` | Series for the Docker daemon, see [Docker](#docker). `0001`: the `com.docker.network.ilnp` network option. `0002`: NID and L64 answers in the embedded DNS. `0003`: the specification rows. `0004`: integration tests |
 
 ## Workflow
 
@@ -118,3 +119,84 @@ with `git am`, edit, and write them back with `git format-patch`.
 Not in the series: the `docs/settings.rst` entry and the tests under
 `regression-tests/`. The release tarball has neither directory, so they
 belong to a pull request against the PowerDNS git tree.
+
+## Docker
+
+Many people run their services in Docker, and Docker's embedded DNS
+server forwards every ILNP query, also for the name of a container. An
+ILNP client asks for NID first, so it gets NXDOMAIN, or SERVFAIL on a
+network without forwarding, for a name the server knows.
+`patches/moby/` makes the daemon answer. The
+[design](../docs/docker-ilnp-dns-design.md) has the reasons, and the
+[status record](../docs/docker-ilnp-dns-implementation-status.md) the
+test runs.
+
+The series applies to a commit of the `master` branch of
+[`randomizedcoder/moby`](https://github.com/randomizedcoder/moby), a fork
+of `moby/moby` (`pins.json`, `moby.rev`). It is the `git format-patch`
+output of the branch `libnet-ilnp-dns`, which is the fork's
+[pull request 4](https://github.com/randomizedcoder/moby/pull/4). It is
+not sent to `moby/moby`.
+
+A network gets ILNP records with one option:
+
+```sh
+docker network create --ipv6 -o com.docker.network.ilnp=true ilnp6
+docker run -d --name server --network ilnp6 …
+```
+
+| Query for a container's name | Reply |
+|---|---|
+| NID, on a network with the option | The low 64 bits of each IPv6 address of the name. The L64 records are in the additional section (RFC 6742 §2.1.4) |
+| L64, on a network with the option | The high 64 bits of each address, each value once. The NID records are in the additional section (§2.3.4) |
+| L32 or LP, or any ILNP type on a network without the option | Empty, NOERROR. Not forwarded |
+| A, AAAA and the rest | As before |
+
+- A query for a name that is not a container's is forwarded as before.
+- The records have a TTL of 600 seconds and preference 10.
+- If a reply does not fit the client's buffer, all the additional
+  records are left out and the reply is not truncated on their account,
+  as in the [PowerDNS](#powerdns) series.
+- The daemon refuses the option on a network without IPv6, with an IPv6
+  subnet that is not a /64, and on a network that is not local to the
+  node.
+- The daemon does not look at the kernel. Records do no harm without an
+  ILNP kernel, and without one no ILNP connection is made.
+- The records are not enough for a connection. Each container must
+  also turn transmit checksum offload off on `eth0`, and connection
+  tracking does not follow an ILNP session by default: see the
+  [Docker guest](../nix/README.md#with-docker), whose check connects
+  two containers by name on the ILNP kernel.
+
+```sh
+nix build path:.#moby-patched              # the patched daemon, ./result/bin/dockerd
+nix build path:.#checks.x86_64-linux.test-upstream-moby -L
+```
+
+`moby-patched` is the nixpkgs recipe for the Docker 29 daemon with its
+source replaced by the pin. The pin is ahead of the release that nixpkgs
+builds, so the version keeps the release number and names the commit:
+`dockerd --version` prints `29.10.1-ilnp-02a6a8329638`.
+
+`checks.test-upstream-moby` applies the series to the pin with
+`patch --fuzz=0`, and fails on an offset too. `moby-patched` applies
+it with no fuzz as well. The check then runs gofmt, vet and the four
+tests that need no root, under the race detector: the values of the
+option, the values derived from an address, the resolver's replies,
+and the order of their records. A test that did not run fails the
+check. The other tests need a network
+namespace or a running daemon, which the Nix sandbox does not have. They
+run in moby's development container:
+
+```sh
+BIND_GIT=1 make test-unit TESTDIRS=./daemon/libnetwork
+BIND_GIT=1 make test-integration TEST_FILTER=TestILNP
+BIND_GIT=1 VALIDATE_ORIGIN_BRANCH=<the pin> make validate
+```
+
+To change the series, clone the fork, check out the pin, apply the
+patches with `git am`, edit, and write them back with
+`git format-patch -o upstream/patches/moby <the pin>..HEAD`. A commit
+needs a `Signed-off-by` line: moby's contribution rules ask for one.
+After a change of the pin, set `hash` to `""`, build, and paste the
+reported hash.

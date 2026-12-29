@@ -2,8 +2,18 @@
 // connection. Stdin requests a fresh marker. Stdout confirms its exact echo.
 //
 // By default it opts in with raw socket options. With -ilnpnet it dials
-// through ilnpnet.Dialer, without fallback, listens with
-// ilnpnet.ListenConfig and reads the path from ilnpnet.ConnInfo.
+// through ilnpnet.Dialer, listens with ilnpnet.ListenConfig and reads the
+// path from ilnpnet.ConnInfo.
+//
+// The client looks a name up and dials what it finds, which must be the
+// address on the command line. -dns names the server, as address:port, or
+// "system" for /etc/resolv.conf. -name is the name. The defaults are the
+// handover lab's. A server checks both and uses neither.
+//
+// With -fallback the -ilnpnet client dials ordinary IPv6 when the name has
+// no ILNP records, or when the kernel has no ILNP. It then prints
+// "ordinary" and the address it reached, and closes: whatever listens
+// there is no probe.
 package main
 
 import (
@@ -19,6 +29,8 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -32,34 +44,104 @@ type config struct {
 	role, addr, port string
 	size             int
 	ilnpnet          bool
+	// dns is the client's DNS server, "address:port" or systemDNS.
+	// name is what the client looks up.
+	dns, name string
+	// fallback lets the ilnpnet client use ordinary IP.
+	fallback bool
 }
 
-const usage = "usage: ilnp-probe [-ilnpnet] client|server address nonce-size port"
+const (
+	usage = "usage: ilnp-probe [-ilnpnet [-fallback]] [-dns address:port|system] " +
+		"[-name host] client|server address nonce-size port"
+	// The handover lab's server and name.
+	defaultDNS  = "127.0.0.1:5353"
+	defaultName = "node.ilnp.test."
+	// systemDNS, as the -dns value, takes the servers, the search list
+	// and the timeouts from /etc/resolv.conf.
+	systemDNS = "system"
+)
+
+// What parse refuses a command line for.
+var (
+	errUsage    = errors.New(usage)
+	errRole     = errors.New("invalid role")
+	errAddress  = errors.New("invalid address")
+	errNonce    = errors.New("invalid nonce length")
+	errPort     = errors.New("invalid port")
+	errDNS      = errors.New("invalid DNS server")
+	errName     = errors.New("invalid name")
+	errFallback = errors.New("-fallback needs -ilnpnet")
+)
+
+// What a connection can turn out to be.
+var (
+	errNotTCP  = errors.New("expected TCP")
+	errReached = errors.New("not the expected address")
+)
 
 func parse(args []string) (config, error) {
 	fs := flag.NewFlagSet("ilnp-probe", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var cfg config
 	fs.BoolVar(&cfg.ilnpnet, "ilnpnet", false, "use the ilnpnet package")
+	fs.StringVar(&cfg.dns, "dns", defaultDNS, "the client's DNS server: address:port, or system")
+	fs.StringVar(&cfg.name, "name", defaultName, "the name the client looks up")
+	fs.BoolVar(&cfg.fallback, "fallback", false,
+		"with -ilnpnet: dial ordinary IPv6 when the name has no ILNP records")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 4 {
-		return config{}, errors.New(usage)
+		return config{}, errUsage
 	}
 	cfg.role, cfg.addr, cfg.port = fs.Arg(0), fs.Arg(1), fs.Arg(3)
 	if cfg.role != "client" && cfg.role != "server" {
-		return config{}, errors.New("invalid role")
+		return config{}, errRole
 	}
 	if _, err := netip.ParseAddr(cfg.addr); err != nil {
-		return config{}, fmt.Errorf("invalid address: %w", err)
+		return config{}, fmt.Errorf("%w: %w", errAddress, err)
 	}
 	size, err := strconv.Atoi(fs.Arg(2))
 	if err != nil || (size != 4 && size != 12) {
-		return config{}, errors.New("invalid nonce length")
+		return config{}, errNonce
 	}
 	cfg.size = size
 	if p, err := strconv.Atoi(cfg.port); err != nil || p < 1 || p > 65535 {
-		return config{}, errors.New("invalid port")
+		return config{}, errPort
+	}
+	if cfg.dns, err = dnsServer(cfg.dns); err != nil {
+		return config{}, err
+	}
+	if !lookupName(cfg.name) {
+		return config{}, errName
+	}
+	if cfg.fallback && !cfg.ilnpnet {
+		return config{}, errFallback
 	}
 	return cfg, nil
+}
+
+// dnsServer returns the -dns value in the one form the rest uses:
+// systemDNS, or a unicast address and a port.
+func dnsServer(value string) (string, error) {
+	if value == systemDNS {
+		return value, nil
+	}
+	server, err := netip.ParseAddrPort(value)
+	if err != nil || server.Port() == 0 || server.Addr().IsUnspecified() || server.Addr().IsMulticast() {
+		return "", errDNS
+	}
+	return server.String(), nil
+}
+
+// lookupName reports whether the -name value is something to look up. An
+// IP address is not, and nor is a name the dialer would read otherwise
+// than as written: "[server]" loses its brackets in a host:port. Whether
+// it is a host name is the resolver's to say.
+func lookupName(name string) bool {
+	if name == "" || strings.ContainsAny(name, ":[]%") {
+		return false
+	}
+	_, err := netip.ParseAddr(name)
+	return err != nil
 }
 
 // Private to the v7.4 experimental UAPI and the x86_64 guest.
@@ -197,6 +279,52 @@ func (first *identity) compare(got identity, status info, size int, seq uint64) 
 	return nil
 }
 
+// lookups returns the client's resolver. With a named server it asks once
+// and waits two seconds, so a failed lookup ends inside the deadline of
+// the connection.
+func (cfg config) lookups() *resolver.Resolver {
+	if cfg.dns == systemDNS {
+		return &resolver.Resolver{}
+	}
+	return &resolver.Resolver{Config: &resolver.Config{Servers: []string{cfg.dns}, Attempts: 1, Timeout: 2 * time.Second}}
+}
+
+// host is the name as the -ilnpnet client dials it. With a named server
+// the name is made absolute, as the ILNP lookup reads it, so that the
+// fallback's lookup does not try the search list of /etc/resolv.conf and
+// connect to another name than the one found to have no ILNP records.
+func (cfg config) host() string {
+	if cfg.dns == systemDNS || strings.HasSuffix(cfg.name, ".") {
+		return cfg.name
+	}
+	return cfg.name + "."
+}
+
+// ordinary returns the dialer the -fallback client falls back to, which
+// sets used when it dials. It asks the same DNS server as the ILNP lookup
+// for the address. As any net.Resolver does, it reads /etc/hosts first.
+func (cfg config) ordinary(used *atomic.Bool) *net.Dialer {
+	d := &net.Dialer{ControlContext: func(context.Context, string, string, syscall.RawConn) error {
+		used.Store(true)
+		return nil
+	}}
+	if cfg.dns != systemDNS {
+		d.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, cfg.dns)
+		}}
+	}
+	return d
+}
+
+// target looks cfg.name up and returns the address the client dials.
+func target(ctx context.Context, cfg config) (netip.Addr, error) {
+	records, err := cfg.lookups().LookupILNP(ctx, cfg.name)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return pick(records.Candidates(), cfg.addr)
+}
+
 // pick returns the only address the client may dial: the first DNS
 // candidate, which must have locator preference 10 and be addr.
 func pick(candidates []resolver.Candidate, addr string) (netip.Addr, error) {
@@ -207,58 +335,90 @@ func pick(candidates []resolver.Candidate, addr string) (netip.Addr, error) {
 	return want, nil
 }
 
-// openILNPNet is open through the ilnpnet package. The client dials the
-// name, never falls back and must land on addr.
-func openILNPNet(ctx context.Context, role, addr, port string, size int) (net.Conn, error) {
-	if role == "server" {
-		lc := ilnpnet.ListenConfig{NonceSize: size, PeerNonceSize: size, OnReject: func(remote net.Addr, err error) {
-			log.Printf("rejected %v: %v", remote, err)
-		}}
-		l, err := lc.Listen(ctx, "tcp6", net.JoinHostPort(addr, port))
-		if err != nil {
-			return nil, err
-		}
-		defer l.Close()
-		fmt.Println("listening")
-		c, _, err := l.AcceptILNP()
-		if err == nil {
-			log.Print("accepted")
-		}
-		return c, err
+// reached returns the address at the far end of c: the peer's I-LV on an
+// ILNP session, the remote address on an ordinary connection.
+func reached(c net.Conn, ordinary bool) (netip.Addr, error) {
+	if !ordinary {
+		i, err := ilnpnet.ConnInfo(c)
+		return i.Peer, err
 	}
-	if role != "client" {
-		return nil, fmt.Errorf("invalid role")
+	remote, ok := c.RemoteAddr().(*net.TCPAddr)
+	if !ok {
+		return netip.Addr{}, errNotTCP
 	}
-	want, err := netip.ParseAddr(addr)
+	return remote.AddrPort().Addr().WithZone(""), nil
+}
+
+// acceptILNPNet listens through the ilnpnet package and returns the first
+// ILNP session.
+func acceptILNPNet(ctx context.Context, cfg config) (net.Conn, error) {
+	lc := ilnpnet.ListenConfig{NonceSize: cfg.size, PeerNonceSize: cfg.size, OnReject: func(remote net.Addr, err error) {
+		log.Printf("rejected %v: %v", remote, err)
+	}}
+	l, err := lc.Listen(ctx, "tcp6", net.JoinHostPort(cfg.addr, cfg.port))
 	if err != nil {
 		return nil, err
 	}
-	r := resolver.Resolver{Config: &resolver.Config{Servers: []string{"127.0.0.1:5353"}, Attempts: 1, Timeout: 2 * time.Second}}
-	d := ilnpnet.Dialer{Resolver: &r, NonceSize: size, PeerNonceSize: size}
+	defer l.Close()
+	fmt.Println("listening")
+	c, _, err := l.AcceptILNP()
+	if err == nil {
+		log.Print("accepted")
+	}
+	return c, err
+}
+
+// dialILNPNet dials the name through the ilnpnet package. The connection
+// must land on cfg.addr. It is ordinary, and reported so, only if the
+// fallback dialer made it: without -fallback there is none.
+func dialILNPNet(ctx context.Context, cfg config) (net.Conn, bool, error) {
+	want, err := netip.ParseAddr(cfg.addr)
+	if err != nil {
+		return nil, false, err
+	}
+	d := ilnpnet.Dialer{Resolver: cfg.lookups(), NonceSize: cfg.size, PeerNonceSize: cfg.size}
+	var fellBack atomic.Bool
+	if cfg.fallback {
+		d.Fallback = cfg.ordinary(&fellBack)
+	}
 	log.Print("dial")
-	c, err := d.DialContext(ctx, "tcp6", net.JoinHostPort("node.ilnp.test.", port))
+	c, err := d.DialContext(ctx, "tcp6", net.JoinHostPort(cfg.host(), cfg.port))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	i, err := ilnpnet.ConnInfo(c)
-	if err == nil && i.Peer != want {
-		err = fmt.Errorf("dialled %v, expected %v", i.Peer, want)
+	// The dialer returns a strict connection before it ever tries the
+	// fallback, so a connection after a fallback attempt is ordinary.
+	ordinary := fellBack.Load()
+	peer, err := reached(c, ordinary)
+	if err == nil && peer != want {
+		err = fmt.Errorf("%w: dialled %v, expected %v", errReached, peer, want)
 	}
 	if err != nil {
 		_ = c.Close()
-		return nil, err
+		return nil, false, err
 	}
-	return c, nil
+	return c, ordinary, nil
 }
 
-func open(ctx context.Context, role, addr, port string, size int) (net.Conn, error) {
-	set := strict(size)
-	if role == "server" {
+// openILNPNet is open through the ilnpnet package.
+func openILNPNet(ctx context.Context, cfg config) (net.Conn, bool, error) {
+	if cfg.role == "server" {
+		c, err := acceptILNPNet(ctx, cfg)
+		return c, false, err
+	}
+	return dialILNPNet(ctx, cfg)
+}
+
+// open returns the probe's one connection, made with the raw socket
+// options. It is never ordinary.
+func open(ctx context.Context, cfg config) (net.Conn, bool, error) {
+	set := strict(cfg.size)
+	if cfg.role == "server" {
 		lc := net.ListenConfig{Control: set}
 		lc.SetMultipathTCP(false)
-		l, err := lc.Listen(ctx, "tcp6", net.JoinHostPort(addr, port))
+		l, err := lc.Listen(ctx, "tcp6", net.JoinHostPort(cfg.addr, cfg.port))
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		defer l.Close()
 		fmt.Println("listening")
@@ -266,46 +426,44 @@ func open(ctx context.Context, role, addr, port string, size int) (net.Conn, err
 		if err == nil {
 			log.Print("accepted")
 		}
-		return c, err
+		return c, false, err
 	}
-	if role != "client" {
-		return nil, fmt.Errorf("invalid role")
-	}
-	r := resolver.Resolver{Config: &resolver.Config{Servers: []string{"127.0.0.1:5353"}, Attempts: 1, Timeout: 2 * time.Second}}
-	records, err := r.LookupILNP(ctx, "node.ilnp.test.")
+	found, err := target(ctx, cfg)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	target, err := pick(records.Candidates(), addr)
-	if err != nil {
-		return nil, err
-	}
-	dest := net.JoinHostPort(target.String(), port)
+	dest := net.JoinHostPort(found.String(), cfg.port)
 	log.Print("dial")
 	d := net.Dialer{ControlContext: func(_ context.Context, n, a string, c syscall.RawConn) error { return set(n, a, c) }}
 	d.SetMultipathTCP(false)
-	return d.DialContext(ctx, "tcp6", dest)
+	c, err := d.DialContext(ctx, "tcp6", dest)
+	return c, false, err
 }
 
-func run(cfg config) error {
-	role, size := cfg.role, cfg.size
+// run opens the connection and exchanges frames on it, with the markers
+// from stdin. What the probe has to say goes to out.
+func run(cfg config, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	opener := open
 	if cfg.ilnpnet {
 		opener = openILNPNet
 	}
-	conn, err := opener(ctx, role, cfg.addr, cfg.port, size)
+	conn, ordinary, err := opener(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	if ordinary {
+		_, err = fmt.Fprintf(out, "ordinary %v\n", conn.RemoteAddr())
+		return err
+	}
 	c, ok := conn.(*net.TCPConn)
 	if !ok {
-		return fmt.Errorf("expected TCP")
+		return errNotTCP
 	}
 	var first identity
-	verify := func(seq uint64) error { return first.check(c, size, seq, cfg.ilnpnet) }
+	verify := func(seq uint64) error { return first.check(c, cfg.size, seq, cfg.ilnpnet) }
 	if err = verify(0); err != nil {
 		return err
 	}
@@ -317,10 +475,12 @@ func run(cfg config) error {
 			markers <- scanner.Text()
 		}
 	}()
-	if role == "client" {
-		fmt.Println("connected")
+	if cfg.role == "client" {
+		if _, err = fmt.Fprintln(out, "connected"); err != nil {
+			return err
+		}
 	}
-	return exchange(c, role, markers, os.Stdout, 100*time.Millisecond, verify)
+	return exchange(c, cfg.role, markers, out, 100*time.Millisecond, verify)
 }
 
 // exchange normally waits for each echo before writing the next frame.
@@ -454,7 +614,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err = run(cfg); err != nil {
+	if err = run(cfg, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }

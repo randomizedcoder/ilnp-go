@@ -24,9 +24,10 @@ multihome — without breaking connections. DNS publishes the parts as the
 | **Command-line tools** | `ilnp-lookup` (like `dig`, for ILNP names), `ilnp-probe` (TCP test endpoints) and `ilnp-trace` (checks the packet capture of a handover) | [`cmd/`](cmd) |
 | **Linux 7.4 kernel port** | ILNPv6 for TCP as a patch series on a pinned upstream revision, with kernel unit tests and a C test program. An application opts in on each socket | [Linux kernels](#linux-kernels), [patch series](upstream/patches/linux/README.md) |
 | **DNS server patches** | PowerDNS returns a node's other ILNP records with the answer, as RFC 6742 allows | [PowerDNS patches](#powerdns-patches) |
+| **Docker patches** | Docker's embedded DNS answers NID and L64 queries for the containers of a network that opts in, so an ILNP client finds a container by name. Tested with two containers on the patched kernel | [Docker patches](#docker-patches) |
 | **Go and x/net patches** | Typed ILNP records for the DNS message package the Go standard library uses | [`upstream/`](upstream/README.md) |
 | **Test lab** | Nix builds the kernels and boots a router, a moving client and a fixed server under KVM. Each run saves packet captures and a verdict that can be rechecked offline | [Integration tests](#integration-tests), [lab instructions](nix/README.md#linux-handover-lab) |
-| **ILNP VM** | NixOS on the patched kernel in one virtual machine, on Apple silicon macOS and on Linux, with the probes on its `PATH` and a self-check | [ILNP VM](nix/README.md#ilnp-vm) |
+| **ILNP VM** | NixOS on the patched kernel in one virtual machine, on Apple silicon macOS and on Linux, with the probes on its `PATH` and a self-check. A second guest adds the patched Docker daemon | [ILNP VM](nix/README.md#ilnp-vm), [with Docker](nix/README.md#with-docker) |
 | **Design and status records** | The port design, the test design, progress trackers with the evidence for each result, and the nine ILNP RFCs | [`docs/`](docs/README.md) |
 
 Everything builds from one [Nix flake](nix/README.md) with pinned sources,
@@ -98,6 +99,7 @@ ILNP on software in use today, and records the answer as code and tests.
 |---|---|
 | Resolve an ILNP name, on any of the three systems | [Quick start](#quick-start) |
 | Try the ILNP kernel on a Mac, or in one virtual machine on Linux | [ILNP VM](nix/README.md#ilnp-vm) |
+| Connect two Docker containers over ILNP, by name | [Docker patches](#docker-patches), then the [Docker guest](nix/README.md#with-docker) |
 | Watch a TCP connection survive four moves (x86_64 Linux with KVM) | [TCP handover](#tcp-handover), or the [five fast handovers](nix/README.md#fast-handovers) |
 | Use ILNP from a Go program | [Quick start](#quick-start) and the [package examples](ilnpnet/example_test.go) |
 | Review the kernel changes | [Port design](docs/linux-ilnp-port.md), then the [patch series](upstream/patches/linux/README.md) |
@@ -148,11 +150,12 @@ The full engineering plan is in
 | C | Test DNS servers and integration tests (no ILNP kernel) | done: in-process fake server, and flake checks against Knot DNS and against stock and patched PowerDNS |
 | D | Dialing on an ILNP kernel and [TCP handover across four links](#tcp-handover) | done: `ilnpnet` on the [Linux 7.4 port](#linux-kernels); C and Go handovers passed under KVM, [implementation status](docs/linux-ilnp-implementation-status.md) |
 | DNS server | [PowerDNS patches](#powerdns-patches): a server that adds ILNP records to replies for ILNP queries only | done against PowerDNS 5.1.7 in [`upstream/patches/pdns/`](upstream/README.md#powerdns); tested with the resolver |
+| Docker | [Docker patches](#docker-patches): ILNP records for container names, per network | done against a pinned moby commit in [`upstream/patches/moby/`](upstream/README.md#docker); two containers connect by name in the [Docker guest](nix/README.md#with-docker) |
 
 Not done:
 
-- No patch series is submitted upstream: x/net, Go, Linux and PowerDNS
-  changes all live in `upstream/patches/`.
+- No patch series is submitted upstream: x/net, Go, Linux, PowerDNS and
+  moby changes all live in `upstream/patches/`.
 - The [draft note to the RFC authors](docs/ilnp-dns-additional-section-conflict.md#draft-note-to-the-authors)
   about the conflict is not sent, and no erratum is filed.
 - The PowerDNS series has no settings documentation and no PowerDNS
@@ -273,6 +276,45 @@ that is missing, since it may have been left out for space.
   [`ilnp.test.`](testdata/zones/ilnp.test.zone), so these tests use a
   zone in RFC 6742 presentation format.
 - Nothing is sent to the PowerDNS project.
+
+## Docker patches
+
+Docker's embedded DNS server forwards every ILNP query, also for the
+name of a container on the same network. An ILNP client asks for NID
+first, so it never learns that the container is an ILNP node.
+[Four patches](upstream/README.md#docker) to the Docker daemon (moby) add
+a network option, `com.docker.network.ilnp`. On a network with the
+option the server answers NID and L64 queries from each container's
+IPv6 address, with the other record type in the additional section, as
+RFC 6742 allows.
+
+```sh
+docker network create --ipv6 -o com.docker.network.ilnp=true ilnp6
+```
+
+`nix run path:.#ilnp-docker-vm-check` boots a guest with the patched
+daemon on the patched kernel. In it a client container finds a server
+container by name and holds a strict ILNP session with it, with 4-byte
+and 12-byte nonces. It runs on x86_64 Linux and on Apple silicon macOS.
+See the [Docker guest](nix/README.md#with-docker), the
+[design](docs/docker-ilnp-dns-design.md) and the
+[status record](docs/docker-ilnp-dns-implementation-status.md), which
+holds the evidence for each of the 81 test cases.
+
+### Docker limits
+
+- Each container must turn transmit checksum offload off on `eth0`
+  (`ethtool -K eth0 tx off`), or an ILNP connection times out.
+- Connection tracking does not follow an ILNP session while
+  `nf_conntrack_checksum` is 1, the default. Two containers on one
+  network connect all the same. A published port and a connection
+  between networks are not tested.
+- Docker gives a container a different node identifier on each of its
+  networks, so a connection does not survive a move between Docker
+  networks. An address with the same low 64 bits on each, set by hand
+  with `--ip6`, is the way around it, and is not tested.
+- The series applies to one commit of a fork of moby. Nothing is sent
+  to the moby project.
 
 ## Linux kernels
 
@@ -559,7 +601,7 @@ gap of 300 ms.
 | `cmd/ilnp-probe/`, `cmd/ilnp-trace/` | Strict TCP endpoints and router capture verifier |
 | `internal/dnstest/` | In-process fake DNS server for tests |
 | `testdata/zones/` | Test zones: `ilnp.test.` (Knot DNS, handover lab) and `rfc6742.test.` (PowerDNS) |
-| `upstream/` | Pinned Go, x/net, Linux and PowerDNS sources and patches |
+| `upstream/` | Pinned Go, x/net, Linux, PowerDNS and moby (Docker) sources and patches |
 | `nix/` | Flake modules: dev shell, checks, tests, apps |
 | `docs/` | Plans, design notes, test status, the [RFC conflict analysis](docs/ilnp-dns-additional-section-conflict.md) and the ILNP RFCs |
 | `correspondence/` | [Messages to other people and projects](correspondence/README.md), drafts and sent, filed by date |

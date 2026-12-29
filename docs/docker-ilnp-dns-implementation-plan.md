@@ -19,16 +19,16 @@ spike, needs only M00 and can run beside the moby work.
 | Phase | Needs | Owner | Tasks | Cases |
 |---|---|---|---|---|
 | [M00 Baseline and decisions](#m00-baseline-and-decisions) | — | moby and ilnp-go | 3 | — |
-| [M01 Record derivation](#m01-record-derivation) | M00 | moby | 1 | 10 |
-| [M02 Option and validation](#m02-option-and-validation) | M00 | moby | 3 | 19 |
-| [M03 Backend and replies](#m03-backend-and-replies) | M01 M02 | moby | 3 | 26 |
+| [M01 Record derivation](#m01-record-derivation) | M00 | moby | 1 | 16 |
+| [M02 Option and validation](#m02-option-and-validation) | M00 | moby | 3 | 20 |
+| [M03 Backend and replies](#m03-backend-and-replies) | M01 M02 | moby | 3 | 33 |
 | [M04 Spec and integration tests](#m04-spec-and-integration-tests) | M03 | moby | 2 | 5 |
 | [M05 Fork pull request](#m05-fork-pull-request) | M04 | moby | 2 | — |
 | [M06 Pin, patches and Nix build](#m06-pin-patches-and-nix-build) | M05 | ilnp-go | 3 | — |
 | [M07 Probe, kernel and guest](#m07-probe-kernel-and-guest) | M06 | ilnp-go | 3 | — |
 | [M08 End to end and acceptance](#m08-end-to-end-and-acceptance) | M07 | ilnp-go | 3 | 7 |
 
-There are **23 tasks** and **67 cases**. The cases are the rows of the
+There are **23 tasks** and **81 cases**. The cases are the rows of the
 design's [test case catalogue](docker-ilnp-dns-design.md#test-case-catalogue).
 This plan does not repeat them: the
 [status record](docker-ilnp-dns-implementation-status.md#registers)
@@ -37,13 +37,16 @@ lists each one with its task and verdict.
 **moby** means the fork, `randomizedcoder/moby`, in a git worktree of
 `~/Downloads/moby`. **ilnp-go** means this repository. Moby paths below
 are relative to `daemon/libnetwork/` unless they start with `daemon/`,
-`docs/`, `integration/` or `contrib/`.
+`integration/` or `contrib/`. The DNS spec is
+`daemon/libnetwork/docs/spec/container-dns.md`.
 
 ## Rules for the work
 
 | Where | Rule |
 |---|---|
 | moby | Work in a separate worktree. The main checkout has other branches, worktrees and untracked files that are not part of this work |
+| moby | A recorded run uses a second, clean checkout of the commit under test. The development container mounts the directory `make` runs in, so a run in the working tree tests whatever is on disk at that moment |
+| moby | `make` targets take `BIND_GIT=1` in a git worktree, so the shared git directory is mounted too (`Makefile:103-107`). `make validate` needs `VALIDATE_ORIGIN_BRANCH` set to the pin, or it fetches `moby/moby` |
 | moby | Every commit has a `Signed-off-by` trailer for Dave Seddon. No `Co-Authored-By` trailer for an AI. Subjects start with `libnetwork:` and are imperative. No issue or pull request numbers in commit messages |
 | moby | Commits are atomic: each one builds and passes its own tests |
 | moby | `vendor/` is not edited by hand. This change needs no vendor change |
@@ -82,7 +85,7 @@ subtest per row.
 
 | Tests | Needs | Command |
 |---|---|---|
-| Derivation, replies | Nothing: no root, no namespace | `go test` in the worktree, `make test-unit`, and `checks.test-upstream-moby` in the Nix sandbox |
+| Derivation, replies | Nothing: no root, no namespace | `go test -run` by test name in the worktree, `make test-unit`, and `checks.test-upstream-moby` in the Nix sandbox. Without root the package cannot run whole: `TestDNSIPQuery` fails and `TestDNSProxyServFail` then hangs |
 | Option validation, sandbox backend | Root: they create a network namespace | `make test-unit` (moby's development container) |
 | Integration | A daemon and containers | `make test-integration` |
 | End to end | The ILNP kernel | `nix run path:.#ilnp-docker-vm-check` |
@@ -94,7 +97,7 @@ need Docker on the development machine.
 
 **moby and ilnp-go** · Start here
 
-- [ ] **M00-T01** Close the open questions. Record an answer for each of the design's four [open questions](docker-ilnp-dns-design.md#open-questions) and for the git author of the moby commits. Until answered, work to the proposals: `com.docker.network.ilnp`, base `master`, TTL 600, empty replies on every network. Update the design in the same pull request as the answer.
+- [ ] **M00-T01** Close the open questions. Record an answer for each of the design's four [questions](docker-ilnp-dns-design.md#decided-questions) and for the git author of the moby commits. Until answered, work to the proposals: `com.docker.network.ilnp`, base `master`, TTL 600, empty replies on every network. Update the design in the same pull request as the answer.
 - [ ] **M00-T02** Make the worktree and the baseline. Branch `libnet-ilnp-dns` from the pinned commit in a new worktree. Run the existing resolver tests untouched. Record the Go version, how the tests were run, and which resolver tests pass without root.
 - [ ] **M00-T03** Record today's behaviour as a test. Write DDNS-042 first, against the unchanged resolver: an NID query for a Docker name with no upstream. It must fail, reporting SERVFAIL. Keep the output as the baseline.
 
@@ -111,7 +114,7 @@ cd "$WORKTREE" && go test -count=1 -run 'TestReplySERVFAIL|TestProxyNXDOMAIN' ./
 
 - [ ] **M01-T01** Derive NID and L64 from addresses. A pure function in a new `resolver_ilnp.go`, with its table in `resolver_ilnp_test.go`. It follows [D2](docker-ilnp-dns-design.md#d2-deriving-the-records): high 64 bits to L64, low 64 bits to NID, no record for IPv4, IPv4-mapped, link-local or a zero NID, each value once.
 
-**Exit check** — DDNS-001 to DDNS-010 pass without root.
+**Exit check** — DDNS-001 to DDNS-016 pass without root.
 
 ```sh
 go test -count=1 -run TestILNPRecords ./daemon/libnetwork
@@ -125,10 +128,10 @@ go test -count=1 -run TestILNPRecords ./daemon/libnetwork
 - [ ] **M02-T02** Add stages 2 and 3 to `Controller.NewNetwork`. Stage 2 after the `--config-from` settings are applied and before the Swarm redirect (`controller.go:597-618`). Stage 3 after `ipamAllocate` and its `defer`, before `addNetwork` (`:636-669`). One function holds the prefix rule for both.
 - [ ] **M02-T03** Test network create. One table through `Controller.NewNetwork` on a test controller. Rows on default pools build the controller with their own `OptionDefaultAddressPoolConfig`. DDNS-074 runs on the controller DDNS-073 just used.
 
-**Exit check** — DDNS-060 to DDNS-078 pass. Each failing row is rejected at the stage the catalogue names, and the error names the option. After DDNS-073, DDNS-074 gets the same /80.
+**Exit check** — DDNS-060 to DDNS-078 pass, and DDNS-079 without root. Each failing row is rejected at the stage the catalogue names, and the error names the option. After DDNS-073, DDNS-074 gets the same /80.
 
 ```sh
-make test-unit TESTDIRS=./daemon/libnetwork TESTFLAGS='-test.run TestILNPNetworkOption'
+BIND_GIT=1 make test-unit TESTDIRS=./daemon/libnetwork TESTFLAGS='-test.run TestILNPNetworkOption'
 ```
 
 ## M03 Backend and replies
@@ -139,11 +142,11 @@ make test-unit TESTDIRS=./daemon/libnetwork TESTFLAGS='-test.run TestILNPNetwork
 - [ ] **M03-T02** Add `handleILNPQuery`. Four cases in the `serveDNS` switch (`resolver.go:402-415`) for NID, L64, L32 and LP. Replies as [D4](docker-ilnp-dns-design.md#d4-replies), size rule as [D5](docker-ilnp-dns-design.md#d5-ttl-and-size). A Docker name is never forwarded.
 - [ ] **M03-T03** Test the replies. One table in `resolver_test.go` with `tstwriter`, a fake backend and an upstream that counts queries. DDNS-040 and DDNS-041 also run against a real `Sandbox` on two networks, since the first-network rule lives in the backend.
 
-**Exit check** — DDNS-020 to DDNS-045 pass. DDNS-042, red since M00, is green. Every resolver test that passed at the baseline still passes.
+**Exit check** — DDNS-020 to DDNS-052 pass. DDNS-042, red since M00, is green. Every resolver test that passed at the baseline still passes.
 
 ```sh
 go test -count=1 -run 'TestILNP|TestReplySERVFAIL|TestProxyNXDOMAIN' ./daemon/libnetwork
-make test-unit TESTDIRS=./daemon/libnetwork
+BIND_GIT=1 make test-unit TESTDIRS=./daemon/libnetwork
 ```
 
 ## M04 Spec and integration tests
@@ -156,8 +159,8 @@ make test-unit TESTDIRS=./daemon/libnetwork
 **Exit check** — The five rows pass against a real daemon, and moby's own checks pass on the branch.
 
 ```sh
-make test-integration TEST_FILTER=TestILNP
-make validate
+BIND_GIT=1 make test-integration TEST_FILTER=TestILNP
+BIND_GIT=1 VALIDATE_ORIGIN_BRANCH=02a6a8329638 make validate
 ```
 
 ## M05 Fork pull request
@@ -211,7 +214,7 @@ nix run path:.#ilnp-docker-vm
 
 - [ ] **M08-T01** Assert the connections. DDNS-090 to DDNS-093 and DDNS-095 in the guest check: two containers, a strict connection by name with 4-byte and 12-byte nonces, and the three ways it must not or need not be ILNP.
 - [ ] **M08-T02** Record the two observations. DDNS-094, without `tx off`, and DDNS-096, with `nf_conntrack_checksum` on and off. Write the results into the design's [R3 and R4](docker-ilnp-dns-design.md#limits-and-risks).
-- [ ] **M08-T03** Accept. Reconcile all 67 cases against one candidate: one moby commit, one patch set, one ilnp-go commit. Update `nix/README.md`, `upstream/README.md` and the root `README.md`. Run the guest once on macOS and record the result as an observation.
+- [ ] **M08-T03** Accept. Reconcile all 81 cases against one candidate: one moby commit, one patch set, one ilnp-go commit. Update `nix/README.md`, `upstream/README.md` and the root `README.md`. Run the guest once on macOS and record the result as an observation.
 
 **Exit check** — The check exits 0 on the candidate, and every case has a verdict and evidence in the status record.
 
@@ -224,7 +227,7 @@ nix flake check path:. -L
 
 | Target | Workload | Acceptance |
 |---|---|---|
-| `go test ./daemon/libnetwork` in the worktree | Derivation and reply tables | DDNS-001 to 010 and 020 to 045 pass with no skips |
+| `go test ./daemon/libnetwork` in the worktree | Derivation, reply and option value tables | DDNS-001 to 016, 020 to 052 and 079 pass with no skips |
 | `make test-unit TESTDIRS=./daemon/libnetwork` | The above, option validation, the sandbox backend | DDNS-060 to 078 pass. No test that passed at the baseline fails |
 | `make test-integration TEST_FILTER=TestILNP` | A real daemon and containers | DDNS-080 to 084 pass |
 | `checks.test-upstream-moby` | The patch copy against the pin | Patches apply with no fuzz. The sandbox tests pass |
@@ -243,5 +246,5 @@ exact command in the
 at the lowest layer that reproduces the failure, add a row there, then
 rerun the original case.
 
-Close the work only after reconciling all 23 tasks and 67 cases against
+Close the work only after reconciling all 23 tasks and 81 cases against
 the evidence, with the two observations recorded.

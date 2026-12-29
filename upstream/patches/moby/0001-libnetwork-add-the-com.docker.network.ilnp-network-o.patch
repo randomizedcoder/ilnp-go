@@ -1,0 +1,651 @@
+From a2cc9c526aa203ab25409f3e6d679a69c76f68b2 Mon Sep 17 00:00:00 2001
+From: Dave Seddon <dave.seddon.ca@gmail.com>
+Date: Sun, 27 Dec 2026 21:55:56 -0800
+Subject: [PATCH 1/4] libnetwork: add the com.docker.network.ilnp network
+ option
+
+A network with this option set to true is one whose endpoints are to
+have ILNP records (RFC 6742) in the embedded DNS server. This change
+adds the option and validates it. Nothing reads it yet.
+
+The Locator of an L64 record is 64 bits, so such a network needs IPv6
+and /64 subnets. It must also be a local scope network. The checks run
+at three points of Controller.NewNetwork, because no single point has
+all the facts:
+
+- with the rest of the configuration, for the value of the option;
+- once the settings of a configuration network are applied, and before
+  a Swarm scoped request is redirected, for IPv6, the scope and the
+  subnets that the request names;
+- once IPAM has allocated, for a subnet taken from the default address
+  pools. The pools are released when this check fails.
+
+The option is rejected on Windows.
+
+The tests are two tables: the values of the option, which is a boolean
+as strconv.ParseBool reads one, and the requests to
+Controller.NewNetwork, each refused at the point named above.
+
+Signed-off-by: Dave Seddon <dave.seddon.ca@gmail.com>
+---
+ daemon/libnetwork/controller.go              |  13 +
+ daemon/libnetwork/netlabel/labels.go         |   4 +
+ daemon/libnetwork/network.go                 |   3 +
+ daemon/libnetwork/network_ilnp.go            |  99 ++++++
+ daemon/libnetwork/network_ilnp_linux_test.go | 320 +++++++++++++++++++
+ daemon/libnetwork/network_ilnp_test.go       |  66 ++++
+ daemon/libnetwork/network_unix.go            |   5 +
+ daemon/libnetwork/network_windows.go         |  14 +
+ 8 files changed, 524 insertions(+)
+ create mode 100644 daemon/libnetwork/network_ilnp.go
+ create mode 100644 daemon/libnetwork/network_ilnp_linux_test.go
+ create mode 100644 daemon/libnetwork/network_ilnp_test.go
+
+diff --git a/daemon/libnetwork/controller.go b/daemon/libnetwork/controller.go
+index d7500772c2..3e8149e50a 100644
+--- a/daemon/libnetwork/controller.go
++++ b/daemon/libnetwork/controller.go
+@@ -604,6 +604,13 @@ func (c *Controller) NewNetwork(ctx context.Context, networkType, name string, i
+ 		}
+ 	}
+ 
++	// Check the ILNP option now that the configuration is complete, and
++	// before a request for a Swarm scoped network is redirected: Swarm
++	// validates a network with this call, and stops at the redirect.
++	if err := nw.validateILNPConfig(caps.DataScope); err != nil {
++		return nil, err
++	}
++
+ 	// At this point the network scope is still unknown if not set by user
+ 	if (caps.DataScope == scope.Global || nw.scope == scope.Swarm) &&
+ 		c.isSwarmNode() && !nw.dynamic {
+@@ -642,6 +649,12 @@ func (c *Controller) NewNetwork(ctx context.Context, networkType, name string, i
+ 		}
+ 	}()
+ 
++	// A subnet that IPAM chose from the default address pools is only
++	// known now. On an error, the pools are released above.
++	if err := nw.validateILNPPools(); err != nil {
++		return nil, err
++	}
++
+ 	// Note from thaJeztah to future code visitors, or "future self".
+ 	//
+ 	// This code was previously assigning the error to the global "err"
+diff --git a/daemon/libnetwork/netlabel/labels.go b/daemon/libnetwork/netlabel/labels.go
+index 039367129c..7f904cf7e3 100644
+--- a/daemon/libnetwork/netlabel/labels.go
++++ b/daemon/libnetwork/netlabel/labels.go
+@@ -53,6 +53,10 @@
+ 	// an interface's IP and MAC addresses (in milliseconds).
+ 	AdvertiseAddrIntervalMs = Prefix + ".advertise_addr_ms"
+ 
++	// ILNP makes the embedded DNS server publish NID and L64 records (RFC 6742)
++	// for the IPv6 addresses of the network's endpoints, when its value is true.
++	ILNP = Prefix + ".ilnp"
++
+ 	// OverlayVxlanIDList constant represents a list of VXLAN Ids as csv
+ 	OverlayVxlanIDList = DriverPrefix + ".overlay.vxlanid_list"
+ 
+diff --git a/daemon/libnetwork/network.go b/daemon/libnetwork/network.go
+index 24bd9d9e05..065a2a6fb8 100644
+--- a/daemon/libnetwork/network.go
++++ b/daemon/libnetwork/network.go
+@@ -405,6 +405,9 @@ func (n *Network) validateConfiguration() error {
+ 		if err := n.validateAdvertiseAddrConfig(); err != nil {
+ 			return err
+ 		}
++		if _, err := n.validatedILNP(); err != nil {
++			return err
++		}
+ 	} else {
+ 		if n.configOnly {
+ 			return types.ForbiddenErrorf("a configuration network cannot depend on another configuration network")
+diff --git a/daemon/libnetwork/network_ilnp.go b/daemon/libnetwork/network_ilnp.go
+new file mode 100644
+index 0000000000..b50d031824
+--- /dev/null
++++ b/daemon/libnetwork/network_ilnp.go
+@@ -0,0 +1,99 @@
++package libnetwork
++
++import (
++	"fmt"
++	"net/netip"
++	"strconv"
++
++	"github.com/moby/moby/v2/daemon/internal/netiputil"
++	"github.com/moby/moby/v2/daemon/libnetwork/netlabel"
++	"github.com/moby/moby/v2/daemon/libnetwork/scope"
++	"github.com/moby/moby/v2/daemon/libnetwork/types"
++)
++
++// ilnpPrefixLen is the only IPv6 prefix length a network that publishes
++// ILNP records can have: the Locator of an L64 record is 64 bits.
++const ilnpPrefixLen = 64
++
++// parseILNPOption returns the value of the ILNP option in a network's
++// driver options. It is false when the option is not set.
++func parseILNPOption(driverOpts map[string]string) (bool, error) {
++	value, ok := driverOpts[netlabel.ILNP]
++	if !ok {
++		return false, nil
++	}
++	enabled, err := strconv.ParseBool(value)
++	if err != nil {
++		return false, types.InvalidParameterErrorf("value for option %s %q must be a boolean", netlabel.ILNP, value)
++	}
++	return enabled, nil
++}
++
++// ilnpEnabled reports whether the embedded DNS server publishes ILNP
++// records for the network's endpoints. The option was validated when the
++// network was created, so a value that does not validate reads as false.
++func (n *Network) ilnpEnabled() bool {
++	enabled, err := n.validatedILNP()
++	return err == nil && enabled
++}
++
++// validateILNPConfig checks the settings that a network with the ILNP
++// option needs, once the settings of its configuration network, if it has
++// one, have been applied. Nothing has been allocated at this point, so
++// only subnets that the request names are checked: validateILNPPools
++// checks the ones that IPAM chooses.
++//
++// driverScope is the data scope of the network's driver.
++func (n *Network) validateILNPConfig(driverScope string) error {
++	enabled, err := n.validatedILNP()
++	if err != nil {
++		return err
++	}
++	if !enabled {
++		return nil
++	}
++	if !n.enableIPv6 {
++		return types.InvalidParameterErrorf("option %s requires IPv6 to be enabled on the network", netlabel.ILNP)
++	}
++	if driverScope == scope.Global || n.scope == scope.Swarm {
++		return types.InvalidParameterErrorf("option %s is only supported on a local scope network", netlabel.ILNP)
++	}
++	for _, conf := range n.ipamV6Config {
++		subnet, err := netiputil.ParseCIDR(conf.PreferredPool)
++		if err != nil {
++			// Not set, or not a subnet: IPAM allocates or rejects it.
++			continue
++		}
++		if err := checkILNPPrefix(subnet); err != nil {
++			return types.InvalidParameterErrorf("option %s: IPv6 subnet %v", netlabel.ILNP, err)
++		}
++	}
++	return nil
++}
++
++// validateILNPPools checks the IPv6 pools that IPAM allocated to a network
++// with the ILNP option. A network created with no subnet gets one from the
++// default address pools, which can be of any size.
++func (n *Network) validateILNPPools() error {
++	if !n.ilnpEnabled() {
++		return nil
++	}
++	for _, info := range n.ipamV6Info {
++		pool, ok := netiputil.ToPrefix(info.Pool)
++		if !ok {
++			continue
++		}
++		if err := checkILNPPrefix(pool); err != nil {
++			return types.InvalidParameterErrorf("option %s: allocated IPv6 pool %v", netlabel.ILNP, err)
++		}
++	}
++	return nil
++}
++
++// checkILNPPrefix returns an error unless prefix is a /64.
++func checkILNPPrefix(prefix netip.Prefix) error {
++	if prefix.Bits() != ilnpPrefixLen {
++		return fmt.Errorf("%s must be a /%d", prefix, ilnpPrefixLen)
++	}
++	return nil
++}
+diff --git a/daemon/libnetwork/network_ilnp_linux_test.go b/daemon/libnetwork/network_ilnp_linux_test.go
+new file mode 100644
+index 0000000000..acd3b5346b
+--- /dev/null
++++ b/daemon/libnetwork/network_ilnp_linux_test.go
+@@ -0,0 +1,320 @@
++package libnetwork
++
++import (
++	"net/netip"
++	"slices"
++	"strings"
++	"testing"
++
++	cerrdefs "github.com/containerd/errdefs"
++	"github.com/google/go-cmp/cmp"
++	"github.com/moby/moby/v2/daemon/libnetwork/config"
++	"github.com/moby/moby/v2/daemon/libnetwork/ipams/defaultipam"
++	"github.com/moby/moby/v2/daemon/libnetwork/ipamutils"
++	"github.com/moby/moby/v2/daemon/libnetwork/netlabel"
++	"github.com/moby/moby/v2/daemon/libnetwork/scope"
++	"github.com/moby/moby/v2/internal/testutil/libnetworkutils"
++	"github.com/moby/moby/v2/internal/testutil/netnsutils"
++	"gotest.tools/v3/assert"
++)
++
++// ilnpTestNetwork is one request to create a network.
++type ilnpTestNetwork struct {
++	name   string
++	driver string // "bridge" if empty
++	// option is the value of the ILNP option. It is not set if empty.
++	option      string
++	ipv4Off     bool
++	ipv6        bool
++	ipv6Subnets []string
++	scope       string
++	configOnly  bool
++	configFrom  string
++}
++
++func (n ilnpTestNetwork) create(t *testing.T, c *Controller) (*Network, error) {
++	t.Helper()
++	driver := n.driver
++	if driver == "" {
++		driver = "bridge"
++	}
++	opts := []NetworkOption{}
++	if n.configFrom != "" {
++		// A network made from a configuration network has no settings of
++		// its own.
++		opts = append(opts, NetworkOptionConfigFrom(n.configFrom))
++	} else {
++		driverOpts := map[string]string{}
++		if n.option != "" {
++			driverOpts[netlabel.ILNP] = n.option
++		}
++		ipv6Conf := []*IpamConf{}
++		for _, subnet := range n.ipv6Subnets {
++			ipv6Conf = append(ipv6Conf, &IpamConf{PreferredPool: subnet})
++		}
++		opts = append(opts,
++			NetworkOptionDriverOpts(driverOpts),
++			NetworkOptionEnableIPv4(!n.ipv4Off),
++			NetworkOptionEnableIPv6(n.ipv6),
++			NetworkOptionIpam(defaultipam.DriverName, "", nil, ipv6Conf, nil),
++		)
++	}
++	if n.scope != "" {
++		opts = append(opts, NetworkOptionScope(n.scope))
++	}
++	if n.configOnly {
++		opts = append(opts, NetworkOptionConfigOnly())
++	}
++	return c.NewNetwork(t.Context(), driver, n.name, "", opts...)
++}
++
++// ilnpTestCreated is the outcome of one request.
++type ilnpTestCreated struct {
++	created bool
++	// stage is the validation stage of Controller.NewNetwork that rejected
++	// the request: 1 for the option's value, 2 for the settings once the
++	// configuration is complete, 3 for the pools that IPAM allocated. It is
++	// 0 if the network was created, and -1 if the request was rejected for
++	// a reason that does not name the option.
++	stage int
++	err   string
++	// publishes is true if the created network publishes ILNP records.
++	publishes bool
++	// ipv4Pools and ipv6Pools are the pools the created network has.
++	ipv4Pools []string
++	ipv6Pools []string
++}
++
++func ilnpTestOutcome(nw *Network, err error) ilnpTestCreated {
++	if err != nil {
++		msg := err.Error()
++		out := ilnpTestCreated{stage: 2, err: msg}
++		switch {
++		case !strings.Contains(msg, netlabel.ILNP):
++			out.stage = -1
++		case strings.Contains(msg, "must be a boolean"):
++			out.stage = 1
++		case strings.Contains(msg, "allocated IPv6 pool"):
++			out.stage = 3
++		}
++		return out
++	}
++	out := ilnpTestCreated{created: true, publishes: nw.ilnpEnabled()}
++	ipv4Info, ipv6Info := nw.IpamInfo()
++	for _, info := range ipv4Info {
++		out.ipv4Pools = append(out.ipv4Pools, info.Pool.String())
++	}
++	for _, info := range ipv6Info {
++		out.ipv6Pools = append(out.ipv6Pools, info.Pool.String())
++	}
++	return out
++}
++
++// ilnpTestStep is a request made before the one a row tests, on the same
++// controller.
++type ilnpTestStep struct {
++	network  ilnpTestNetwork
++	expected ilnpTestCreated
++}
++
++func TestILNPNetworkOption(t *testing.T) {
++	const (
++		ipv4Pool     = "10.201.0.0/24"
++		ipv6Pool64   = "fdd1:8161:2d2c::/64"
++		ipv6Pool80   = "fdd1:8161:2d2c:80::/80"
++		errNotBool   = `value for option com.docker.network.ilnp "yes" must be a boolean`
++		errIPv6Off   = "option com.docker.network.ilnp requires IPv6 to be enabled on the network"
++		errScope     = "option com.docker.network.ilnp is only supported on a local scope network"
++		errSubnet    = "option com.docker.network.ilnp: IPv6 subnet "
++		errAllocated = "option com.docker.network.ilnp: allocated IPv6 pool "
++	)
++
++	// One IPv4 subnet in every set of default pools: a second network on
++	// a controller is created only if the first released its subnet.
++	pools64 := []*ipamutils.NetworkToSplit{
++		{Base: netip.MustParsePrefix(ipv4Pool), Size: 24},
++		{Base: netip.MustParsePrefix("fdd1:8161:2d2c::/48"), Size: 64},
++	}
++	pools80 := []*ipamutils.NetworkToSplit{
++		{Base: netip.MustParsePrefix(ipv4Pool), Size: 24},
++		{Base: netip.MustParsePrefix(ipv6Pool80), Size: 80},
++	}
++
++	created := func(publishes bool, ipv6Pools ...string) ilnpTestCreated {
++		return ilnpTestCreated{created: true, publishes: publishes, ipv4Pools: []string{ipv4Pool}, ipv6Pools: ipv6Pools}
++	}
++	rejected := func(stage int, err string) ilnpTestCreated {
++		return ilnpTestCreated{stage: stage, err: err}
++	}
++
++	noSubnet80 := ilnpTestNetwork{name: "ilnp-80", option: "true", ipv6: true}
++
++	tests := []struct {
++		description string
++		pools       []*ipamutils.NetworkToSplit
++		before      []ilnpTestStep
++		network     ilnpTestNetwork
++		expected    ilnpTestCreated
++	}{
++		{
++			description: "DDNS-060 option true, IPv6 on, one /64 subnet",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n060", option: "true", ipv6: true, ipv6Subnets: []string{"2001:db8:60::/64"}},
++			expected:    created(true, "2001:db8:60::/64"),
++		},
++		{
++			description: "DDNS-061 option 1",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n061", option: "1", ipv6: true, ipv6Subnets: []string{"2001:db8:61::/64"}},
++			expected:    created(true, "2001:db8:61::/64"),
++		},
++		{
++			description: "DDNS-062 option true, IPv6 off",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n062", option: "true"},
++			expected:    rejected(2, errIPv6Off),
++		},
++		{
++			description: "DDNS-063 option yes, not a Go bool",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n063", option: "yes", ipv6: true, ipv6Subnets: []string{"2001:db8:63::/64"}},
++			expected:    rejected(1, errNotBool),
++		},
++		{
++			description: "DDNS-064 option true, bridge driver, scope Swarm, on a node that is not in a Swarm",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n064", option: "true", ipv6: true, ipv6Subnets: []string{"2001:db8:64::/64"}, scope: scope.Swarm},
++			expected:    rejected(2, errScope),
++		},
++		{
++			description: "DDNS-065 IPv6 subnet /64",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n065", option: "true", ipv6: true, ipv6Subnets: []string{"2001:db8:65::/64"}},
++			expected:    created(true, "2001:db8:65::/64"),
++		},
++		{
++			description: "DDNS-066 IPv6 subnet /63",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n066", option: "true", ipv6: true, ipv6Subnets: []string{"2001:db8:66::/63"}},
++			expected:    rejected(2, errSubnet+"2001:db8:66::/63 must be a /64"),
++		},
++		{
++			description: "DDNS-067 IPv6 subnet /65",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n067", option: "true", ipv6: true, ipv6Subnets: []string{"2001:db8:67::/65"}},
++			expected:    rejected(2, errSubnet+"2001:db8:67::/65 must be a /64"),
++		},
++		{
++			description: "DDNS-068 two IPv6 subnets, a /64 and an /80",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n068", option: "true", ipv6: true, ipv6Subnets: []string{"2001:db8:68::/64", "2001:db8:68:1::/80"}},
++			expected:    rejected(2, errSubnet+"2001:db8:68:1::/80 must be a /64"),
++		},
++		{
++			description: "DDNS-069 option false, an /80 subnet",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n069", option: "false", ipv6: true, ipv6Subnets: []string{"2001:db8:69::/80"}},
++			expected:    created(false, "2001:db8:69::/80"),
++		},
++		{
++			description: "DDNS-070 option absent",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n070", ipv6: true, ipv6Subnets: []string{"2001:db8:70::/64"}},
++			expected:    created(false, "2001:db8:70::/64"),
++		},
++		{
++			description: "DDNS-071 option true, IPv4 off",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n071", option: "true", ipv4Off: true, ipv6: true, ipv6Subnets: []string{"2001:db8:71::/64"}},
++			expected:    ilnpTestCreated{created: true, publishes: true, ipv6Pools: []string{"2001:db8:71::/64"}},
++		},
++		{
++			description: "DDNS-072 option true, no subnet given, default pool of /64s",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n072", option: "true", ipv6: true},
++			expected:    created(true, ipv6Pool64),
++		},
++		{
++			description: "DDNS-073 option true, no subnet given, the only default IPv6 pool is one /80",
++			pools:       pools80,
++			network:     noSubnet80,
++			expected:    rejected(3, errAllocated+ipv6Pool80+" must be a /64"),
++		},
++		{
++			description: "DDNS-074 after DDNS-073 fails, a create on the same controller without the option",
++			pools:       pools80,
++			before: []ilnpTestStep{
++				{network: noSubnet80, expected: rejected(3, errAllocated+ipv6Pool80+" must be a /64")},
++			},
++			network:  ilnpTestNetwork{name: "n074", ipv6: true},
++			expected: created(false, ipv6Pool80),
++		},
++		{
++			description: "DDNS-075 a network from a configuration network that has option true, IPv6 on and a /64",
++			pools:       pools64,
++			before: []ilnpTestStep{
++				{
++					network:  ilnpTestNetwork{name: "c075", option: "true", ipv6: true, ipv6Subnets: []string{"2001:db8:75::/64"}, configOnly: true},
++					expected: ilnpTestCreated{created: true, publishes: true},
++				},
++			},
++			network:  ilnpTestNetwork{name: "n075", configFrom: "c075"},
++			expected: created(true, "2001:db8:75::/64"),
++		},
++		{
++			description: "DDNS-076 a configuration network with option yes",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "c076", option: "yes", ipv6: true, ipv6Subnets: []string{"2001:db8:76::/64"}, configOnly: true},
++			expected:    rejected(1, errNotBool),
++		},
++		{
++			description: "DDNS-077 a network from a configuration network that has option true and an /80",
++			pools:       pools64,
++			before: []ilnpTestStep{
++				{
++					network:  ilnpTestNetwork{name: "c077", option: "true", ipv6: true, ipv6Subnets: []string{"2001:db8:77::/80"}, configOnly: true},
++					expected: ilnpTestCreated{created: true, publishes: true},
++				},
++			},
++			network:  ilnpTestNetwork{name: "n077", configFrom: "c077"},
++			expected: rejected(2, errSubnet+"2001:db8:77::/80 must be a /64"),
++		},
++		{
++			description: "DDNS-078 option true, overlay driver, whose data scope is global",
++			pools:       pools64,
++			network:     ilnpTestNetwork{name: "n078", driver: "overlay", option: "true", ipv6: true, ipv6Subnets: []string{"2001:db8:78::/64"}},
++			expected:    rejected(2, errScope),
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.description, func(t *testing.T) {
++			defer netnsutils.SetupTestOSContext(t)()
++			c, err := New(t.Context(), libnetworkutils.OptionTempNetnsDir(t), config.OptionDefaultAddressPoolConfig(tc.pools))
++			assert.NilError(t, err)
++
++			// A network made from a configuration network is deleted before it.
++			var networks []*Network
++			defer func() {
++				for _, nw := range slices.Backward(networks) {
++					assert.Check(t, nw.Delete())
++				}
++			}()
++
++			run := func(network ilnpTestNetwork, expected ilnpTestCreated) {
++				t.Helper()
++				nw, err := network.create(t, c)
++				if err == nil {
++					networks = append(networks, nw)
++				} else {
++					assert.Check(t, cerrdefs.IsInvalidArgument(err), "error type of: %v", err)
++				}
++				assert.DeepEqual(t, ilnpTestOutcome(nw, err), expected, cmp.AllowUnexported(ilnpTestCreated{}))
++			}
++			for _, step := range tc.before {
++				run(step.network, step.expected)
++			}
++			run(tc.network, tc.expected)
++		})
++	}
++}
+diff --git a/daemon/libnetwork/network_ilnp_test.go b/daemon/libnetwork/network_ilnp_test.go
+new file mode 100644
+index 0000000000..c10f16a130
+--- /dev/null
++++ b/daemon/libnetwork/network_ilnp_test.go
+@@ -0,0 +1,66 @@
++package libnetwork
++
++import (
++	"testing"
++
++	"github.com/moby/moby/v2/daemon/libnetwork/netlabel"
++	"gotest.tools/v3/assert"
++	is "gotest.tools/v3/assert/cmp"
++)
++
++// TestILNPOptionValues checks how the value of the ILNP option is read: it
++// is a boolean as strconv.ParseBool reads one, and nothing else.
++func TestILNPOptionValues(t *testing.T) {
++	const (
++		on      = "on"
++		off     = "off"
++		refused = "refused: "
++	)
++	notBool := func(value string) string {
++		return refused + `value for option com.docker.network.ilnp "` + value + `" must be a boolean`
++	}
++	value := func(v string) map[string]string { return map[string]string{netlabel.ILNP: v} }
++
++	tests := []struct {
++		description string
++		options     map[string]string
++		expected    string
++	}{
++		// Positive.
++		{description: "DDNS-079a true", options: value("true"), expected: on},
++		{description: "DDNS-079b false", options: value("false"), expected: off},
++		{description: "DDNS-079c TRUE, in capitals", options: value("TRUE"), expected: on},
++		{description: "DDNS-079d t, the short form", options: value("t"), expected: on},
++		{description: "DDNS-079e 0", options: value("0"), expected: off},
++
++		// Negative.
++		{description: "DDNS-079f on, not a Go bool", options: value("on"), expected: notBool("on")},
++		{description: "DDNS-079g 2, a number that is not 0 or 1", options: value("2"), expected: notBool("2")},
++		{description: "DDNS-079h tRuE, in mixed case", options: value("tRuE"), expected: notBool("tRuE")},
++
++		// Boundary.
++		{description: "DDNS-079i the empty string", options: value(""), expected: notBool("")},
++		{description: "DDNS-079j no options at all", options: nil, expected: off},
++		{description: "DDNS-079k other options and not this one", options: map[string]string{netlabel.EnableIPv6: "true"}, expected: off},
++
++		// Corner.
++		{description: "DDNS-079l true after a space", options: value(" true"), expected: notBool(" true")},
++		{description: "DDNS-079m true before a newline, which the error shows escaped", options: value("true\n"), expected: refused + `value for option com.docker.network.ilnp "true\n" must be a boolean`},
++		{description: "DDNS-079n a value with a quote in it, escaped as well", options: value(`tr"ue`), expected: refused + `value for option com.docker.network.ilnp "tr\"ue" must be a boolean`},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.description, func(t *testing.T) {
++			enabled, err := parseILNPOption(tc.options)
++			actual := off
++			switch {
++			case err != nil:
++				actual = refused + err.Error()
++				assert.Check(t, !enabled, "a refused value reads as on")
++			case enabled:
++				actual = on
++			}
++			assert.Check(t, is.Equal(actual, tc.expected))
++		})
++	}
++}
+diff --git a/daemon/libnetwork/network_unix.go b/daemon/libnetwork/network_unix.go
+index 74c38e130b..c34a04cad6 100644
+--- a/daemon/libnetwork/network_unix.go
++++ b/daemon/libnetwork/network_unix.go
+@@ -67,3 +67,8 @@ func (n *Network) validatedAdvertiseAddrInterval() (*time.Duration, error) {
+ func (n *Network) IsPruneable() bool {
+ 	return !network.IsPredefined(n.Name())
+ }
++
++// validatedILNP returns the value of the ILNP option, false if it is not set.
++func (n *Network) validatedILNP() (bool, error) {
++	return parseILNPOption(n.DriverOptions())
++}
+diff --git a/daemon/libnetwork/network_windows.go b/daemon/libnetwork/network_windows.go
+index b2f6fa74f4..d67c36e226 100644
+--- a/daemon/libnetwork/network_windows.go
++++ b/daemon/libnetwork/network_windows.go
+@@ -20,6 +20,7 @@
+ 	"github.com/moby/moby/v2/daemon/libnetwork/ipams/defaultipam"
+ 	"github.com/moby/moby/v2/daemon/libnetwork/ipams/windowsipam"
+ 	"github.com/moby/moby/v2/daemon/libnetwork/netlabel"
++	"github.com/moby/moby/v2/daemon/libnetwork/types"
+ 	networkSettings "github.com/moby/moby/v2/daemon/network"
+ 	"github.com/pkg/errors"
+ )
+@@ -290,3 +291,16 @@ func (n *Network) validatedAdvertiseAddrNMsgs() (*int, error) {
+ func (n *Network) validatedAdvertiseAddrInterval() (*time.Duration, error) {
+ 	return nil, nil
+ }
++
++// validatedILNP rejects the ILNP option when it is set to true: there is no
++// ILNP implementation for Windows.
++func (n *Network) validatedILNP() (bool, error) {
++	enabled, err := parseILNPOption(n.DriverOptions())
++	if err != nil {
++		return false, err
++	}
++	if enabled {
++		return false, types.InvalidParameterErrorf("option %s is not supported on Windows", netlabel.ILNP)
++	}
++	return false, nil
++}
+-- 
+2.56.1
+

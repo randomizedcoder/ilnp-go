@@ -22,6 +22,8 @@
 }:
 
 let
+  selfCheckUnit = import ./self-check.nix { inherit lib; };
+
   ilnpTcp = pkgs.runCommand "ilnp_tcp" { } ''
     install -D ${ilnp.probe} "$out/bin/ilnp_tcp"
   '';
@@ -125,22 +127,11 @@ in
     # stress.py starts the probe by this path, as in the lab's guests.
     tmpfiles.rules = [ "L+ /ilnp_tcp - - - - ${ilnp.probe}" ];
 
-    services.ilnp-check = lib.mkIf ilnp.selfCheck {
+    services.ilnp-check = lib.mkIf ilnp.selfCheck (selfCheckUnit {
+      inherit check;
       description = "ILNP checks, then power off";
-      wantedBy = [ "multi-user.target" ];
+      limit = "30min";
       after = [ "systemd-tmpfiles-setup.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = lib.getExe check;
-        StandardOutput = "journal+console";
-        StandardError = "journal+console";
-      };
-      # Power off whether or not the checks passed: the caller reads the
-      # verdict from the console.
-      unitConfig = {
-        SuccessAction = "poweroff";
-        FailureAction = "poweroff";
-      };
-    };
+    });
   };
 }
